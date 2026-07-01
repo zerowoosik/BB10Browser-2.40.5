@@ -14,7 +14,7 @@ BAR_DEBUG := $(APP_NAME)-Device-Debug.bar
 BAR_RELEASE := $(APP_NAME)-Device-Release-unsigned.bar
 
 SRCS := main.c bbutil.c
-COMMON_CFLAGS := -Vgcc_ntoarmv7le -std=gnu99 -Wall -Wextra \
+COMMON_CFLAGS := -Vgcc_ntoarmv7le -Wall -Wextra \
 	-DUSING_GL20 \
 	-I$(QNX_TARGET)/usr/include/freetype2 \
 	-I$(QNX_TARGET)/../target-override/armle-v7/usr/include \
