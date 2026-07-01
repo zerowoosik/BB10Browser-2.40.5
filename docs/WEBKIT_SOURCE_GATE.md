@@ -69,6 +69,10 @@ To avoid extracting every large release tree just to check compiler policy, run:
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Probe-WPEReleaseCompilerPolicy.ps1
 ```
 
+Current result: WPE WebKit `2.40.5` is the newest checked release whose compiler
+policy accepts GCC `9.3`. Newer checked releases require GCC `10.2`, `11.2`, or
+`12.2`.
+
 ## Configure Probe
 
 After the source checkout exists, run:

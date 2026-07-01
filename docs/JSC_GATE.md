@@ -118,6 +118,39 @@ WPE WebKit 2.52.4 extraction succeeded, but its `JSCOnly` configure reached the
 same GCC 12.2 requirement. Baseline search now needs to inspect older WPE
 release compiler policies before extracting another full tree.
 
+The release compiler-policy probe narrowed the GCC9-compatible WPE baseline:
+
+```text
+2.52.4: CMake 3.20, GCC 12.2+
+2.50.6: CMake 3.20, GCC 12.2+
+2.48.7: CMake 3.20, GCC 11.2+
+2.46.7: CMake 3.20, GCC 11.2+
+2.44.4: CMake 3.16, GCC 10.2+
+2.42.5: CMake 3.16, GCC 10.2+
+2.40.5: CMake 3.16, GCC 9.3+
+2.38.6: CMake 3.12, GCC 8.3+
+2.36.8: CMake 3.12, GCC 8.3+
+2.34.7: CMake 3.12, GCC 7.3+
+```
+
+This makes WPE WebKit `2.40.5` the newest release-line candidate that matches
+the available QNX GCC `9.3.0` toolchain without compiler-version patching.
+`2.40.5` was downloaded and extracted successfully under:
+
+```text
+C:\bb10dev\BB10Browser\.bb10-build\wpewebkit\wpewebkit-2.40.5
+```
+
+The next command to rerun after Docker Desktop is healthy is:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Run-JSCConfigureProbe.ps1 -WebKitSourceRel .bb10-build\wpewebkit\wpewebkit-2.40.5 -BuildRel .bb10-build\jsc-gcc9\configure-wpe-2.40.5
+```
+
+The first attempt to run that configure got stuck while Docker Desktop's Linux
+engine was returning API `500` responses, so it did not produce a meaningful
+WebKit configure result.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:
