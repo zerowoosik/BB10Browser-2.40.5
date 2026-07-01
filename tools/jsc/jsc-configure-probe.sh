@@ -69,7 +69,18 @@ esac
 command -v arm-blackberry-qnx8eabi-gcc
 command -v arm-blackberry-qnx8eabi-g++
 arm-blackberry-qnx8eabi-g++ --version | head -n 1
-cmake --version | head -n 1
+cmake_version_line="$(cmake --version | head -n 1)"
+echo "${cmake_version_line}"
+cmake_version="${cmake_version_line##* }"
+cmake_major="${cmake_version%%.*}"
+cmake_minor_patch="${cmake_version#*.}"
+cmake_minor="${cmake_minor_patch%%.*}"
+supports_modern_source_build=0
+if [[ "${cmake_major}" =~ ^[0-9]+$ && "${cmake_minor}" =~ ^[0-9]+$ ]]; then
+  if (( cmake_major > 3 || (cmake_major == 3 && cmake_minor >= 13) )); then
+    supports_modern_source_build=1
+  fi
+fi
 echo "CMake generator: ${generator}"
 if [[ "${generator}" == "Ninja" ]]; then
   ninja --version
@@ -81,9 +92,7 @@ rm -rf "${build_dir}"
 mkdir -p "${build_dir}"
 
 cmake_log="${build_dir}/cmake-configure.log"
-cmake_args=(
-  -S "${webkit_source}"
-  -B "${build_dir}"
+common_cmake_args=(
   -G "${generator}"
   -DPORT=JSCOnly
   -DCMAKE_BUILD_TYPE=Release
@@ -97,7 +106,14 @@ cmake_args=(
 
 echo "Configuring JavaScriptCore for QNX ARM32..."
 set +e
-cmake "${cmake_args[@]}" 2>&1 | tee "${cmake_log}"
+if [[ "${supports_modern_source_build}" -eq 1 ]]; then
+  cmake -S "${webkit_source}" -B "${build_dir}" "${common_cmake_args[@]}" 2>&1 | tee "${cmake_log}"
+else
+  (
+    cd "${build_dir}" &&
+    cmake "${common_cmake_args[@]}" "${webkit_source}"
+  ) 2>&1 | tee "${cmake_log}"
+fi
 cmake_rc=${PIPESTATUS[0]}
 set -e
 

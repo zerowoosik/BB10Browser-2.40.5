@@ -67,6 +67,10 @@ The first configure probe found a host-tool issue rather than a JSC/QNX issue:
 the GCC9 container did not include `ninja`. The probe now falls back to
 `Unix Makefiles` when `ninja` is unavailable.
 
+The next configure probe reached CMake `3.5.1`, which predates the modern
+`cmake -S/-B` form. The probe now uses that form only when supported and falls
+back to the older build-directory invocation.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:
