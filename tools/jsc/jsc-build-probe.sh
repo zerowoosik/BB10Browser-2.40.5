@@ -5,6 +5,7 @@ toolchain_root="${BB10_GCC9_ROOT:-/work/tgxbb10-gcc9/root/qnx800}"
 build_dir="${JSC_BUILD_DIR:-/workspace/.bb10-build/jsc-gcc9/configure-wpe-2.40.5}"
 target="${JSC_BUILD_TARGET:-jsc}"
 jobs="${JSC_BUILD_JOBS:-2}"
+log_dir="${JSC_BUILD_LOG_DIR:-${build_dir}}"
 
 if [[ ! -d "${toolchain_root}" ]]; then
   echo "Missing GCC9 QNX toolchain root: ${toolchain_root}" >&2
@@ -28,6 +29,7 @@ export PATH="${toolchain_root}/bin:${PATH}"
 echo "Build directory: ${build_dir}"
 echo "Build target: ${target}"
 echo "Build jobs: ${jobs}"
+echo "Build log directory: ${log_dir}"
 arm-blackberry-qnx8eabi-g++ --version | head -n 1
 cmake --version | head -n 1
 
@@ -40,7 +42,21 @@ if [[ "${target}" == "list" ]]; then
   exit 0
 fi
 
-cmake --build "${build_dir}" --target "${target}" --parallel "${jobs}"
+mkdir -p "${log_dir}"
+build_log="${log_dir}/jsc-build-${target}.log"
+echo "Writing build log: ${build_log}"
+
+set +e
+cmake --build "${build_dir}" --target "${target}" --parallel "${jobs}" 2>&1 | tee "${build_log}"
+build_rc=${PIPESTATUS[0]}
+set -e
+
+if [[ "${build_rc}" -ne 0 ]]; then
+  echo "JSC build failed. Log: ${build_log}" >&2
+  echo "First error-like lines:" >&2
+  grep -n -E '(^|[^[:alpha:]])(fatal error|error:|undefined reference|No such file)' "${build_log}" | head -n 80 >&2 || true
+  exit "${build_rc}"
+fi
 
 echo "JSC build probe OK: ${target}"
 find "${build_dir}" -maxdepth 4 -type f \

@@ -6,6 +6,8 @@ webkit_source="${WEBKIT_SOURCE:-/workspace/.bb10-build/webkit/WebKit}"
 build_dir="${JSC_BUILD_DIR:-/workspace/.bb10-build/jsc-gcc9/configure-probe}"
 toolchain_file="/workspace/tools/jsc/qnx-gcc9-toolchain.cmake"
 generator="${JSC_CMAKE_GENERATOR:-}"
+extra_c_flags="${JSC_EXTRA_C_FLAGS:--Wno-ignored-attributes}"
+extra_cxx_flags="${JSC_EXTRA_CXX_FLAGS:--Wno-ignored-attributes}"
 
 if [[ ! -d "${toolchain_root}" ]]; then
   echo "Missing GCC9 QNX toolchain root: ${toolchain_root}" >&2
@@ -141,6 +143,8 @@ common_cmake_args=(
   -DPORT=JSCOnly
   -DCMAKE_BUILD_TYPE=Release
   -DCMAKE_TOOLCHAIN_FILE="${toolchain_file}"
+  "-DCMAKE_C_FLAGS=${extra_c_flags}"
+  "-DCMAKE_CXX_FLAGS=${extra_cxx_flags}"
   -DENABLE_JIT=OFF
   -DENABLE_FTL_JIT=OFF
   -DENABLE_C_LOOP=ON

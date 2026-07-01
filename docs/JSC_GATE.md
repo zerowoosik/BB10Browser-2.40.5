@@ -280,3 +280,16 @@ If target names need inspection:
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Run-JSCBuildProbe.ps1 -Target list
 ```
+
+The configure wrapper now passes `-Wno-ignored-attributes` for C and C++ by
+default. This keeps GCC 9.3's repeated template-attribute warnings from
+swamping the SSH output while preserving real compile errors.
+
+The build wrapper writes the complete build output to:
+
+```text
+.bb10-build/jsc-gcc9/configure-wpe-2.40.5/jsc-build-jsc.log
+```
+
+When the build fails, it prints the first error-like lines from that log before
+returning the failing exit code.
