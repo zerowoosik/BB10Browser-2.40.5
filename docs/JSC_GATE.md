@@ -267,6 +267,13 @@ The bundled WPE WebKit 2.40.5 ICU headers do provide `U8_NEXT_OR_FFFD` in
 patches `UTF8Conversion.cpp` to include `<unicode/utf8.h>` explicitly so the
 ICU UTF-8 macros are visible to GCC 9.3.
 
+The explicit include moved the failing line number, proving the patch landed,
+but QNX still did not expose `U8_NEXT_OR_FFFD` to the compilation unit. The
+probe therefore also adds a guarded fallback macro: when `U8_NEXT_OR_FFFD` is
+missing, call `U8_NEXT` and convert negative/invalid results to `0xfffd`. This
+keeps newer ICU behavior when available and only fills the missing macro in the
+QNX compile gate.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:

@@ -80,6 +80,10 @@ if [[ -f "${utf8_conversion}" ]]; then
     echo "Patching UTF8Conversion.cpp to include ICU utf8 macros explicitly."
     sed -i.bak 's|#include <wtf/unicode/UTF8Conversion.h>|#include <wtf/unicode/UTF8Conversion.h>\n\n#include <unicode/utf8.h>|' "${utf8_conversion}"
   fi
+  if grep -q '#include <unicode/utf8.h>' "${utf8_conversion}" && ! grep -q 'BB10Browser JSC gate fallback for U8_NEXT_OR_FFFD' "${utf8_conversion}"; then
+    echo "Patching UTF8Conversion.cpp with U8_NEXT_OR_FFFD fallback."
+    sed -i.bak 's|#include <unicode/utf8.h>|#include <unicode/utf8.h>\n\n#ifndef U8_NEXT_OR_FFFD\n// BB10Browser JSC gate fallback for U8_NEXT_OR_FFFD when QNX exposes older ICU macros.\n#define U8_NEXT_OR_FFFD(s, i, length, c) do { \\\n    U8_NEXT(s, i, length, c); \\\n    if ((c) < 0) \\\n        (c) = 0xfffd; \\\n} while (false)\n#endif|' "${utf8_conversion}"
+  fi
 fi
 
 options_jsc_only="${webkit_source}/Source/cmake/OptionsJSCOnly.cmake"
