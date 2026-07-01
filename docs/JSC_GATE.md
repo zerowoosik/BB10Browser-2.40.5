@@ -274,6 +274,18 @@ missing, call `U8_NEXT` and convert negative/invalid results to `0xfffd`. This
 keeps newer ICU behavior when available and only fills the missing macro in the
 QNX compile gate.
 
+With the ICU fallback applied, the build progressed into POSIX threading and
+stopped at QNX signal flags:
+
+```text
+ThreadingPOSIX.cpp:202:27: error: 'SA_RESTART' was not declared in this scope
+```
+
+The signal handler only needs `SA_RESTART` when the platform exposes it. The
+configure probe now patches `ThreadingPOSIX.cpp` so platforms with
+`SA_RESTART` keep the original `SA_RESTART | SA_SIGINFO`, while QNX can compile
+with `SA_SIGINFO` alone.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:

@@ -86,6 +86,14 @@ if [[ -f "${utf8_conversion}" ]]; then
   fi
 fi
 
+threading_posix="${webkit_source}/Source/WTF/wtf/posix/ThreadingPOSIX.cpp"
+if [[ -f "${threading_posix}" ]]; then
+  if grep -q 'action.sa_flags = SA_RESTART | SA_SIGINFO;' "${threading_posix}"; then
+    echo "Patching ThreadingPOSIX.cpp to tolerate missing SA_RESTART."
+    sed -i.bak 's#        action.sa_flags = SA_RESTART | SA_SIGINFO;#if defined(SA_RESTART)\n        action.sa_flags = SA_RESTART | SA_SIGINFO;\n#else\n        action.sa_flags = SA_SIGINFO;\n#endif#' "${threading_posix}"
+  fi
+fi
+
 options_jsc_only="${webkit_source}/Source/cmake/OptionsJSCOnly.cmake"
 if [[ ! -d "${webkit_source}/Source/ThirdParty/capstone" && -f "${options_jsc_only}" ]]; then
   if grep -q 'SET_AND_EXPOSE_TO_BUILD(USE_CAPSTONE TRUE)' "${options_jsc_only}"; then
