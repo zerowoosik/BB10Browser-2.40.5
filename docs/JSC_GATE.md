@@ -401,6 +401,10 @@ regenerating an existing build directory, run the configure probe with:
 JSC_PATCH_ONLY=1 tools/jsc/jsc-configure-probe.sh
 ```
 
+The PowerShell wrapper forwards `JSC_PATCH_ONLY` into the Docker container, so
+the same mode can be used through `Run-JSCConfigureProbe.ps1` when driving the
+probe from Windows.
+
 `Run-JSCBuildProbe.ps1` uses the fixed Docker container name
 `bb10browser-jsc-build`. If that container is already running, the wrapper stops
 before starting another ninja process against the same build directory. This is

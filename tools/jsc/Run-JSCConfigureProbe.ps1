@@ -67,6 +67,7 @@ $buildContainer = '/workspace/' + ($BuildRel -replace '\\', '/')
     -e "WEBKIT_SOURCE=$webkitSourceContainer" `
     -e "JSC_BUILD_DIR=$buildContainer" `
     -e "JSC_CMAKE_GENERATOR=$Generator" `
+    -e "JSC_PATCH_ONLY=$($env:JSC_PATCH_ONLY)" `
     -v bb10-gcc9-work:/work `
     -v "${ProjectPath}:/workspace" `
     -w /workspace `
