@@ -31,6 +31,16 @@ if [[ ! -d "${webkit_source}/Source/JavaScriptCore" ]]; then
   exit 31
 fi
 
+platform_registers="${webkit_source}/Source/WTF/wtf/PlatformRegisters.h"
+if [[ -f "${platform_registers}" ]]; then
+  if [[ -f "${QNX_TARGET}/usr/include/ucontext.h" && ! -f "${QNX_TARGET}/usr/include/sys/ucontext.h" ]]; then
+    if grep -q '#include <sys/ucontext.h>' "${platform_registers}"; then
+      echo "Patching PlatformRegisters.h to include <ucontext.h> on QNX."
+      sed -i.bak 's|#include <sys/ucontext.h>|#if defined(__QNXNTO__)\n#include <ucontext.h>\n#else\n#include <sys/ucontext.h>\n#endif|' "${platform_registers}"
+    fi
+  fi
+fi
+
 options_jsc_only="${webkit_source}/Source/cmake/OptionsJSCOnly.cmake"
 if [[ ! -d "${webkit_source}/Source/ThirdParty/capstone" && -f "${options_jsc_only}" ]]; then
   if grep -q 'SET_AND_EXPOSE_TO_BUILD(USE_CAPSTONE TRUE)' "${options_jsc_only}"; then

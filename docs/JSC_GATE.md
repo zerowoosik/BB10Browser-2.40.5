@@ -190,6 +190,19 @@ Plain `-DUSE_CAPSTONE=OFF` was not enough because
 probe now patches the ignored `.bb10-build` release tree to set it to `FALSE`
 when `Source/ThirdParty/capstone` is absent.
 
+After configure generation succeeded, the first `jsc` target build reached C++
+compilation and stopped at a QNX header layout difference:
+
+```text
+fatal error: sys/ucontext.h: No such file or directory
+```
+
+The BB10/QNX target headers provide `usr/include/ucontext.h` but not
+`usr/include/sys/ucontext.h`. The configure probe now patches the ignored WPE
+release tree so `PlatformRegisters.h` includes `<ucontext.h>` when
+`__QNXNTO__` is defined and keeps the original `<sys/ucontext.h>` path for
+other platforms.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:
