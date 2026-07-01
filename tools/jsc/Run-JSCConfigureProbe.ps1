@@ -1,6 +1,6 @@
 param(
     [string]$ProjectPath = 'C:\bb10dev\BB10Browser',
-    [string]$Image = 'sw7ft/bb10-gcc9:latest',
+    [string]$Image = 'bb10browser-jsc-host:22.04',
     [string]$ToolchainRoot = '/work/tgxbb10-gcc9/root/qnx800',
     [string]$WebKitSourceRel = '.bb10-build\webkit\WebKit',
     [string]$BuildRel = '.bb10-build\jsc-gcc9\configure-probe',

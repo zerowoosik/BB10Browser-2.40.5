@@ -75,6 +75,16 @@ After that, upstream WebKit stopped the configure because its top-level
 `CMakeLists.txt` requires CMake `3.20` or newer. The next engineering step is a
 host-tools layer for the GCC9 Docker path, not a WebKit source patch.
 
+The host-tools layer is now represented by:
+
+```text
+tools/jsc/Dockerfile.jsc-host
+tools/jsc/Build-JSCHostImage.ps1
+```
+
+It uses Ubuntu 22.04 for modern CMake/Ninja while still mounting
+`bb10-gcc9-work` for the QNX ARM32 toolchain.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:

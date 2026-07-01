@@ -1,0 +1,26 @@
+FROM ubuntu:22.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        bison \
+        ca-certificates \
+        cmake \
+        curl \
+        file \
+        flex \
+        g++ \
+        gcc \
+        gperf \
+        git \
+        make \
+        ninja-build \
+        perl \
+        pkg-config \
+        python3 \
+        ruby \
+        tar \
+        wget \
+        xz-utils \
+    && rm -rf /var/lib/apt/lists/*

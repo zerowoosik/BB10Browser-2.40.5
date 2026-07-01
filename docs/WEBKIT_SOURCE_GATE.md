@@ -67,10 +67,18 @@ host tools, inspect the container with:
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Run-JSCHostToolsProbe.ps1
 ```
 
-This uses the existing `sw7ft/bb10-gcc9:latest` Docker image and the
-`bb10-gcc9-work` volume. It configures only the `JSCOnly` port with JIT disabled
-first. The probe prefers Ninja when available and falls back to `Unix Makefiles`
-when the GCC9 container does not include `ninja`:
+The raw `sw7ft/bb10-gcc9:latest` image is useful for the QNX GCC9 toolchain but
+is based on Ubuntu 16.04 and has CMake `3.5.1`. Current WebKit requires CMake
+`3.20` or newer. Build the project-local host-tools image before the real
+configure attempt:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Build-JSCHostImage.ps1
+```
+
+The configure probe defaults to `bb10browser-jsc-host:22.04` and still mounts
+the existing `bb10-gcc9-work` volume for the QNX compiler/sysroot. It configures
+only the `JSCOnly` port with JIT disabled first:
 
 ```text
 PORT=JSCOnly

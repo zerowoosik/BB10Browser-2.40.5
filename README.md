@@ -44,6 +44,7 @@ the first `JSCOnly` configure attempt:
 ```powershell
 cd C:\bb10dev\BB10Browser
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Fetch-WebKitSource.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Build-JSCHostImage.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Run-JSCConfigureProbe.ps1
 ```
 
