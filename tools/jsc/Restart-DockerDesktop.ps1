@@ -1,5 +1,6 @@
 param(
-    [int]$WaitSeconds = 120
+    [int]$WaitSeconds = 120,
+    [switch]$Hard
 )
 
 $ErrorActionPreference = 'Stop'
@@ -52,6 +53,10 @@ $wsl = Join-Path $env:SystemRoot 'System32\wsl.exe'
 if (Test-Path -LiteralPath $wsl) {
     & $wsl --terminate docker-desktop 2>$null
     & $wsl --terminate docker-desktop-data 2>$null
+    if ($Hard) {
+        Write-Host 'Shutting down WSL...'
+        & $wsl --shutdown
+    }
 }
 
 Start-Sleep -Seconds 8

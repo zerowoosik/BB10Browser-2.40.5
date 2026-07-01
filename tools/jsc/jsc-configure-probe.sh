@@ -47,6 +47,14 @@ if [[ -f "${platform_registers}" ]]; then
   fi
 fi
 
+math_extras="${webkit_source}/Source/WTF/wtf/MathExtras.h"
+if [[ -f "${math_extras}" ]]; then
+  if grep -q 'double fmodValue = fmod(trunc(d), maxPlusOne<unsigned long long>);' "${math_extras}"; then
+    echo "Patching MathExtras.h fmod() argument type for QNX GCC/libstdc++."
+    sed -i.bak 's|double fmodValue = fmod(trunc(d), maxPlusOne<unsigned long long>);|double fmodValue = fmod(trunc(d), static_cast<double>(maxPlusOne<unsigned long long>));|' "${math_extras}"
+  fi
+fi
+
 options_jsc_only="${webkit_source}/Source/cmake/OptionsJSCOnly.cmake"
 if [[ ! -d "${webkit_source}/Source/ThirdParty/capstone" && -f "${options_jsc_only}" ]]; then
   if grep -q 'SET_AND_EXPOSE_TO_BUILD(USE_CAPSTONE TRUE)' "${options_jsc_only}"; then

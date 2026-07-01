@@ -158,6 +158,12 @@ contexts, use:
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Restart-DockerDesktop.ps1
 ```
 
+If the same API `500` state persists after a normal restart, use the hard path:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Restart-DockerDesktop.ps1 -Hard
+```
+
 The configure and build wrappers use a timeout-based Docker readiness check so
 they do not hang indefinitely when Docker Desktop's engine pipe stops answering.
 If a wrapper still starts with no build output for an extended period, restart
@@ -208,6 +214,17 @@ NDK layout may expose it under `QNX_TARGET/usr/include`. The configure probe now
 checks both layouts and patches the ignored WPE release tree so
 `PlatformRegisters.h` includes `<ucontext.h>` when `__QNXNTO__` is defined and
 keeps the original `<sys/ucontext.h>` path for other platforms.
+
+With the QNX `ucontext` patch applied, the build advanced into more WTF source
+files and reached the next QNX GCC/libstdc++ compatibility issue:
+
+```text
+MathExtras.h:438:73: error: call of overloaded 'fmod(double, const float&)' is ambiguous
+```
+
+The configure probe now patches that ignored release tree line so the second
+`fmod()` argument is explicitly cast to `double`, avoiding the QNX math overload
+ambiguity without changing the intended calculation.
 
 ## JSC Build Defaults
 
