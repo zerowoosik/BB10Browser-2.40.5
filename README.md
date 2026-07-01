@@ -35,3 +35,17 @@ Mac-side source lives at:
 ```
 
 Use the normal BB10 Windows build helper for `package-debug`.
+
+## JavaScriptCore Source Gate
+
+After the native shell and GCC9 smoke pass, fetch the upstream WebKit source for
+the first `JSCOnly` configure attempt:
+
+```powershell
+cd C:\bb10dev\BB10Browser
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Fetch-WebKitSource.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Run-JSCConfigureProbe.ps1
+```
+
+The source checkout and configure output stay under `.bb10-build/` and are not
+committed to this project.

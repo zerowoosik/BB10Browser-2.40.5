@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+toolchain_root="${BB10_GCC9_ROOT:-/work/tgxbb10-gcc9/root/qnx800}"
+webkit_source="${WEBKIT_SOURCE:-/workspace/.bb10-build/webkit/WebKit}"
+build_dir="${JSC_BUILD_DIR:-/workspace/.bb10-build/jsc-gcc9/configure-probe}"
+toolchain_file="/workspace/tools/jsc/qnx-gcc9-toolchain.cmake"
+
+if [[ ! -d "${toolchain_root}" ]]; then
+  echo "Missing GCC9 QNX toolchain root: ${toolchain_root}" >&2
+  exit 20
+fi
+
+export QNX_HOST="${toolchain_root}/x86_64-linux"
+export QNX_TARGET="${toolchain_root}/arm-blackberry-qnx8eabi"
+export QNX_CONFIGURATION="/work/tgxbb10-gcc9/bbndk"
+export QNX_PREBUILT="${QNX_HOST}/arm-blackberry-qnx8eabi"
+export QNX_PREBUILT_GCCLIB="${QNX_HOST}/arm-blackberry-qnx8eabi/lib64/gcc/arm-blackberry-qnx8eabi/9.3.0"
+export QNX_INC="${toolchain_root}/include"
+export LD_LIBRARY_PATH="${QNX_HOST}/arm-blackberry-qnx8eabi/lib64:${LD_LIBRARY_PATH:-}"
+export PATH="${toolchain_root}/bin:${PATH}"
+
+if [[ ! -f "${webkit_source}/CMakeLists.txt" ]]; then
+  echo "WebKit source root is missing CMakeLists.txt: ${webkit_source}" >&2
+  exit 30
+fi
+
+if [[ ! -d "${webkit_source}/Source/JavaScriptCore" ]]; then
+  echo "WebKit source root is missing Source/JavaScriptCore: ${webkit_source}" >&2
+  exit 31
+fi
+
+if ! command -v cmake >/dev/null 2>&1; then
+  echo "cmake is not installed in the GCC9 container; cannot configure JSC yet." >&2
+  exit 40
+fi
+
+if ! command -v ninja >/dev/null 2>&1; then
+  echo "ninja is not installed in the GCC9 container; cannot configure JSC yet." >&2
+  exit 41
+fi
+
+command -v arm-blackberry-qnx8eabi-gcc
+command -v arm-blackberry-qnx8eabi-g++
+arm-blackberry-qnx8eabi-g++ --version | head -n 1
+cmake --version | head -n 1
+ninja --version
+
+rm -rf "${build_dir}"
+mkdir -p "${build_dir}"
+
+cmake_log="${build_dir}/cmake-configure.log"
+cmake_args=(
+  -S "${webkit_source}"
+  -B "${build_dir}"
+  -G Ninja
+  -DPORT=JSCOnly
+  -DCMAKE_BUILD_TYPE=Release
+  -DCMAKE_TOOLCHAIN_FILE="${toolchain_file}"
+  -DENABLE_JIT=OFF
+  -DENABLE_FTL_JIT=OFF
+  -DENABLE_C_LOOP=ON
+  -DENABLE_WEBASSEMBLY=OFF
+  -DUSE_SYSTEM_MALLOC=ON
+)
+
+echo "Configuring JavaScriptCore for QNX ARM32..."
+set +e
+cmake "${cmake_args[@]}" 2>&1 | tee "${cmake_log}"
+cmake_rc=${PIPESTATUS[0]}
+set -e
+
+if [[ "${cmake_rc}" -ne 0 ]]; then
+  echo "JSC configure failed. Log: ${cmake_log}" >&2
+  exit "${cmake_rc}"
+fi
+
+echo "JSC configure probe OK: ${build_dir}"

@@ -1,0 +1,36 @@
+set(CMAKE_SYSTEM_NAME QNX)
+set(CMAKE_SYSTEM_PROCESSOR armv7)
+set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+
+if(NOT DEFINED ENV{QNX_HOST})
+    message(FATAL_ERROR "QNX_HOST is not set")
+endif()
+
+if(NOT DEFINED ENV{QNX_TARGET})
+    message(FATAL_ERROR "QNX_TARGET is not set")
+endif()
+
+get_filename_component(BB10_GCC9_ROOT "$ENV{QNX_HOST}/.." ABSOLUTE)
+set(BB10_GCC9_BIN "${BB10_GCC9_ROOT}/bin")
+
+set(CMAKE_C_COMPILER "${BB10_GCC9_BIN}/arm-blackberry-qnx8eabi-gcc")
+set(CMAKE_CXX_COMPILER "${BB10_GCC9_BIN}/arm-blackberry-qnx8eabi-g++")
+set(CMAKE_AR "${BB10_GCC9_BIN}/arm-blackberry-qnx8eabi-ar")
+set(CMAKE_RANLIB "${BB10_GCC9_BIN}/arm-blackberry-qnx8eabi-ranlib")
+set(CMAKE_STRIP "${BB10_GCC9_BIN}/arm-blackberry-qnx8eabi-strip")
+
+set(CMAKE_SYSROOT "$ENV{QNX_TARGET}")
+set(CMAKE_FIND_ROOT_PATH
+    "$ENV{QNX_TARGET}"
+    "$ENV{QNX_PREBUILT}"
+    "$ENV{QNX_INC}"
+)
+
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+
+set(CMAKE_C_FLAGS_INIT "-D__QNXNTO__")
+set(CMAKE_CXX_FLAGS_INIT "-D__QNXNTO__ -fno-exceptions")
+set(CMAKE_EXE_LINKER_FLAGS_INIT "-lsocket")

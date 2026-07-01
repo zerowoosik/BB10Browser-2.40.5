@@ -35,6 +35,27 @@ GCC9 JSC gate smoke OK: .bb10-build/gcc9-smoke/out/jsc_gate_probe
 
 The output binary should be a QNX ARM32 ELF and is intentionally ignored by Git.
 
+## Current Result
+
+Verified on 2026-07-02 from the Windows build node:
+
+```text
+arm-blackberry-qnx8eabi-g++ (GCC) 9.3.0
+.bb10-build/gcc9-smoke/out/jsc_gate_probe:
+  ELF 32-bit LSB shared object, ARM, EABI5, dynamically linked,
+  interpreter /usr/lib/ldqnx.so.2
+NEEDED: libsocket.so.3
+NEEDED: libstdc++.so.6
+NEEDED: libm.so.2
+NEEDED: libgcc_s.so.1
+NEEDED: libc.so.3
+GCC9 JSC gate smoke OK
+```
+
+This proves the project can use the previously verified GCC 9.3 Docker
+toolchain for the next JavaScriptCore attempt. It does not prove that JSC
+itself builds yet.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:
@@ -48,9 +69,16 @@ Use these defaults for the first real JavaScriptCore attempt:
 
 ## First Real JSC Source Attempt
 
-When WebKit source is available, add a project-local build wrapper that points
-to that checkout rather than vendoring WebKit into this repository. The wrapper
-should build only JavaScriptCore first and run:
+The first WebKit source wrappers now live under:
+
+```text
+tools/jsc/
+```
+
+They keep the WebKit checkout under `.bb10-build/webkit/WebKit`, outside this
+repository. See `docs/WEBKIT_SOURCE_GATE.md`.
+
+The wrapper should build only JavaScriptCore first and run:
 
 ```text
 tools/jsc_smoke/es_smoke.js
