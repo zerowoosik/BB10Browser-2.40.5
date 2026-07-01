@@ -69,6 +69,8 @@ echo '# WebKitCommon compiler policy'
 tar -xJf '$archiveContainer' -O '$prefix/Source/cmake/WebKitCommon.cmake' | grep -n -E 'GCC|Clang|CMAKE_(C|CXX)_COMPILER|compiler|VERSION' | sed -n '1,80p'
 "@
 
+    $probe = $probe -replace "`r`n", "`n"
+
     & $docker --context desktop-linux run --rm --pull=never `
         -v "${ProjectPath}:/workspace" `
         -w /workspace `
