@@ -18,7 +18,8 @@ if (-not (Test-Path -LiteralPath $ProjectPath)) {
 $context = 'desktop-linux'
 
 function Test-DockerReady {
-    & $docker --context $context info *> $null
+    $check = '"' + $docker + '" --context ' + $context + ' info >NUL 2>NUL'
+    & cmd.exe /d /c $check
     return $LASTEXITCODE -eq 0
 }
 
