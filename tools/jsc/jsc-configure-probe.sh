@@ -57,6 +57,14 @@ if [[ -f "${math_extras}" ]]; then
   fi
 fi
 
+math_common="${webkit_source}/Source/JavaScriptCore/runtime/MathCommon.h"
+if [[ -f "${math_common}" ]]; then
+  if grep -q 'double reciprocal = std::ldexp(1, -exponent);' "${math_common}"; then
+    echo "Patching MathCommon.h ldexp() argument type for QNX GCC/libstdc++."
+    sed -i.bak 's|double reciprocal = std::ldexp(1, -exponent);|double reciprocal = std::ldexp(1.0, -exponent);|' "${math_common}"
+  fi
+fi
+
 fast_malloc="${webkit_source}/Source/WTF/wtf/FastMalloc.cpp"
 if [[ -f "${fast_malloc}" ]]; then
   if grep -q '#include <sys/resource.h>' "${fast_malloc}" && ! grep -q '#include <sys/time.h>' "${fast_malloc}"; then

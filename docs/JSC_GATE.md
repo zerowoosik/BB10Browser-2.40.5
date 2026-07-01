@@ -297,6 +297,18 @@ sys/resource.h:38:20: error: field 'ru_utime' has incomplete type 'timeval'
 configure probe now patches that source so QNX includes `<sys/time.h>` first,
 while preserving the original include order for other platforms.
 
+With the CPU time include patch applied, the build reached
+`LLIntOffsetsExtractor.cpp` and stopped in `MathCommon.h` on another QNX
+libstdc++ overload ambiguity:
+
+```text
+MathCommon.h:211:48: error: call of overloaded 'ldexp(int, int)' is ambiguous
+```
+
+The configure probe now patches that call from `std::ldexp(1, -exponent)` to
+`std::ldexp(1.0, -exponent)`, matching the intended double overload without
+changing the algorithm.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:
