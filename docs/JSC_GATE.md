@@ -110,6 +110,10 @@ The QNX toolchain probe found no Clang binaries in `bb10-gcc9-work`; only GCC
 9.3 is available. Therefore the next JSC path is WPE WebKit release baseline
 testing rather than current WebKit `main`.
 
+The WPE WebKit 2.52.4 release tarball downloaded correctly, but Windows
+`tar.exe` could not extract `.tar.xz` without an `xz` helper. The release fetch
+script now falls back to extraction inside the JSC host Docker image.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:
