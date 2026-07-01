@@ -53,8 +53,7 @@ package-debug: package-dev
 package-release: release
 	$(PACKAGER) -package $(BAR_RELEASE) -devMode -configuration Device-Release bar-descriptor.xml
 
-list-bar: package-dev
-	$(PACKAGER) -list $(BAR_DEBUG)
+list-bar: list-manifest
 
 list-manifest: package-dev
 	$(PACKAGER) -listManifest $(BAR_DEBUG)
