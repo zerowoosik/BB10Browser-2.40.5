@@ -18,17 +18,9 @@ if (-not (Test-Path -LiteralPath $ProjectPath)) {
 $env:DOCKER_CONFIG = 'C:\bb10dev\.docker-codex'
 $env:PATH = 'C:\Windows\System32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0'
 
-$previousErrorActionPreference = $ErrorActionPreference
-$ErrorActionPreference = 'Continue'
-$dockerInfo = & $docker info 2>&1
-$dockerInfoExitCode = $LASTEXITCODE
-$ErrorActionPreference = $previousErrorActionPreference
-
-if ($dockerInfoExitCode -ne 0) {
-    $message = ($dockerInfo | Out-String).Trim()
-    if ($message.Length -gt 0) {
-        Write-Host $message
-    }
+$dockerInfoCommand = '"' + $docker + '" info >NUL 2>NUL'
+& cmd.exe /d /c $dockerInfoCommand
+if ($LASTEXITCODE -ne 0) {
     throw 'Docker Desktop is not running or the Docker engine pipe is unavailable.'
 }
 
