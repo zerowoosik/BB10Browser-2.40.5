@@ -253,6 +253,20 @@ uses a temporary stack-pointer based approximation in
 classification, but it must be replaced with exact QNX stack bounds before the
 runtime `jsc` smoke is treated as product-quality evidence.
 
+With the StackBounds patch applied, the build progressed into WTF unicode code
+and stopped at an ICU macro visibility issue:
+
+```text
+UTF8Conversion.cpp:102:13: error: there are no arguments to 'U8_NEXT_OR_FFFD'
+UTF8Conversion.cpp:102:28: error: 'U8_NEXT_OR_FFFD' was not declared in this scope
+```
+
+The bundled WPE WebKit 2.40.5 ICU headers do provide `U8_NEXT_OR_FFFD` in
+`unicode/utf8.h`, but `UTF8Conversion.cpp` only included WebKit's
+`UTF8Conversion.h`, which includes `unicode/utypes.h`. The configure probe now
+patches `UTF8Conversion.cpp` to include `<unicode/utf8.h>` explicitly so the
+ICU UTF-8 macros are visible to GCC 9.3.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:

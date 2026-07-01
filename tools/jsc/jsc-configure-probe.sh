@@ -74,6 +74,14 @@ if [[ -f "${stack_bounds}" ]]; then
   fi
 fi
 
+utf8_conversion="${webkit_source}/Source/WTF/wtf/unicode/UTF8Conversion.cpp"
+if [[ -f "${utf8_conversion}" ]]; then
+  if grep -q '#include <wtf/unicode/UTF8Conversion.h>' "${utf8_conversion}" && ! grep -q '#include <unicode/utf8.h>' "${utf8_conversion}"; then
+    echo "Patching UTF8Conversion.cpp to include ICU utf8 macros explicitly."
+    sed -i.bak 's|#include <wtf/unicode/UTF8Conversion.h>|#include <wtf/unicode/UTF8Conversion.h>\n\n#include <unicode/utf8.h>|' "${utf8_conversion}"
+  fi
+fi
+
 options_jsc_only="${webkit_source}/Source/cmake/OptionsJSCOnly.cmake"
 if [[ ! -d "${webkit_source}/Source/ThirdParty/capstone" && -f "${options_jsc_only}" ]]; then
   if grep -q 'SET_AND_EXPOSE_TO_BUILD(USE_CAPSTONE TRUE)' "${options_jsc_only}"; then
