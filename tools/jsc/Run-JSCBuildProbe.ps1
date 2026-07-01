@@ -4,7 +4,8 @@ param(
     [string]$ToolchainRoot = '/work/tgxbb10-gcc9/root/qnx800',
     [string]$BuildRel = '.bb10-build\jsc-gcc9\configure-wpe-2.40.5',
     [string]$Target = 'jsc',
-    [int]$Jobs = 2
+    [int]$Jobs = 2,
+    [string]$ContainerName = 'bb10browser-jsc-build'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -61,7 +62,21 @@ if (-not (Test-DockerReady)) {
 
 $buildContainer = '/workspace/' + ($BuildRel -replace '\\', '/')
 
+$existingContainer = & $docker --context $context ps -a `
+    --filter "name=^/$ContainerName$" `
+    --format '{{.Status}}'
+
+if (-not [string]::IsNullOrWhiteSpace(($existingContainer | Out-String))) {
+    $status = ($existingContainer | Select-Object -First 1)
+    if ($status -like 'Up*') {
+        throw "JSC build container is already running: $ContainerName ($status)"
+    }
+
+    & $docker --context $context rm $ContainerName | Out-Host
+}
+
 & $docker --context $context run --rm --pull=never `
+    --name $ContainerName `
     -e "BB10_GCC9_ROOT=$ToolchainRoot" `
     -e "JSC_BUILD_DIR=$buildContainer" `
     -e "JSC_BUILD_TARGET=$Target" `

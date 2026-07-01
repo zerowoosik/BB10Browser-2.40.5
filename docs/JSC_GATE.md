@@ -400,3 +400,9 @@ regenerating an existing build directory, run the configure probe with:
 ```bash
 JSC_PATCH_ONLY=1 tools/jsc/jsc-configure-probe.sh
 ```
+
+`Run-JSCBuildProbe.ps1` uses the fixed Docker container name
+`bb10browser-jsc-build`. If that container is already running, the wrapper stops
+before starting another ninja process against the same build directory. This is
+intentional: concurrent ninja runs against
+`.bb10-build/jsc-gcc9/configure-wpe-2.40.5` can corrupt incremental state.
