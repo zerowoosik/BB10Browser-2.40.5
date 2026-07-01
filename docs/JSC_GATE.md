@@ -185,6 +185,11 @@ present in the WPE 2.40.5 tarball. The JSC gate does not need JIT/disassembler
 support first, so the probe now disables `USE_CAPSTONE` and API tests for the
 minimal configure path.
 
+Plain `-DUSE_CAPSTONE=OFF` was not enough because
+`Source/cmake/OptionsJSCOnly.cmake` forces `USE_CAPSTONE TRUE`. The configure
+probe now patches the ignored `.bb10-build` release tree to set it to `FALSE`
+when `Source/ThirdParty/capstone` is absent.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:

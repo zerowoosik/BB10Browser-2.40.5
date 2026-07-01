@@ -31,6 +31,14 @@ if [[ ! -d "${webkit_source}/Source/JavaScriptCore" ]]; then
   exit 31
 fi
 
+options_jsc_only="${webkit_source}/Source/cmake/OptionsJSCOnly.cmake"
+if [[ ! -d "${webkit_source}/Source/ThirdParty/capstone" && -f "${options_jsc_only}" ]]; then
+  if grep -q 'SET_AND_EXPOSE_TO_BUILD(USE_CAPSTONE TRUE)' "${options_jsc_only}"; then
+    echo "Patching JSCOnly USE_CAPSTONE to FALSE because ThirdParty/capstone is absent."
+    sed -i.bak 's/SET_AND_EXPOSE_TO_BUILD(USE_CAPSTONE TRUE)/SET_AND_EXPOSE_TO_BUILD(USE_CAPSTONE FALSE)/' "${options_jsc_only}"
+  fi
+fi
+
 if ! command -v cmake >/dev/null 2>&1; then
   echo "cmake is not installed in the GCC9 container; cannot configure JSC yet." >&2
   exit 40
