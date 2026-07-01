@@ -85,6 +85,11 @@ tools/jsc/Build-JSCHostImage.ps1
 It uses Ubuntu 22.04 for modern CMake/Ninja while still mounting
 `bb10-gcc9-work` for the QNX ARM32 toolchain.
 
+On the Windows SSH build node, Docker registry access may fail through Docker
+Desktop's credential helper. `Build-JSCHostImage.ps1` therefore uses a
+project-safe empty Docker config and the Docker Desktop Linux engine pipe for
+the image build step.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:

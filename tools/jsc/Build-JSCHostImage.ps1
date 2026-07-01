@@ -20,6 +20,8 @@ if (-not (Test-Path -LiteralPath $dockerfile)) {
 }
 
 $context = 'desktop-linux'
+$dockerHost = 'npipe:////./pipe/dockerDesktopLinuxEngine'
+$dockerConfig = 'C:\bb10dev\.docker-codex'
 
 function Test-DockerReady {
     $check = '"' + $docker + '" --context ' + $context + ' info >NUL 2>NUL'
@@ -42,11 +44,25 @@ if (-not (Test-DockerReady)) {
     throw 'Docker Desktop is not running or the Docker engine pipe is unavailable.'
 }
 
-& $docker --context $context build `
-    --pull `
-    -f $dockerfile `
-    -t $Image `
-    $ProjectPath
+$oldDockerConfig = $env:DOCKER_CONFIG
+$oldPath = $env:PATH
+
+try {
+    New-Item -ItemType Directory -Force $dockerConfig | Out-Null
+    Set-Content -LiteralPath (Join-Path $dockerConfig 'config.json') -Encoding ASCII -Value '{"auths":{}}'
+
+    $env:DOCKER_CONFIG = $dockerConfig
+    $env:PATH = 'C:\Windows\System32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0'
+
+    & $docker --host $dockerHost build `
+        --pull `
+        -f $dockerfile `
+        -t $Image `
+        $ProjectPath
+} finally {
+    $env:DOCKER_CONFIG = $oldDockerConfig
+    $env:PATH = $oldPath
+}
 
 if ($LASTEXITCODE -ne 0) {
     throw "JSC host image build failed with exit code $LASTEXITCODE"
