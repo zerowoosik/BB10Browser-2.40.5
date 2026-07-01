@@ -96,6 +96,13 @@ Expected outcome for the first run is either:
 - CMake rejects QNX/compiler/platform assumptions, which identifies the first
   WebKit-side portability patch area.
 
+If current WebKit rejects GCC 9.3, inspect whether a QNX Clang compiler is
+already present before moving to an older WebKit baseline:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Run-QNXToolchainProbe.ps1
+```
+
 ## Why This Is Not Yet The Browser
 
 Passing this gate means only that the WebKit source and GCC9/QNX CMake toolchain

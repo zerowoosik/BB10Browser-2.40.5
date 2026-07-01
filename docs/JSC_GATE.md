@@ -95,6 +95,17 @@ execute it, which points to a missing 32-bit runtime/loader rather than a missin
 toolchain. The host image now enables `i386` packages and installs the basic
 32-bit runtime libraries needed by the GCC9 QNX tools.
 
+With that fixed, WebKit CMake recognized the QNX GCC 9.3 compilers and then
+stopped at the current upstream compiler policy:
+
+```text
+GCC 12.2 or newer is required to build WebKit. Use a newer GCC version or Clang.
+```
+
+The next branch is to probe for an existing QNX Clang in the toolchain volume.
+If none exists, the JSC source gate must move to a WebKit baseline before this
+GCC 12.2 requirement.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:
