@@ -236,6 +236,23 @@ sys/resource.h:38:20: error: field 'ru_utime' has incomplete type 'timeval'
 The configure probe now patches `FastMalloc.cpp` to include `<sys/time.h>`
 before `<sys/resource.h>` when `__QNXNTO__` is defined.
 
+After quieting the repeated GCC template-attribute warnings, the next build
+probe progressed past the previous `FastMalloc.cpp` failure and stopped at QNX
+pthread stack-bound discovery:
+
+```text
+StackBounds.cpp:103:5: error: 'pthread_getattr_np' was not declared in this scope
+```
+
+WPE WebKit 2.40.5 assumes either BSD-style `pthread_attr_get_np()` or
+Linux/glibc-style `pthread_getattr_np()` for generic Unix. The QNX headers in
+the GCC9 toolchain expose neither in the current configure result. For the JSC
+compile gate, the configure probe now patches the ignored release tree so QNX
+uses a temporary stack-pointer based approximation in
+`StackBounds::newThreadStackBounds()`. This is good enough to continue compile
+classification, but it must be replaced with exact QNX stack bounds before the
+runtime `jsc` smoke is treated as product-quality evidence.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:
