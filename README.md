@@ -48,5 +48,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Build-JSCHostImage
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Run-JSCConfigureProbe.ps1
 ```
 
+When upstream WebKit `main` is too new for GCC 9.3, fetch a WPE WebKit release
+tarball and point the same configure probe at it:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Fetch-WPEWebKitRelease.ps1 -Version 2.52.4
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Run-JSCConfigureProbe.ps1 -WebKitSourceRel .bb10-build\wpewebkit\wpewebkit-2.52.4 -BuildRel .bb10-build\jsc-gcc9\configure-wpe-2.52.4
+```
+
 The source checkout and configure output stay under `.bb10-build/` and are not
 committed to this project.

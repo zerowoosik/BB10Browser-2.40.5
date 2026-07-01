@@ -106,6 +106,10 @@ The next branch is to probe for an existing QNX Clang in the toolchain volume.
 If none exists, the JSC source gate must move to a WebKit baseline before this
 GCC 12.2 requirement.
 
+The QNX toolchain probe found no Clang binaries in `bb10-gcc9-work`; only GCC
+9.3 is available. Therefore the next JSC path is WPE WebKit release baseline
+testing rather than current WebKit `main`.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:

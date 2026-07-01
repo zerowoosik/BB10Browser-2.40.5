@@ -52,6 +52,18 @@ If the sparse checkout turns out to hide a required CMake dependency, rerun with
 `-FullCheckout` or widen the sparse path list before judging WebKit too hard to
 use.
 
+For WPE feasibility, prefer official WPE WebKit release tarballs once upstream
+`main` is proven too new for the available compiler:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Fetch-WPEWebKitRelease.ps1 -Version 2.52.4
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Run-JSCConfigureProbe.ps1 `
+  -WebKitSourceRel .bb10-build\wpewebkit\wpewebkit-2.52.4 `
+  -BuildRel .bb10-build\jsc-gcc9\configure-wpe-2.52.4
+```
+
+Older WPE WebKit releases can be tested the same way by changing `-Version`.
+
 ## Configure Probe
 
 After the source checkout exists, run:
