@@ -1,0 +1,54 @@
+# BB10Browser Porting Gates
+
+This project follows the WPE/JSC-first plan. The current app is the native
+Screen/EGL smoke shell; it is not yet a browser.
+
+## Gate 1: Native Shell
+
+Status target:
+
+- Build a BB10 Core Native app.
+- Create a Screen window with EGL and OpenGL ES 2.0.
+- Render status text.
+- Receive touch, move, release, keyboard, and navigator exit events.
+- Avoid requiring `WIDTH` and `HEIGHT`; use display size fallback.
+
+## Gate 2: JavaScriptCore
+
+Status target:
+
+- Build a QNX ARM32 `jsc` executable.
+- Prefer LLInt/no-JIT first.
+- Run `tools/jsc_smoke/es_smoke.js`.
+- Record memory use and crash logs.
+
+## Gate 3: WebCore/WPE Minimal
+
+Status target:
+
+- Build enough WebCore/WPE to load local HTML/CSS/JS.
+- Keep WPEBackend-fdo as architecture reference only.
+- Implement a QNX Screen/BPS/libscreen backend or WPEPlatform adapter.
+
+## Gate 4: Network
+
+Status target:
+
+- Load HTTPS pages.
+- Validate certificate store behavior.
+- Compare TLS/socket/file-path issues against `sw7ft/chromium-for-bb10` and
+  BerryBrowser analysis without copying their binaries or packaged resources.
+
+## Gate 5: Product Shell
+
+Status target:
+
+- Single tab.
+- URL entry.
+- Back, forward, reload.
+- Mobile user agent.
+- 720, 540, and 420 profiles.
+- Constrained cache.
+
+Media, YouTube, WebAudio, and video are intentionally separate after HTML and
+HTTPS rendering work.

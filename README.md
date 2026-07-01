@@ -1,0 +1,37 @@
+# BB10Browser
+
+BB10Browser is the native BlackBerry 10 workbench for the WPE WebKit /
+JavaScriptCore browser port.
+
+The first product goal is not a full browser. The current app is a Core Native
+Screen + EGL + OpenGL ES 2.0 smoke shell that proves the window, input, and
+status-rendering path that WPE will eventually need.
+
+## Porting Gates
+
+1. Native shell: build and run a fullscreen BB10 Screen/EGL app.
+2. JavaScriptCore: build a QNX ARM32 `jsc` command and pass ES smoke tests.
+3. WebCore/WPE: render local HTML/CSS/JS.
+4. Network: prove HTTPS/TLS/cert behavior, using `chromium-for-bb10` and the
+   BerryBrowser artifact analysis only as QNX reference material.
+5. Product shell: single tab, URL input, navigation, mobile UA, constrained
+   cache, and 720/540/420 profiles.
+
+Existing Chromium/BerryBrowser binaries or packaged resources must not be
+copied into this project.
+
+## Build
+
+This project is built on the Windows BB10 node from:
+
+```text
+C:\bb10dev\BB10Browser
+```
+
+Mac-side source lives at:
+
+```text
+/Users/zerowoo6/blackberry/dev/BB10Browser
+```
+
+Use the normal BB10 Windows build helper for `package-debug`.

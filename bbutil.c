@@ -223,25 +223,25 @@ bbutil_init_egl(screen_context_t ctx) {
         return EXIT_FAILURE;
     }
 
-    const char *env = getenv("WIDTH");
-
-    if (0 == env) {
-        perror("failed getenv for WIDTH");
+    int display_size[2] = { 0, 0 };
+    rc = screen_get_display_property_iv(screen_disp, SCREEN_PROPERTY_SIZE, display_size);
+    if (rc) {
+        perror("screen_get_display_property_iv(SCREEN_PROPERTY_SIZE)");
         bbutil_terminate();
         return EXIT_FAILURE;
     }
 
-    int width = atoi(env);
+    const char *env = getenv("WIDTH");
+    int width = env ? atoi(env) : display_size[0];
 
     env = getenv("HEIGHT");
+    int height = env ? atoi(env) : display_size[1];
 
-    if (0 == env) {
-        perror("failed getenv for HEIGHT");
+    if (width <= 0 || height <= 0) {
+        fprintf(stderr, "Invalid screen size %dx%d\n", width, height);
         bbutil_terminate();
         return EXIT_FAILURE;
     }
-
-    int height = atoi(env);
     int size[2] = { width, height };
 
     rc = screen_set_window_property_iv(screen_win, SCREEN_PROPERTY_BUFFER_SIZE, size);
@@ -1037,4 +1037,3 @@ int bbutil_rotate_screen_surface(int angle) {
 
     return EXIT_SUCCESS;
 }
-

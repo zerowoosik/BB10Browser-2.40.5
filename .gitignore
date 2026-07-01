@@ -1,0 +1,17 @@
+.bb10-build/
+*.bar
+*.o
+*.a
+*.so
+*.so.*
+*.log
+
+arm/o*/
+x86/o*/
+Device-Debug/
+Device-Release/
+Simulator-Debug/
+
+.metadata/
+.recommenders/
+*.tmp
