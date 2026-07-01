@@ -383,3 +383,10 @@ The build wrapper writes the complete build output to:
 
 When the build fails, it prints the first error-like lines from that log before
 returning the failing exit code.
+
+To reapply the source-tree compatibility patches without deleting or
+regenerating an existing build directory, run the configure probe with:
+
+```bash
+JSC_PATCH_ONLY=1 tools/jsc/jsc-configure-probe.sh
+```

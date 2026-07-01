@@ -33,6 +33,8 @@ if [[ ! -d "${webkit_source}/Source/JavaScriptCore" ]]; then
   exit 31
 fi
 
+patch_only="${JSC_PATCH_ONLY:-0}"
+
 platform_registers="${webkit_source}/Source/WTF/wtf/PlatformRegisters.h"
 if [[ -f "${platform_registers}" ]]; then
   if grep -q '#include <sys/ucontext.h>' "${platform_registers}"; then
@@ -124,6 +126,11 @@ if [[ ! -d "${webkit_source}/Source/ThirdParty/capstone" && -f "${options_jsc_on
     echo "Patching JSCOnly USE_CAPSTONE to FALSE because ThirdParty/capstone is absent."
     sed -i.bak 's/SET_AND_EXPOSE_TO_BUILD(USE_CAPSTONE TRUE)/SET_AND_EXPOSE_TO_BUILD(USE_CAPSTONE FALSE)/' "${options_jsc_only}"
   fi
+fi
+
+if [[ "${patch_only}" == "1" ]]; then
+  echo "JSC source patch probe OK: ${webkit_source}"
+  exit 0
 fi
 
 if ! command -v cmake >/dev/null 2>&1; then
