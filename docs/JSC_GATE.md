@@ -220,3 +220,17 @@ tools/jsc_smoke/es_smoke.js
 
 Passing this smoke does not complete the browser. It only allows the project to
 advance to WebCore/WPE minimal rendering.
+
+## JSC Build Probe
+
+After configure succeeds, build the `jsc` target:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Run-JSCBuildProbe.ps1
+```
+
+If target names need inspection:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Run-JSCBuildProbe.ps1 -Target list
+```
