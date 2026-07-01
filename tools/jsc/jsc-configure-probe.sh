@@ -55,6 +55,14 @@ if [[ -f "${math_extras}" ]]; then
   fi
 fi
 
+fast_malloc="${webkit_source}/Source/WTF/wtf/FastMalloc.cpp"
+if [[ -f "${fast_malloc}" ]]; then
+  if grep -q '#include <sys/resource.h>' "${fast_malloc}" && ! grep -q '#include <sys/time.h>' "${fast_malloc}"; then
+    echo "Patching FastMalloc.cpp to include <sys/time.h> before <sys/resource.h> on QNX."
+    sed -i.bak 's|#include <sys/resource.h>|#if defined(__QNXNTO__)\n#include <sys/time.h>\n#endif\n#include <sys/resource.h>|' "${fast_malloc}"
+  fi
+fi
+
 options_jsc_only="${webkit_source}/Source/cmake/OptionsJSCOnly.cmake"
 if [[ ! -d "${webkit_source}/Source/ThirdParty/capstone" && -f "${options_jsc_only}" ]]; then
   if grep -q 'SET_AND_EXPOSE_TO_BUILD(USE_CAPSTONE TRUE)' "${options_jsc_only}"; then

@@ -226,6 +226,16 @@ The configure probe now patches that ignored release tree line so the second
 `fmod()` argument is explicitly cast to `double`, avoiding the QNX math overload
 ambiguity without changing the intended calculation.
 
+After that patch, the build advanced to `FastMalloc.cpp` and stopped because
+QNX `sys/resource.h` uses `struct timeval` without defining it itself:
+
+```text
+sys/resource.h:38:20: error: field 'ru_utime' has incomplete type 'timeval'
+```
+
+The configure probe now patches `FastMalloc.cpp` to include `<sys/time.h>`
+before `<sys/resource.h>` when `__QNXNTO__` is defined.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:
