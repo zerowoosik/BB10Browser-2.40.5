@@ -90,7 +90,7 @@ threading_posix="${webkit_source}/Source/WTF/wtf/posix/ThreadingPOSIX.cpp"
 if [[ -f "${threading_posix}" ]]; then
   if grep -q 'action.sa_flags = SA_RESTART | SA_SIGINFO;' "${threading_posix}"; then
     echo "Patching ThreadingPOSIX.cpp to tolerate missing SA_RESTART."
-    sed -i.bak 's#        action.sa_flags = SA_RESTART | SA_SIGINFO;#if defined(SA_RESTART)\n        action.sa_flags = SA_RESTART | SA_SIGINFO;\n#else\n        action.sa_flags = SA_SIGINFO;\n#endif#' "${threading_posix}"
+    sed -i.bak 's@        action.sa_flags = SA_RESTART | SA_SIGINFO;@#if defined(SA_RESTART)\n        action.sa_flags = SA_RESTART | SA_SIGINFO;\n#else\n        action.sa_flags = SA_SIGINFO;\n#endif@' "${threading_posix}"
   fi
 fi
 
