@@ -37,7 +37,7 @@ patch_only="${JSC_PATCH_ONLY:-0}"
 
 platform_registers="${webkit_source}/Source/WTF/wtf/PlatformRegisters.h"
 if [[ -f "${platform_registers}" ]]; then
-  if grep -q '#include <sys/ucontext.h>' "${platform_registers}"; then
+  if grep -q '#include <sys/ucontext.h>' "${platform_registers}" && ! grep -q '#include <ucontext.h>' "${platform_registers}"; then
     qnx_has_ucontext=0
     for include_root in "${QNX_INC}" "${QNX_TARGET}/usr/include" "${QNX_TARGET}/include"; do
       if [[ -f "${include_root}/ucontext.h" && ! -f "${include_root}/sys/ucontext.h" ]]; then
@@ -114,7 +114,7 @@ fi
 
 threading_posix="${webkit_source}/Source/WTF/wtf/posix/ThreadingPOSIX.cpp"
 if [[ -f "${threading_posix}" ]]; then
-  if grep -q 'action.sa_flags = SA_RESTART | SA_SIGINFO;' "${threading_posix}"; then
+  if grep -q 'action.sa_flags = SA_RESTART | SA_SIGINFO;' "${threading_posix}" && ! grep -q '#if defined(SA_RESTART)' "${threading_posix}"; then
     echo "Patching ThreadingPOSIX.cpp to tolerate missing SA_RESTART."
     sed -i.bak 's@        action.sa_flags = SA_RESTART | SA_SIGINFO;@#if defined(SA_RESTART)\n        action.sa_flags = SA_RESTART | SA_SIGINFO;\n#else\n        action.sa_flags = SA_SIGINFO;\n#endif@' "${threading_posix}"
   fi
