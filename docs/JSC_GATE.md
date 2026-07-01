@@ -197,11 +197,12 @@ compilation and stopped at a QNX header layout difference:
 fatal error: sys/ucontext.h: No such file or directory
 ```
 
-The BB10/QNX target headers provide `usr/include/ucontext.h` but not
-`usr/include/sys/ucontext.h`. The configure probe now patches the ignored WPE
-release tree so `PlatformRegisters.h` includes `<ucontext.h>` when
-`__QNXNTO__` is defined and keeps the original `<sys/ucontext.h>` path for
-other platforms.
+The BB10/QNX target headers provide `ucontext.h` but not `sys/ucontext.h`.
+The GCC9 Docker layout exposes that header through `QNX_INC`, while the stock
+NDK layout may expose it under `QNX_TARGET/usr/include`. The configure probe now
+checks both layouts and patches the ignored WPE release tree so
+`PlatformRegisters.h` includes `<ucontext.h>` when `__QNXNTO__` is defined and
+keeps the original `<sys/ucontext.h>` path for other platforms.
 
 ## JSC Build Defaults
 

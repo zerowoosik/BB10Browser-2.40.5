@@ -33,8 +33,14 @@ fi
 
 platform_registers="${webkit_source}/Source/WTF/wtf/PlatformRegisters.h"
 if [[ -f "${platform_registers}" ]]; then
-  if [[ -f "${QNX_TARGET}/usr/include/ucontext.h" && ! -f "${QNX_TARGET}/usr/include/sys/ucontext.h" ]]; then
-    if grep -q '#include <sys/ucontext.h>' "${platform_registers}"; then
+  if grep -q '#include <sys/ucontext.h>' "${platform_registers}"; then
+    qnx_has_ucontext=0
+    for include_root in "${QNX_INC}" "${QNX_TARGET}/usr/include" "${QNX_TARGET}/include"; do
+      if [[ -f "${include_root}/ucontext.h" && ! -f "${include_root}/sys/ucontext.h" ]]; then
+        qnx_has_ucontext=1
+      fi
+    done
+    if [[ "${qnx_has_ucontext}" -eq 1 ]]; then
       echo "Patching PlatformRegisters.h to include <ucontext.h> on QNX."
       sed -i.bak 's|#include <sys/ucontext.h>|#if defined(__QNXNTO__)\n#include <ucontext.h>\n#else\n#include <sys/ucontext.h>\n#endif|' "${platform_registers}"
     fi
