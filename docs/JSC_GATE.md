@@ -90,6 +90,11 @@ Desktop's credential helper. `Build-JSCHostImage.ps1` therefore uses a
 project-safe empty Docker config and the Docker Desktop Linux engine pipe for
 the image build step.
 
+The first Ubuntu 22.04 host image could see the QNX compiler but could not
+execute it, which points to a missing 32-bit runtime/loader rather than a missing
+toolchain. The host image now enables `i386` packages and installs the basic
+32-bit runtime libraries needed by the GCC9 QNX tools.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:

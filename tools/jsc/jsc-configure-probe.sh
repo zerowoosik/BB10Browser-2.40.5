@@ -66,8 +66,12 @@ case "${generator}" in
     ;;
 esac
 
-command -v arm-blackberry-qnx8eabi-gcc
-command -v arm-blackberry-qnx8eabi-g++
+compiler_c="$(command -v arm-blackberry-qnx8eabi-gcc)"
+compiler_cxx="$(command -v arm-blackberry-qnx8eabi-g++)"
+echo "${compiler_c}"
+echo "${compiler_cxx}"
+file "${compiler_c}" || true
+file "${compiler_cxx}" || true
 arm-blackberry-qnx8eabi-g++ --version | head -n 1
 cmake_version_line="$(cmake --version | head -n 1)"
 echo "${cmake_version_line}"

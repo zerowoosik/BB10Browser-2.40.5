@@ -2,7 +2,8 @@ FROM ubuntu:22.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update \
+RUN dpkg --add-architecture i386 \
+    && apt-get update \
     && apt-get install -y --no-install-recommends \
         bison \
         ca-certificates \
@@ -17,10 +18,16 @@ RUN apt-get update \
         make \
         ninja-build \
         perl \
+        libc6:i386 \
+        libgcc-s1:i386 \
+        libncurses5:i386 \
+        libstdc++6:i386 \
+        libtinfo5:i386 \
         pkg-config \
         python3 \
         ruby \
         tar \
         wget \
         xz-utils \
+        zlib1g:i386 \
     && rm -rf /var/lib/apt/lists/*
