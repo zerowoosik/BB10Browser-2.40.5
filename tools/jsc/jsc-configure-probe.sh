@@ -65,6 +65,14 @@ if [[ -f "${math_common}" ]]; then
   fi
 fi
 
+block_directory="${webkit_source}/Source/JavaScriptCore/heap/BlockDirectory.cpp"
+if [[ -f "${block_directory}" ]]; then
+  if grep -q 'decltype(mincore)' "${block_directory}" && ! grep -q 'BB10Browser JSC gate skips mincore' "${block_directory}"; then
+    echo "Patching BlockDirectory.cpp to skip missing mincore() on QNX."
+    perl -0pi.bak -e 's|    // FIXME: We should figure out a solution for Windows\.\n#if OS\(UNIX\)|    // FIXME: We should figure out a solution for Windows.\n#if defined(__QNXNTO__)\n    UNUSED_PARAM(stats);\n    // BB10Browser JSC gate skips mincore() page-residency stats because QNX does not expose mincore().\n#elif OS(UNIX)|s' "${block_directory}"
+  fi
+fi
+
 fast_malloc="${webkit_source}/Source/WTF/wtf/FastMalloc.cpp"
 if [[ -f "${fast_malloc}" ]]; then
   if grep -q '#include <sys/resource.h>' "${fast_malloc}" && ! grep -q '#include <sys/time.h>' "${fast_malloc}"; then

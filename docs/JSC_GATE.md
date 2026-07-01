@@ -309,6 +309,23 @@ The configure probe now patches that call from `std::ldexp(1, -exponent)` to
 `std::ldexp(1.0, -exponent)`, matching the intended double overload without
 changing the algorithm.
 
+With the `ldexp` patch applied, the build passed the previous 604-step failure,
+linked `LLIntOffsetsExtractor`, generated `LLIntAssembly.h`, and compiled
+`LowLevelInterpreter.cpp`. That file was a major build-time hotspot under GCC
+9.3 Release `-O3`, taking over ten minutes on the Windows Docker builder.
+
+The next stop was JavaScriptCore heap statistics code:
+
+```text
+BlockDirectory.cpp:68:77: error: 'mincore' was not declared in this scope
+```
+
+QNX does not expose the POSIX-ish `mincore()` API used here to estimate paged
+out MarkedBlock pages. This path is heap residency telemetry, not the core JS
+execution path, so the configure probe now patches
+`BlockDirectory::updatePercentageOfPagedOutPages()` to skip that statistic on
+QNX while leaving the UNIX/mincore path intact elsewhere.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:
