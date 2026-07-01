@@ -179,6 +179,12 @@ WebKit baseline. WPE WebKit 2.40.5 carries ICU `66.1` headers under
 `Source/WTF/icu`, so `jsc-configure-probe.sh` now passes that path as
 `ICU_INCLUDE_DIR`.
 
+With ICU fixed, configure then reached `Source/CMakeLists.txt` and failed
+because `USE_CAPSTONE` tried to add `Source/ThirdParty/capstone`, which is not
+present in the WPE 2.40.5 tarball. The JSC gate does not need JIT/disassembler
+support first, so the probe now disables `USE_CAPSTONE` and API tests for the
+minimal configure path.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:
