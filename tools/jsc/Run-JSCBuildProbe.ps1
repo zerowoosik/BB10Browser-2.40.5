@@ -26,9 +26,22 @@ if (-not (Test-Path -LiteralPath $buildPath)) {
 $context = 'desktop-linux'
 
 function Test-DockerReady {
-    $check = '"' + $docker + '" --context ' + $context + ' info >NUL 2>NUL'
-    & cmd.exe /d /c $check
-    return $LASTEXITCODE -eq 0
+    $job = Start-Job -ScriptBlock {
+        param($DockerPath, $DockerContext)
+        & $DockerPath --context $DockerContext info --format '{{.ServerVersion}}' 2>$null
+    } -ArgumentList $docker, $context
+
+    try {
+        if (-not (Wait-Job -Job $job -Timeout 8)) {
+            Stop-Job -Job $job -ErrorAction SilentlyContinue
+            return $false
+        }
+
+        $output = Receive-Job -Job $job -ErrorAction SilentlyContinue
+        return ($job.State -eq 'Completed' -and -not [string]::IsNullOrWhiteSpace(($output | Out-String)))
+    } finally {
+        Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+    }
 }
 
 if (-not (Test-DockerReady)) {

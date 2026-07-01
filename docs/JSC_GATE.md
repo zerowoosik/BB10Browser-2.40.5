@@ -158,6 +158,11 @@ contexts, use:
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Restart-DockerDesktop.ps1
 ```
 
+The configure and build wrappers use a timeout-based Docker readiness check so
+they do not hang indefinitely when Docker Desktop's engine pipe stops answering.
+If a wrapper still starts with no build output for an extended period, restart
+Docker Desktop with the helper above and rerun the same probe.
+
 After Docker recovery, WPE WebKit 2.40.5 `JSCOnly` configure reached real
 dependency discovery and stopped at ICU headers:
 
