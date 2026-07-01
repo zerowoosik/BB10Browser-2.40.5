@@ -60,6 +60,13 @@ After the source checkout exists, run:
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Run-JSCConfigureProbe.ps1
 ```
 
+If configure stops before WebKit logic because the GCC9 container lacks modern
+host tools, inspect the container with:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Run-JSCHostToolsProbe.ps1
+```
+
 This uses the existing `sw7ft/bb10-gcc9:latest` Docker image and the
 `bb10-gcc9-work` volume. It configures only the `JSCOnly` port with JIT disabled
 first. The probe prefers Ninja when available and falls back to `Unix Makefiles`

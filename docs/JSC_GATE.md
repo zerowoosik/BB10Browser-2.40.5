@@ -71,6 +71,10 @@ The next configure probe reached CMake `3.5.1`, which predates the modern
 `cmake -S/-B` form. The probe now uses that form only when supported and falls
 back to the older build-directory invocation.
 
+After that, upstream WebKit stopped the configure because its top-level
+`CMakeLists.txt` requires CMake `3.20` or newer. The next engineering step is a
+host-tools layer for the GCC9 Docker path, not a WebKit source patch.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:
