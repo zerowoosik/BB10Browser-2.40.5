@@ -108,6 +108,13 @@ common_cmake_args=(
   -DUSE_SYSTEM_MALLOC=ON
 )
 
+if [[ -d "${webkit_source}/Source/WTF/icu/unicode" ]]; then
+  echo "Using WebKit-bundled ICU headers: ${webkit_source}/Source/WTF/icu"
+  common_cmake_args+=(
+    "-DICU_INCLUDE_DIR:PATH=${webkit_source}/Source/WTF/icu"
+  )
+fi
+
 echo "Configuring JavaScriptCore for QNX ARM32..."
 set +e
 if [[ "${supports_modern_source_build}" -eq 1 ]]; then

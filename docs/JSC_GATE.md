@@ -158,6 +158,27 @@ contexts, use:
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Restart-DockerDesktop.ps1
 ```
 
+After Docker recovery, WPE WebKit 2.40.5 `JSCOnly` configure reached real
+dependency discovery and stopped at ICU headers:
+
+```text
+Failed to find all ICU components (missing: ICU_INCLUDE_DIR)
+Required is at least version "61.2"
+```
+
+The QNX GCC9 volume already provides target ICU libraries:
+
+```text
+libicudata.so
+libicui18n.so
+libicuuc.so
+```
+
+The stock BB10 NDK has ICU headers, but they are ICU `49.1.2`, too old for this
+WebKit baseline. WPE WebKit 2.40.5 carries ICU `66.1` headers under
+`Source/WTF/icu`, so `jsc-configure-probe.sh` now passes that path as
+`ICU_INCLUDE_DIR`.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:
