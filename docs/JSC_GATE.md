@@ -326,6 +326,16 @@ execution path, so the configure probe now patches
 `BlockDirectory::updatePercentageOfPagedOutPages()` to skip that statistic on
 QNX while leaving the UNIX/mincore path intact elsewhere.
 
+With the `mincore()` patch applied, the previous `UnifiedSource-ee8a7a7a-1.cpp`
+failure passed. The next stop was the same QNX/libstdc++ math overload family:
+
+```text
+MarkedSpace.cpp:72:101: error: call of overloaded 'pow(JSC::OptionsStorage::Double&, unsigned int&)' is ambiguous
+```
+
+The configure probe now patches that size-class calculation to cast both
+arguments to `double` before calling `pow()`.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:

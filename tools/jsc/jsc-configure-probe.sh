@@ -75,6 +75,14 @@ if [[ -f "${block_directory}" ]]; then
   fi
 fi
 
+marked_space="${webkit_source}/Source/JavaScriptCore/heap/MarkedSpace.cpp"
+if [[ -f "${marked_space}" ]]; then
+  if grep -q 'pow(Options::sizeClassProgression(), i);' "${marked_space}"; then
+    echo "Patching MarkedSpace.cpp pow() argument types for QNX GCC/libstdc++."
+    sed -i.bak 's|pow(Options::sizeClassProgression(), i);|pow(static_cast<double>(Options::sizeClassProgression()), static_cast<double>(i));|' "${marked_space}"
+  fi
+fi
+
 fast_malloc="${webkit_source}/Source/WTF/wtf/FastMalloc.cpp"
 if [[ -f "${fast_malloc}" ]]; then
   if grep -q '#include <sys/resource.h>' "${fast_malloc}" && ! grep -q '#include <sys/time.h>' "${fast_malloc}"; then
