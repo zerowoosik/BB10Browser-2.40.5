@@ -15,16 +15,29 @@ if (-not (Test-Path -LiteralPath $ProjectPath)) {
     throw "Project path does not exist: $ProjectPath"
 }
 
-$env:DOCKER_CONFIG = 'C:\bb10dev\.docker-codex'
-$env:PATH = 'C:\Windows\System32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0'
+$context = 'desktop-linux'
 
-$dockerInfoCommand = '"' + $docker + '" info >NUL 2>NUL'
-& cmd.exe /d /c $dockerInfoCommand
-if ($LASTEXITCODE -ne 0) {
+function Test-DockerReady {
+    & $docker --context $context info *> $null
+    return $LASTEXITCODE -eq 0
+}
+
+if (-not (Test-DockerReady)) {
+    & $docker desktop start | Out-Host
+    for ($i = 0; $i -lt 24; $i++) {
+        Start-Sleep -Seconds 5
+        if (Test-DockerReady) {
+            break
+        }
+        Write-Host ("Waiting for Docker Desktop engine... {0}/24" -f ($i + 1))
+    }
+}
+
+if (-not (Test-DockerReady)) {
     throw 'Docker Desktop is not running or the Docker engine pipe is unavailable.'
 }
 
-& $docker run --rm `
+& $docker --context $context run --rm --pull=never `
     -e "BB10_GCC9_ROOT=$ToolchainRoot" `
     -v bb10-gcc9-work:/work `
     -v "${ProjectPath}:/workspace" `
