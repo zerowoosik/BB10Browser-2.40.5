@@ -63,6 +63,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Run-JSCConfigurePr
 ```
 
 Older WPE WebKit releases can be tested the same way by changing `-Version`.
+To avoid extracting every large release tree just to check compiler policy, run:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Probe-WPEReleaseCompilerPolicy.ps1
+```
 
 ## Configure Probe
 

@@ -114,6 +114,10 @@ The WPE WebKit 2.52.4 release tarball downloaded correctly, but Windows
 `tar.exe` could not extract `.tar.xz` without an `xz` helper. The release fetch
 script now falls back to extraction inside the JSC host Docker image.
 
+WPE WebKit 2.52.4 extraction succeeded, but its `JSCOnly` configure reached the
+same GCC 12.2 requirement. Baseline search now needs to inspect older WPE
+release compiler policies before extracting another full tree.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:
