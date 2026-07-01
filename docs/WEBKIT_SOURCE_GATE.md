@@ -62,7 +62,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Run-JSCConfigurePr
 
 This uses the existing `sw7ft/bb10-gcc9:latest` Docker image and the
 `bb10-gcc9-work` volume. It configures only the `JSCOnly` port with JIT disabled
-first:
+first. The probe prefers Ninja when available and falls back to `Unix Makefiles`
+when the GCC9 container does not include `ninja`:
 
 ```text
 PORT=JSCOnly

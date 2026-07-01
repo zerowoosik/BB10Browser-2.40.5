@@ -3,7 +3,8 @@ param(
     [string]$Image = 'sw7ft/bb10-gcc9:latest',
     [string]$ToolchainRoot = '/work/tgxbb10-gcc9/root/qnx800',
     [string]$WebKitSourceRel = '.bb10-build\webkit\WebKit',
-    [string]$BuildRel = '.bb10-build\jsc-gcc9\configure-probe'
+    [string]$BuildRel = '.bb10-build\jsc-gcc9\configure-probe',
+    [string]$Generator = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -52,6 +53,7 @@ $buildContainer = '/workspace/' + ($BuildRel -replace '\\', '/')
     -e "BB10_GCC9_ROOT=$ToolchainRoot" `
     -e "WEBKIT_SOURCE=$webkitSourceContainer" `
     -e "JSC_BUILD_DIR=$buildContainer" `
+    -e "JSC_CMAKE_GENERATOR=$Generator" `
     -v bb10-gcc9-work:/work `
     -v "${ProjectPath}:/workspace" `
     -w /workspace `

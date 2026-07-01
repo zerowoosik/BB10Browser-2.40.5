@@ -56,6 +56,17 @@ This proves the project can use the previously verified GCC 9.3 Docker
 toolchain for the next JavaScriptCore attempt. It does not prove that JSC
 itself builds yet.
 
+The first WebKit source fetch also succeeded on 2026-07-02:
+
+```text
+WebKit HEAD: 9de1add22c90b99c1770c024c121cbe72e1eab4a
+Path: C:\bb10dev\BB10Browser\.bb10-build\webkit\WebKit
+```
+
+The first configure probe found a host-tool issue rather than a JSC/QNX issue:
+the GCC9 container did not include `ninja`. The probe now falls back to
+`Unix Makefiles` when `ninja` is unavailable.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:

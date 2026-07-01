@@ -5,6 +5,7 @@ toolchain_root="${BB10_GCC9_ROOT:-/work/tgxbb10-gcc9/root/qnx800}"
 webkit_source="${WEBKIT_SOURCE:-/workspace/.bb10-build/webkit/WebKit}"
 build_dir="${JSC_BUILD_DIR:-/workspace/.bb10-build/jsc-gcc9/configure-probe}"
 toolchain_file="/workspace/tools/jsc/qnx-gcc9-toolchain.cmake"
+generator="${JSC_CMAKE_GENERATOR:-}"
 
 if [[ ! -d "${toolchain_root}" ]]; then
   echo "Missing GCC9 QNX toolchain root: ${toolchain_root}" >&2
@@ -35,16 +36,46 @@ if ! command -v cmake >/dev/null 2>&1; then
   exit 40
 fi
 
-if ! command -v ninja >/dev/null 2>&1; then
-  echo "ninja is not installed in the GCC9 container; cannot configure JSC yet." >&2
-  exit 41
+if [[ -z "${generator}" ]]; then
+  if command -v ninja >/dev/null 2>&1; then
+    generator="Ninja"
+  elif command -v make >/dev/null 2>&1; then
+    generator="Unix Makefiles"
+  else
+    echo "Neither ninja nor make is installed in the GCC9 container; cannot configure JSC yet." >&2
+    exit 41
+  fi
 fi
+
+case "${generator}" in
+  Ninja)
+    if ! command -v ninja >/dev/null 2>&1; then
+      echo "Requested CMake generator Ninja, but ninja is not installed." >&2
+      exit 42
+    fi
+    ;;
+  "Unix Makefiles")
+    if ! command -v make >/dev/null 2>&1; then
+      echo "Requested CMake generator Unix Makefiles, but make is not installed." >&2
+      exit 43
+    fi
+    ;;
+  *)
+    echo "Unsupported JSC_CMAKE_GENERATOR: ${generator}" >&2
+    exit 44
+    ;;
+esac
 
 command -v arm-blackberry-qnx8eabi-gcc
 command -v arm-blackberry-qnx8eabi-g++
 arm-blackberry-qnx8eabi-g++ --version | head -n 1
 cmake --version | head -n 1
-ninja --version
+echo "CMake generator: ${generator}"
+if [[ "${generator}" == "Ninja" ]]; then
+  ninja --version
+else
+  make --version | head -n 1
+fi
 
 rm -rf "${build_dir}"
 mkdir -p "${build_dir}"
@@ -53,7 +84,7 @@ cmake_log="${build_dir}/cmake-configure.log"
 cmake_args=(
   -S "${webkit_source}"
   -B "${build_dir}"
-  -G Ninja
+  -G "${generator}"
   -DPORT=JSCOnly
   -DCMAKE_BUILD_TYPE=Release
   -DCMAKE_TOOLCHAIN_FILE="${toolchain_file}"
