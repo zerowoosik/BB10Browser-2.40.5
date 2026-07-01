@@ -40,7 +40,13 @@ if (-not (Test-DockerReady)) {
     throw 'Docker Desktop is not running or the Docker engine pipe is unavailable.'
 }
 
-foreach ($version in $Versions) {
+$versionList = @()
+foreach ($versionArg in $Versions) {
+    $versionList += ($versionArg -split ',')
+}
+$versionList = $versionList | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+
+foreach ($version in $versionList) {
     $archiveName = "wpewebkit-$version.tar.xz"
     $archivePath = Join-Path $releaseRoot $archiveName
     $url = "$BaseUrl/$archiveName"
