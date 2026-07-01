@@ -94,6 +94,14 @@ if [[ -f "${threading_posix}" ]]; then
   fi
 fi
 
+cpu_time_posix="${webkit_source}/Source/WTF/wtf/posix/CPUTimePOSIX.cpp"
+if [[ -f "${cpu_time_posix}" ]]; then
+  if grep -q '#include <sys/resource.h>' "${cpu_time_posix}" && ! grep -q '__QNXNTO__' "${cpu_time_posix}"; then
+    echo "Patching CPUTimePOSIX.cpp to include <sys/time.h> before <sys/resource.h> on QNX."
+    perl -0pi.bak -e 's|#include <sys/resource.h>\n#include <sys/time.h>|#if defined(__QNXNTO__)\n#include <sys/time.h>\n#endif\n#include <sys/resource.h>\n#if !defined(__QNXNTO__)\n#include <sys/time.h>\n#endif|s' "${cpu_time_posix}"
+  fi
+fi
+
 options_jsc_only="${webkit_source}/Source/cmake/OptionsJSCOnly.cmake"
 if [[ ! -d "${webkit_source}/Source/ThirdParty/capstone" && -f "${options_jsc_only}" ]]; then
   if grep -q 'SET_AND_EXPOSE_TO_BUILD(USE_CAPSTONE TRUE)' "${options_jsc_only}"; then

@@ -286,6 +286,17 @@ configure probe now patches `ThreadingPOSIX.cpp` so platforms with
 `SA_RESTART` keep the original `SA_RESTART | SA_SIGINFO`, while QNX can compile
 with `SA_SIGINFO` alone.
 
+With the signal patch applied, the build progressed to `CPUTimePOSIX.cpp` and
+hit the same QNX `sys/resource.h`/`timeval` ordering issue seen earlier:
+
+```text
+sys/resource.h:38:20: error: field 'ru_utime' has incomplete type 'timeval'
+```
+
+`CPUTimePOSIX.cpp` includes `<sys/resource.h>` before `<sys/time.h>`. The
+configure probe now patches that source so QNX includes `<sys/time.h>` first,
+while preserving the original include order for other platforms.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:
