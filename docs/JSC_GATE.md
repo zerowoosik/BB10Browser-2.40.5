@@ -151,6 +151,13 @@ The first attempt to run that configure got stuck while Docker Desktop's Linux
 engine was returning API `500` responses, so it did not produce a meaningful
 WebKit configure result.
 
+If Docker Desktop returns API `500` from both `desktop-linux` and `default`
+contexts, use:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Restart-DockerDesktop.ps1
+```
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:
