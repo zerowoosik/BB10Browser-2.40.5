@@ -147,8 +147,8 @@ sys_root = '${QNX_TARGET}'
 pkg_config_libdir = ['${prefix}/lib/pkgconfig', '${QNX_TARGET}/usr/lib/pkgconfig', '${QNX_TARGET}/usr/share/pkgconfig']
 
 [built-in options]
-c_args = ['--sysroot=${QNX_TARGET}', '-D__QNXNTO__', '-fPIC', '-Wno-error=format', '-include', 'stdint.h', '-DINT16_MIN=(-32767-1)', '-DINT16_MAX=32767', '-DUINT16_MAX=65535', '-DUINT32_MAX=4294967295U']
-cpp_args = ['--sysroot=${QNX_TARGET}', '-D__QNXNTO__', '-fPIC', '-Wno-error=format']
+c_args = ['--sysroot=${QNX_TARGET}', '-D__QNXNTO__', '-fPIC', '-Wno-error=format', '-Wno-error=nonnull', '-include', 'stdint.h', '-DINT16_MIN=(-32767-1)', '-DINT16_MAX=32767', '-DUINT16_MAX=65535', '-DUINT32_MAX=4294967295U']
+cpp_args = ['--sysroot=${QNX_TARGET}', '-D__QNXNTO__', '-fPIC', '-Wno-error=format', '-Wno-error=nonnull']
 c_link_args = ['--sysroot=${QNX_TARGET}', '-Wl,-rpath-link,${prefix}/lib', '-lsocket']
 cpp_link_args = ['--sysroot=${QNX_TARGET}', '-Wl,-rpath-link,${prefix}/lib', '-lsocket']
 EOF
