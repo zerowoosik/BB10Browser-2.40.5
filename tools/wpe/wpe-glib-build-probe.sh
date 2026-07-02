@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+toolchain_root="${BB10_GCC9_ROOT:-/work/tgxbb10-gcc9/root/qnx800}"
+deps_root="${WPE_DEPS_ROOT:-/workspace/.bb10-build/wpe-deps}"
+prefix="${WPE_DEPS_PREFIX:-${deps_root}/qnx-arm}"
+jobs="${WPE_DEPS_JOBS:-4}"
+libffi_version="${LIBFFI_VERSION:-3.4.6}"
+glib_version="${GLIB_VERSION:-2.74.7}"
+
+libffi_archive="${deps_root}/src/libffi-${libffi_version}.tar.gz"
+libffi_url="${LIBFFI_URL:-https://github.com/libffi/libffi/releases/download/v${libffi_version}/libffi-${libffi_version}.tar.gz}"
+libffi_src="${deps_root}/src/libffi-${libffi_version}"
+libffi_build="${deps_root}/build/libffi-${libffi_version}-qnx-arm"
+
+glib_series="${glib_version%.*}"
+glib_archive="${deps_root}/src/glib-${glib_version}.tar.xz"
+glib_url="${GLIB_URL:-https://download.gnome.org/sources/glib/${glib_series}/glib-${glib_version}.tar.xz}"
+glib_src="${deps_root}/src/glib-${glib_version}"
+glib_build="${deps_root}/build/glib-${glib_version}-qnx-arm"
+cross_file="${deps_root}/build/glib-${glib_version}-qnx-arm.cross"
+
+if [[ ! -d "${toolchain_root}" ]]; then
+  echo "Missing GCC9 QNX toolchain root: ${toolchain_root}" >&2
+  exit 20
+fi
+
+export QNX_HOST="${toolchain_root}/x86_64-linux"
+export QNX_TARGET="${toolchain_root}/arm-blackberry-qnx8eabi"
+export QNX_CONFIGURATION="/work/tgxbb10-gcc9/bbndk"
+export QNX_PREBUILT="${QNX_HOST}/arm-blackberry-qnx8eabi"
+export QNX_PREBUILT_GCCLIB="${QNX_HOST}/arm-blackberry-qnx8eabi/lib64/gcc/arm-blackberry-qnx8eabi/9.3.0"
+export QNX_INC="${toolchain_root}/include"
+export LD_LIBRARY_PATH="${QNX_HOST}/arm-blackberry-qnx8eabi/lib64:${LD_LIBRARY_PATH:-}"
+export PATH="${toolchain_root}/bin:${PATH}"
+
+readelf="${toolchain_root}/bin/arm-blackberry-qnx8eabi-readelf"
+
+for tool in curl tar make meson ninja pkg-config python3 "${toolchain_root}/bin/arm-blackberry-qnx8eabi-gcc"; do
+  if ! command -v "${tool}" >/dev/null 2>&1; then
+    echo "Missing required tool: ${tool}" >&2
+    exit 30
+  fi
+done
+
+mkdir -p "${deps_root}/src" "${deps_root}/build" "${prefix}"
+
+download_archive() {
+  local url="$1"
+  local archive="$2"
+
+  if [[ -f "${archive}" ]] && ! tar -tf "${archive}" >/dev/null 2>&1; then
+    echo "Removing invalid archive: ${archive}"
+    rm -f "${archive}"
+  fi
+
+  if [[ ! -f "${archive}" ]]; then
+    local tmp_archive="${archive}.tmp"
+    echo "Downloading ${url}"
+    rm -f "${tmp_archive}"
+    curl -L --fail --output "${tmp_archive}" "${url}"
+    mv "${tmp_archive}" "${archive}"
+  else
+    echo "Using existing archive: ${archive}"
+  fi
+}
+
+download_archive "${libffi_url}" "${libffi_archive}"
+if [[ ! -d "${libffi_src}" ]]; then
+  echo "Extracting ${libffi_archive}"
+  tar -xf "${libffi_archive}" -C "${deps_root}/src"
+fi
+
+if [[ -f "${prefix}/lib/pkgconfig/libffi.pc" && -f "${prefix}/lib/libffi.so" ]]; then
+  echo "libffi already installed: ${prefix}"
+else
+  echo "Building libffi ${libffi_version} for QNX ARM..."
+  rm -rf "${libffi_build}"
+  mkdir -p "${libffi_build}"
+  (
+    cd "${libffi_build}"
+    CC="${toolchain_root}/bin/arm-blackberry-qnx8eabi-gcc" \
+    AR="${toolchain_root}/bin/arm-blackberry-qnx8eabi-ar" \
+    RANLIB="${toolchain_root}/bin/arm-blackberry-qnx8eabi-ranlib" \
+    STRIP="${toolchain_root}/bin/arm-blackberry-qnx8eabi-strip" \
+    CFLAGS="--sysroot=${QNX_TARGET} -D__QNXNTO__ -fPIC" \
+    LDFLAGS="--sysroot=${QNX_TARGET} -lsocket" \
+    lt_cv_deplibs_check_method=pass_all \
+      "${libffi_src}/configure" \
+        --host=arm-blackberry-qnx8eabi \
+        --prefix="${prefix}" \
+        --disable-static \
+        --enable-shared
+    make -j "${jobs}"
+    make install
+  )
+fi
+
+download_archive "${glib_url}" "${glib_archive}"
+if [[ ! -d "${glib_src}" ]]; then
+  echo "Extracting ${glib_archive}"
+  tar -xf "${glib_archive}" -C "${deps_root}/src"
+fi
+
+if [[ -f "${prefix}/include/glib-2.0/glib.h" && -f "${prefix}/lib/libglib-2.0.so" ]]; then
+  echo "GLib already installed: ${prefix}"
+else
+  cat > "${cross_file}" <<EOF
+[binaries]
+c = '${toolchain_root}/bin/arm-blackberry-qnx8eabi-gcc'
+cpp = '${toolchain_root}/bin/arm-blackberry-qnx8eabi-g++'
+ar = '${toolchain_root}/bin/arm-blackberry-qnx8eabi-ar'
+strip = '${toolchain_root}/bin/arm-blackberry-qnx8eabi-strip'
+pkgconfig = 'pkg-config'
+python = '/usr/bin/python3'
+
+[host_machine]
+system = 'qnx'
+cpu_family = 'arm'
+cpu = 'armv7'
+endian = 'little'
+
+[properties]
+sys_root = '${QNX_TARGET}'
+pkg_config_libdir = ['${prefix}/lib/pkgconfig', '${QNX_TARGET}/usr/lib/pkgconfig', '${QNX_TARGET}/usr/share/pkgconfig']
+
+[built-in options]
+c_args = ['--sysroot=${QNX_TARGET}', '-D__QNXNTO__', '-fPIC']
+cpp_args = ['--sysroot=${QNX_TARGET}', '-D__QNXNTO__', '-fPIC']
+c_link_args = ['--sysroot=${QNX_TARGET}', '-Wl,-rpath-link,${prefix}/lib', '-lsocket']
+cpp_link_args = ['--sysroot=${QNX_TARGET}', '-Wl,-rpath-link,${prefix}/lib', '-lsocket']
+EOF
+
+  export PKG_CONFIG_SYSROOT_DIR=
+  export PKG_CONFIG_LIBDIR="${prefix}/lib/pkgconfig:${QNX_TARGET}/usr/lib/pkgconfig:${QNX_TARGET}/usr/share/pkgconfig"
+
+  echo "Building GLib ${glib_version} for QNX ARM..."
+  rm -rf "${glib_build}"
+  meson setup "${glib_build}" "${glib_src}" \
+    --cross-file "${cross_file}" \
+    --prefix "${prefix}" \
+    --libdir lib \
+    --buildtype release \
+    --wrap-mode default \
+    -Ddefault_library=shared \
+    -Dinternal_pcre=true \
+    -Dforce_posix_threads=true \
+    -Dtests=false \
+    -Dinstalled_tests=false \
+    -Dintrospection=disabled \
+    -Dgtk_doc=false \
+    -Dnls=disabled \
+    -Dlibmount=disabled \
+    -Dselinux=disabled \
+    -Dxattr=false \
+    -Dbsymbolic_functions=false
+  meson compile -C "${glib_build}" -j "${jobs}"
+  meson install -C "${glib_build}"
+fi
+
+export PKG_CONFIG_SYSROOT_DIR=
+export PKG_CONFIG_LIBDIR="${prefix}/lib/pkgconfig:${QNX_TARGET}/usr/lib/pkgconfig:${QNX_TARGET}/usr/share/pkgconfig"
+
+echo "Dependency prefix: ${prefix}"
+pkg-config --modversion libffi
+pkg-config --modversion glib-2.0
+pkg-config --modversion gobject-2.0
+pkg-config --modversion gio-2.0
+
+for file in \
+  "${prefix}/include/glib-2.0/glib.h" \
+  "${prefix}/lib/libffi.so" \
+  "${prefix}/lib/libglib-2.0.so" \
+  "${prefix}/lib/libgobject-2.0.so" \
+  "${prefix}/lib/libgio-2.0.so"; do
+  if [[ ! -e "${file}" ]]; then
+    echo "Missing expected GLib artifact: ${file}" >&2
+    exit 50
+  fi
+done
+
+for lib in libffi.so libglib-2.0.so libgobject-2.0.so libgio-2.0.so; do
+  file "${prefix}/lib/${lib}" || true
+  "${readelf}" -d "${prefix}/lib/${lib}" | grep -E 'NEEDED|SONAME' || true
+done
+
+echo "WPE GLib dependency probe OK: ${prefix}"
