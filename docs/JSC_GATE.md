@@ -539,12 +539,56 @@ GCC 9.3. It does not yet prove runtime execution on a BlackBerry device.
 
 The next gate is a runtime bundle and device smoke:
 
-- collect `jsc`, `libJavaScriptCore.so.1`, `libWTF.so.1`, ICU 66.1 target
-  libraries, and GCC runtime libraries that are not already present on BB10;
+- collect `jsc`, `libJavaScriptCore.so.1`, ICU 66.1 target libraries, GCC
+  runtime libraries that are not already present on BB10, and any extra
+  libraries that appear in `readelf -d` for later builds;
 - fix or override runtime library lookup, because current build artifacts still
   contain build-time RPATH entries such as the Docker `/workspace/...` path;
 - run `jsc` on-device with a small ES smoke script and capture exit code,
   stdout, memory use, and crash logs.
+
+The first runtime bundle helper is now present:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Run-JSCRuntimeBundle.ps1
+```
+
+It creates:
+
+```text
+C:\bb10dev\BB10Browser\.bb10-build\jsc-runtime\qnx-arm-jsc-smoke
+C:\bb10dev\BB10Browser\.bb10-build\jsc-runtime\qnx-arm-jsc-smoke.tar.gz
+```
+
+Verified bundle contents include:
+
+```text
+bin/jsc
+lib/libJavaScriptCore.so.1
+lib/libgcc_s.so.1
+lib/libicudata.so.66
+lib/libicui18n.so.66
+lib/libicuuc.so.66
+lib/libstdc++.so.6
+run-jsc-smoke.sh
+smoke/es_smoke.js
+deps.txt
+manifest.txt
+```
+
+The bundle tarball was generated on 2026-07-02 and was about 18 MB. The
+on-device smoke wrapper is:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Run-JSCDeviceSmoke.ps1
+```
+
+It expects rooted-device SSH at `root@169.254.0.1`, copies the tarball to
+`/accounts/1000/shared/misc/BB10Browser`, extracts it, and runs
+`./run-jsc-smoke.sh`.
+
+Current device status: `root@169.254.0.1` timed out from the Windows build node
+on 2026-07-02, so the runtime smoke has not been executed yet.
 
 ## JSC Build Defaults
 
