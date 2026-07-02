@@ -4,6 +4,8 @@ set -euo pipefail
 toolchain_root="${BB10_GCC9_ROOT:-/work/tgxbb10-gcc9/root/qnx800}"
 webkit_source="${WEBKIT_SOURCE:-/workspace/.bb10-build/wpewebkit/wpewebkit-2.40.5}"
 build_dir="${WPE_BUILD_DIR:-/workspace/.bb10-build/wpe-gcc9/configure-wpe-2.40.5-minimal}"
+icu_prefix="${WPE_ICU_PREFIX:-/workspace/.bb10-build/icu/qnx-arm-icu-66_1}"
+wpe_deps_prefix="${WPE_DEPS_PREFIX:-/workspace/.bb10-build/wpe-deps/qnx-arm}"
 jobs="${WPE_JOBS:-4}"
 
 if [[ ! -d "${toolchain_root}" ]]; then
@@ -34,6 +36,46 @@ JSC_BUILD_DIR="${build_dir}/patch-only" \
 bash /workspace/tools/jsc/jsc-configure-probe.sh
 
 cd "${build_dir}"
+
+if [[ -f build.ninja ]] && ! grep -q 'BB10BROWSER_WPE_LINK_DEPS_V1' build.ninja; then
+  echo "Patching build.ninja with QNX dependency rpath-link/link libraries."
+  WPE_DEPS_PREFIX_FOR_NINJA="${wpe_deps_prefix}" \
+  WPE_ICU_PREFIX_FOR_NINJA="${icu_prefix}" \
+  QNX_TARGET_FOR_NINJA="${QNX_TARGET}" \
+  python3 - build.ninja <<'PY'
+from pathlib import Path
+import os
+import sys
+
+path = Path(sys.argv[1])
+deps = os.environ["WPE_DEPS_PREFIX_FOR_NINJA"]
+icu = os.environ["WPE_ICU_PREFIX_FOR_NINJA"]
+qnx_target = os.environ["QNX_TARGET_FOR_NINJA"]
+extra_flags = (
+    f" -L{deps}/lib -L{icu}/lib"
+    f" -Wl,-rpath-link,{deps}/lib"
+    f" -Wl,-rpath-link,{icu}/lib"
+    f" -Wl,-rpath-link,{qnx_target}/usr/lib"
+)
+extra_libs = (
+    f" {deps}/lib/libintl.so.8"
+    f" {deps}/lib/libgmodule-2.0.so.0.7400.7"
+    f" {deps}/lib/libffi.so.9"
+    f" {deps}/lib/libpcre2-8.so"
+)
+
+lines = []
+for line in path.read_text().splitlines():
+    if line.startswith("  LINK_FLAGS =") and "-Wl,-rpath-link," not in line:
+        line += extra_flags
+    elif line.startswith("  LINK_LIBRARIES =") and "libpcre2-8.so" not in line:
+        line += extra_libs
+    lines.append(line)
+
+lines.append("# BB10BROWSER_WPE_LINK_DEPS_V1")
+path.write_text("\n".join(lines) + "\n")
+PY
+fi
 
 echo "WPE minimal build probe"
 echo "Build dir: ${build_dir}"

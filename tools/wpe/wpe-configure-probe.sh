@@ -100,6 +100,8 @@ rm -rf "${build_dir}"
 mkdir -p "${build_dir}"
 
 cmake_log="${build_dir}/cmake-configure.log"
+qnx_exe_linker_flags="-L${wpe_deps_prefix}/lib -L${icu_prefix}/lib -Wl,-rpath-link,${wpe_deps_prefix}/lib -Wl,-rpath-link,${icu_prefix}/lib -Wl,-rpath-link,${QNX_TARGET}/usr/lib -lsocket"
+qnx_standard_libraries="-lintl -lgmodule-2.0 -lffi -lpcre2-8 -lsocket"
 common_cmake_args=(
   -G "${generator}"
   -DPORT=WPE
@@ -176,6 +178,9 @@ common_cmake_args=(
   -DWPE_INCLUDE_DIR:PATH="${wpe_deps_prefix}/include/wpe-1.0"
   -DWPE_LIBRARY:FILEPATH="${wpe_deps_prefix}/lib/libwpe-1.0.so"
   -DCMAKE_PREFIX_PATH:STRING="${wpe_deps_prefix};${icu_prefix}"
+  -DCMAKE_EXE_LINKER_FLAGS:STRING="${qnx_exe_linker_flags}"
+  -DCMAKE_C_STANDARD_LIBRARIES:STRING="${qnx_standard_libraries}"
+  -DCMAKE_CXX_STANDARD_LIBRARIES:STRING="${qnx_standard_libraries}"
   "-DCMAKE_C_FLAGS=${extra_c_flags}"
   "-DCMAKE_CXX_FLAGS=${extra_cxx_flags}"
 )

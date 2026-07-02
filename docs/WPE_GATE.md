@@ -188,6 +188,13 @@ covered by the Linux/FreeBSD memory-pressure backend declarations, so the
 minimal gate patches the Unix backend to a QNX no-op and defers exact BB10
 memory-pressure integration to product tuning.
 
+After `WTF` passed, the next Gate 3C blocker was the
+`LLIntSettingsExtractor` link step. WPE's generated link line used GLib/GIO but
+did not expose the local dependency prefix through `-rpath-link`, so QNX `ld`
+could not resolve `libintl`, `libgmodule`, `libffi`, and `libpcre2-8`. The
+minimal build probe now patches `build.ninja`, and future configure runs pass
+the same QNX exe linker flags and standard libraries.
+
 The current libsoup2 probe is:
 
 ```powershell

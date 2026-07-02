@@ -4,6 +4,8 @@ param(
     [string]$ToolchainRoot = '/work/tgxbb10-gcc9/root/qnx800',
     [string]$WebKitSourceRel = '.bb10-build\wpewebkit\wpewebkit-2.40.5',
     [string]$BuildRel = '.bb10-build\wpe-gcc9\configure-wpe-2.40.5-minimal',
+    [string]$ICUPrefixRel = '.bb10-build\icu\qnx-arm-icu-66_1',
+    [string]$WPEDepsPrefixRel = '.bb10-build\wpe-deps\qnx-arm',
     [int]$Jobs = 4,
     [string]$ContainerName = 'bb10browser-wpe-minimal-build'
 )
@@ -57,6 +59,8 @@ if (-not (Test-DockerReady)) {
 
 $buildContainer = '/workspace/' + ($BuildRel -replace '\\', '/')
 $webkitSourceContainer = '/workspace/' + ($WebKitSourceRel -replace '\\', '/')
+$icuPrefixContainer = '/workspace/' + ($ICUPrefixRel -replace '\\', '/')
+$wpeDepsPrefixContainer = '/workspace/' + ($WPEDepsPrefixRel -replace '\\', '/')
 
 $existingContainer = & $docker --context $context ps -a `
     --filter "name=^/$ContainerName$" `
@@ -76,6 +80,8 @@ if (-not [string]::IsNullOrWhiteSpace(($existingContainer | Out-String))) {
     -e "BB10_GCC9_ROOT=$ToolchainRoot" `
     -e "WEBKIT_SOURCE=$webkitSourceContainer" `
     -e "WPE_BUILD_DIR=$buildContainer" `
+    -e "WPE_ICU_PREFIX=$icuPrefixContainer" `
+    -e "WPE_DEPS_PREFIX=$wpeDepsPrefixContainer" `
     -e "WPE_JOBS=$Jobs" `
     -v bb10-gcc9-work:/work `
     -v "${ProjectPath}:/workspace" `
