@@ -3,6 +3,10 @@
 This project follows the WPE/JSC-first plan. The current app is the native
 Screen/EGL smoke shell; it is not yet a browser.
 
+Gate work is now approval-based. After a gate or probe reaches a clear
+pass/fail point, stop and report before starting the next gate or large
+dependency probe.
+
 ## Gate 1: Native Shell
 
 Status target:
@@ -34,19 +38,14 @@ Current status:
 
 - WPE WebKit 2.40.5 configure reaches the WPE CMake path with QNX GCC 9.3 and
   the QNX-built ICU 66.1 prefix.
-- Cairo >= 1.14.0 is cleared with QNX ARM pixman/cairo libraries in
+- Cairo, Fontconfig, Freetype, HarfBuzz, JPEG, LibEpoxy, LibGcrypt, LibXml2,
+  ZLIB, PNG, SQLite, WebP, Unifdef, and libwpe are cleared from
   `.bb10-build/wpe-deps/qnx-arm`.
-- Fontconfig >= 2.8.0 and Freetype >= 2.4.2 are cleared with QNX ARM
-  expat/freetype/fontconfig libraries in `.bb10-build/wpe-deps/qnx-arm`.
-- HarfBuzz >= 0.9.18 and HarfBuzz-ICU are cleared with QNX ARM HarfBuzz 2.7.4
-  libraries in `.bb10-build/wpe-deps/qnx-arm`.
-- JPEG is cleared with QNX ARM libjpeg-turbo 2.1.5.1 in
-  `.bb10-build/wpe-deps/qnx-arm`.
-- LibEpoxy >= 1.4.0 is cleared with QNX ARM libepoxy 1.5.10 in
-  `.bb10-build/wpe-deps/qnx-arm`.
-- The current missing target dependency is LibGcrypt >= 1.6.0 plus
-  libgpg-error.
-- `tools/wpe/Run-WPEGcryptBuildProbe.ps1` is the next dependency probe.
+- WPE configure now stops at LibSoup >= 2.54.0.
+- The GLib pre-gate has partially progressed: libffi builds, GLib configure
+  succeeds, pcre2 fallback compiles past the QNX `UINT*_MAX` blocker, and the
+  current stop is GLib `-Werror=format` sentinel errors at build target 118/566.
+- Do not start the next GLib patch/probe or libsoup probe until approved.
 
 ## Gate 4: Network
 

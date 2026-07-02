@@ -20,6 +20,10 @@ status-rendering path that WPE will eventually need.
 Existing Chromium/BerryBrowser binaries or packaged resources must not be
 copied into this project.
 
+Gate execution is approval-based: after a gate/probe reaches a clear pass,
+failure, or blocker, report the result and wait before starting the next large
+gate.
+
 ## Build
 
 This project is built on the Windows BB10 node from:
@@ -109,3 +113,15 @@ After LibEpoxy is found, build the LibGcrypt/libgpg-error crypto dependency:
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEGcryptBuildProbe.ps1 -Jobs 4
 ```
+
+As of 2026-07-02, WPE configure has progressed past LibGcrypt, LibXml2,
+ZLIB/PNG, SQLite, WebP, and libwpe. It now stops at required LibSoup >= 2.54.0.
+The current pre-LibSoup GLib probe is:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEGLibBuildProbe.ps1 -Jobs 4
+```
+
+Current GLib status: libffi builds and GLib configures, but GLib compile stops
+at `-Werror=format` missing-sentinel errors. Do not continue that probe without
+explicit approval.

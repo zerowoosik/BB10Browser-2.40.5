@@ -4,6 +4,16 @@ The WPE gate starts after the JavaScriptCore build gate. The current purpose is
 not to build a full browser in one jump; it is to make WPE WebKit 2.40.5's
 configure step classify the BB10/QNX ARM32 dependency surface.
 
+## Gate Operation
+
+As of 2026-07-02, dependency work is run as approval checkpoints:
+
+- Finish the current probe or reach a clear blocker.
+- Report the exact pass/fail point and next candidate patch.
+- Do not start the next gate or large dependency probe until the user approves.
+
+This avoids silently turning one dependency gate into a multi-day chain.
+
 ## Current Configure Result
 
 Verified on 2026-07-02 from the Windows build node:
@@ -12,34 +22,40 @@ Verified on 2026-07-02 from the Windows build node:
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEConfigureProbe.ps1
 ```
 
-The probe successfully reached WPE WebKit's CMake configure path with:
+The WPE WebKit 2.40.5 configure probe now finds:
 
 ```text
 arm-blackberry-qnx8eabi-g++ (GCC) 9.3.0
 cmake version 3.22.1
 QNX-built ICU prefix: .bb10-build\icu\qnx-arm-icu-66_1
+Cairo 1.16.0
+Fontconfig 2.14.2
+Freetype 2.13.2
+HarfBuzz 2.7.4
+ICU 66.1
+JPEG/libjpeg-turbo 2.1.5.1
+LibEpoxy 1.5.10
+LibGcrypt 1.10.3
+LibXml2 2.10.4
+ZLIB 1.3.1
+PNG/libpng 1.6.43
+SQLite 3.45.3
+Unifdef 2.10
+WebP 1.3.2
+libwpe 1.14.1
 ```
 
-The first real WPE dependency failure was Cairo:
+The current WPE configure blocker is:
 
 ```text
-Could NOT find Cairo (missing: Cairo_LIBRARY Cairo_INCLUDE_DIR)
-Required is at least version "1.14.0"
+Could NOT find LibSoup: Found unsuitable version "", but required is at least "2.54.0"
+CMake Error at Source/cmake/OptionsWPE.cmake:187 (message):
+  libsoup is required.
 ```
 
-Cairo is now cleared by the Cairo/Pixman probe. After that, WPE configure found
-Cairo and stopped at Fontconfig:
-
-```text
-Found Cairo: .bb10-build/wpe-deps/qnx-arm/lib/libcairo.so
-found suitable version "1.16.0", minimum required is "1.14.0"
-
-Could NOT find Fontconfig (missing: Fontconfig_INCLUDE_DIR)
-Required is at least version "2.8.0"
-```
-
-This means the current gate is target dependency work, not another WebKit
-compiler baseline downgrade.
+This means the gate has moved from graphics/image/font dependencies into the
+network stack dependency surface: GLib/GIO, libsoup2, and then TLS/certificate
+support.
 
 ## Dependency Prefix
 
@@ -53,216 +69,90 @@ The configure probe exports this prefix through `PKG_CONFIG_LIBDIR`,
 `CMAKE_PREFIX_PATH`, and `BB10_EXTRA_FIND_ROOTS`, so libraries built there can
 be discovered without modifying the QNX GCC9 sysroot.
 
-## Cairo/Pixman Probe
+## Verified Dependency Probes
 
-The first dependency build probe is:
+Run these only when continuing the WPE dependency gate intentionally.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPECairoBuildProbe.ps1 -Jobs 4
-```
-
-It builds:
-
-```text
-pixman 0.42.2
-cairo 1.16.0
-```
-
-for QNX ARM32 into the WPE dependency prefix. This is intentionally a minimal
-Cairo build first: image/pixman surface support only, with desktop backends,
-OpenGL, PDF/SVG/PS, freetype/fontconfig, png, and gobject disabled until each
-dependency is proven separately.
-
-Verified on 2026-07-02:
-
-```text
-pixman 0.42.2
-cairo 1.16.0
-libpixman-1.so.42: QNX ARM shared library
-libcairo.so.11602: QNX ARM shared library
-```
-
-## Fontconfig/Freetype Probe
-
-The next dependency build probe is:
-
-```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEFontsBuildProbe.ps1 -Jobs 4
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEHarfBuzzBuildProbe.ps1 -Jobs 4
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEJPEGBuildProbe.ps1 -Jobs 4
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Build-JSCHostImage.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPELibEpoxyBuildProbe.ps1 -Jobs 4
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEGcryptBuildProbe.ps1 -Jobs 4
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPELibXml2BuildProbe.ps1 -Jobs 4
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEPNGBuildProbe.ps1 -Jobs 4
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPESQLiteBuildProbe.ps1 -Jobs 4
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEWebPBuildProbe.ps1 -Jobs 4
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPELibWPEBuildProbe.ps1 -Jobs 4
 ```
 
-It builds:
+Verified target artifacts include:
 
 ```text
+pixman 0.42.2
+cairo 1.16.0
 expat 2.6.2
 freetype 2.13.2
 fontconfig 2.14.2
-```
-
-into the same WPE dependency prefix. Freetype is kept minimal at first:
-`bzip2`, `png`, `harfbuzz`, and `brotli` are disabled until those dependencies
-are proven separately. Fontconfig cache generation is disabled during install
-because target `fc-cache` cannot be executed inside the Linux build container.
-
-Verified on 2026-07-02:
-
-```text
-expat 2.6.2
-freetype 26.1.20
-fontconfig 2.14.2
-libexpat.so.10: QNX ARM shared library
-libfreetype.so.26: QNX ARM shared library
-libfontconfig.so.13: QNX ARM shared library
-```
-
-After this probe, WPE configure finds Cairo, Fontconfig, and Freetype, then
-stops at HarfBuzz:
-
-```text
-Found Cairo: .bb10-build/wpe-deps/qnx-arm/lib/libcairo.so
-Found Fontconfig: ...
-Found Freetype: ...
-Required version (0.9.18) is higher than found version ()
-```
-
-The configure probe now pins Fontconfig and Freetype library paths to the WPE
-dependency prefix so CMake does not mix new headers with QNX sysroot libraries.
-
-## HarfBuzz Probe
-
-The next dependency build probe is:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEHarfBuzzBuildProbe.ps1 -Jobs 4
-```
-
-It builds:
-
-```text
-harfbuzz 2.7.4
-harfbuzz-icu
-```
-
-against the same WPE dependency prefix and the QNX-built ICU 66.1 prefix.
-GLib/GObject/Cairo/Graphite2 integration is disabled at first; WebKit's WPE
-configure needs HarfBuzz and HarfBuzz-ICU discovery before those optional pieces
-matter.
-
-After Cairo succeeds, rerun:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEConfigureProbe.ps1
-```
-
-The expected next result after the HarfBuzz probe is either:
-
-- CMake finds HarfBuzz and stops at PNG/JPEG/WebP/SQLite/GLib/LibSoup/WPE/
-  libepoxy; or
-- HarfBuzz builds but WPE later requires a shaping feature that the minimal
-  probe disabled, in which case that feature set must be expanded deliberately.
-
-Verified after reboot on 2026-07-02:
-
-```text
 harfbuzz 2.7.4
 harfbuzz-icu 2.7.4
-libharfbuzz.so.20704: QNX ARM shared library
-libharfbuzz-icu.so.20704: QNX ARM shared library
-```
-
-After HarfBuzz, WPE configure reaches the next required image dependency:
-
-```text
-Found HarfBuzz: .bb10-build/wpe-deps/qnx-arm/include/harfbuzz
-Could NOT find JPEG (missing: JPEG_INCLUDE_DIR)
-```
-
-The configure probe pins HarfBuzz library/include paths to the WPE dependency
-prefix because CMake otherwise can mix the new HarfBuzz headers with the older
-QNX sysroot HarfBuzz library.
-
-## JPEG Probe
-
-The next dependency build probe is:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEJPEGBuildProbe.ps1 -Jobs 4
-```
-
-It builds:
-
-```text
 libjpeg-turbo 2.1.5.1
-```
-
-for QNX ARM32 into the WPE dependency prefix with SIMD and TurboJPEG disabled
-for the first pass. WPE requires baseline `JPEG::JPEG` discovery before it can
-continue to libepoxy/libgcrypt/libxml2/png/sqlite/webp/libwpe checks.
-
-Verified on 2026-07-02:
-
-```text
-libjpeg-turbo 2.1.5.1
-libjpeg.so.8: QNX ARM shared library
-```
-
-After JPEG, WPE configure reaches the next required GL dispatch dependency:
-
-```text
-Found JPEG: .bb10-build/wpe-deps/qnx-arm/lib/libjpeg.so
-Could NOT find LibEpoxy: Found unsuitable version "", but required is at least "1.4.0"
-```
-
-## LibEpoxy Probe
-
-The next dependency build probe is:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPELibEpoxyBuildProbe.ps1 -Jobs 4
-```
-
-It builds:
-
-```text
 libepoxy 1.5.10
-```
-
-for QNX ARM32 into the WPE dependency prefix. The GCC9 QNX sysroot does not
-carry the BB10 EGL/GLES headers, so this probe mounts the stock BB10 NDK target
-read-only at `/bbndk-target` and uses its `EGL`, `GLES2`, `KHR`, and `dlfcn`
-headers during the libepoxy build.
-
-Verified on 2026-07-02:
-
-```text
-libepoxy 1.5.10
-libepoxy.so.0: QNX ARM shared library
-```
-
-After LibEpoxy, WPE configure reaches the next required crypto dependency:
-
-```text
-Found LibEpoxy: .bb10-build/wpe-deps/qnx-arm/include
-Could NOT find LibGcrypt (missing: LibGcrypt_LIBRARY LibGcrypt_INCLUDE_DIR
-LibGcrypt_GpgError_LIBRARY LibGcrypt_GpgError_INCLUDE_DIR)
-```
-
-## LibGcrypt Probe
-
-The next dependency build probe is:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEGcryptBuildProbe.ps1 -Jobs 4
-```
-
-It builds:
-
-```text
 libgpg-error 1.47
 libgcrypt 1.10.3
+libxml2 2.10.4
+zlib 1.3.1
+libpng 1.6.43
+sqlite 3.45.3
+libwebp 1.3.2
+libwebpdemux 1.3.2
+libwpe 1.14.1
+libxkbcommon 1.4.0
 ```
 
-for QNX ARM32 into the WPE dependency prefix. WebKit's `FindLibGcrypt.cmake`
-requires both `gcrypt.h`/`libgcrypt` and `gpg-error.h`/`libgpg-error`.
+Important QNX/GCC9 patches proven during `libwpe`:
+
+- Use `-idirafter /bbndk-target/usr/include` for BB10 NDK EGL headers so GCC
+  9.3 C++ `<cstring>`/`<cwchar>` does not collide with stock BB10 NDK C
+  headers.
+- Patch libxkbcommon's internal `eof()` scanner helper to avoid QNX
+  `unistd.h`'s `eof(int)` declaration.
+- Define missing QNX integer limit macros needed by libxkbcommon.
+
+## Current GLib/LibSoup Pre-Gate
+
+LibSoup is the next required WPE dependency. Before building libsoup2, the
+lower GLib/GIO stack must be proven.
+
+The current probe is:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEGLibBuildProbe.ps1 -Jobs 4
+```
+
+Observed status on 2026-07-02:
+
+```text
+libffi 3.4.6: QNX ARM shared build/install succeeded
+GLib 2.74.7: Meson configure succeeded
+pcre2 10.40 fallback: QNX ARM compile progressed past UINT*_MAX blockers
+GLib build stopped at 118/566
+```
+
+Current GLib blocker:
+
+```text
+glib/gcharset.c: error: missing sentinel in function call [-Werror=format=]
+glib/gbookmarkfile.c: error: missing sentinel in function call [-Werror=format=]
+```
+
+This is not yet a LibSoup failure. It is the next GLib compile compatibility
+patch candidate. The likely next experiment is to relax GLib's
+`-Werror=format` treatment for QNX GCC9 or patch the affected sentinel
+annotations/calls. Do not run that experiment until the next gate continuation
+is approved.
 
 ## Boundary
 
