@@ -93,9 +93,28 @@ fi
 
 intl_date_time_format="${webkit_source}/Source/JavaScriptCore/runtime/IntlDateTimeFormat.cpp"
 if [[ -f "${intl_date_time_format}" ]]; then
+  intl_datetime_icu_block='#if !defined(U_SHOW_INTERNAL_API)
+#define BB10BROWSER_RESTORE_U_SHOW_INTERNAL_API 1
+#define U_SHOW_INTERNAL_API 1
+#endif
+#include <unicode/utypes.h>
+#if defined(U_HIDE_INTERNAL_API)
+#undef U_HIDE_INTERNAL_API
+#endif
+// BB10Browser JSC gate exposes ICU date field declarations used by Intl.DateTimeFormat.
+#include <unicode/udat.h>
+#include <unicode/udatpg.h>
+#include <unicode/ufieldpositer.h>
+#if defined(BB10BROWSER_RESTORE_U_SHOW_INTERNAL_API)
+#undef U_SHOW_INTERNAL_API
+#undef BB10BROWSER_RESTORE_U_SHOW_INTERNAL_API
+#endif'
   if grep -q 'UDAT_PATTERN' "${intl_date_time_format}" && ! grep -q 'BB10Browser JSC gate exposes ICU date field declarations' "${intl_date_time_format}"; then
     echo "Patching IntlDateTimeFormat.cpp to expose ICU date field declarations."
-    perl -0pi.bak -e 's|#include "config\.h"\n#include "IntlDateTimeFormat\.h"|#include "config.h"\n\n#if defined(U_HIDE_INTERNAL_API)\n#define BB10BROWSER_RESTORE_U_HIDE_INTERNAL_API 1\n#undef U_HIDE_INTERNAL_API\n#endif\n// BB10Browser JSC gate exposes ICU date field declarations used by Intl.DateTimeFormat.\n#include <unicode/udat.h>\n#include <unicode/udatpg.h>\n#include <unicode/ufieldpositer.h>\n#if defined(BB10BROWSER_RESTORE_U_HIDE_INTERNAL_API)\n#define U_HIDE_INTERNAL_API 1\n#undef BB10BROWSER_RESTORE_U_HIDE_INTERNAL_API\n#endif\n\n#include "IntlDateTimeFormat.h"|s' "${intl_date_time_format}"
+    ICU_BLOCK="${intl_datetime_icu_block}" perl -0pi.bak -e 's|#include "config\.h"\n#include "IntlDateTimeFormat\.h"|#include "config.h"\n\n$ENV{ICU_BLOCK}\n\n#include "IntlDateTimeFormat.h"|s' "${intl_date_time_format}"
+  elif grep -q 'BB10Browser JSC gate exposes ICU date field declarations' "${intl_date_time_format}" && ! grep -q 'U_SHOW_INTERNAL_API' "${intl_date_time_format}"; then
+    echo "Updating IntlDateTimeFormat.cpp ICU date declaration patch to define U_SHOW_INTERNAL_API first."
+    ICU_BLOCK="${intl_datetime_icu_block}" perl -0pi.bak -e 's|#if defined\(U_HIDE_INTERNAL_API\)\n#define BB10BROWSER_RESTORE_U_HIDE_INTERNAL_API 1\n#undef U_HIDE_INTERNAL_API\n#endif\n// BB10Browser JSC gate exposes ICU date field declarations used by Intl\.DateTimeFormat\.\n#include <unicode/udat\.h>\n#include <unicode/udatpg\.h>\n#include <unicode/ufieldpositer\.h>\n#if defined\(BB10BROWSER_RESTORE_U_HIDE_INTERNAL_API\)\n#define U_HIDE_INTERNAL_API 1\n#undef BB10BROWSER_RESTORE_U_HIDE_INTERNAL_API\n#endif|$ENV{ICU_BLOCK}|s' "${intl_date_time_format}"
   fi
 fi
 

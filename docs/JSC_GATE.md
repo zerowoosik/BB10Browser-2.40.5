@@ -365,7 +365,8 @@ IntlDateTimeFormat.cpp:1393:90: error: 'ufieldpositer_open' was not declared in 
 The bundled ICU 66.1 headers do contain these declarations in `udat.h`,
 `udatpg.h`, and `ufieldpositer.h`. The configure probe now patches
 `IntlDateTimeFormat.cpp` to include those ICU date headers before the WebKit
-Intl headers, with `U_HIDE_INTERNAL_API` temporarily undefined for the include.
+Intl headers, with `U_SHOW_INTERNAL_API` temporarily enabled before `utypes.h`
+sets `U_HIDE_INTERNAL_API`.
 
 ## JSC Build Defaults
 
