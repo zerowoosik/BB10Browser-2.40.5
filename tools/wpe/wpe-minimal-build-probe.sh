@@ -35,6 +35,27 @@ WEBKIT_SOURCE="${webkit_source}" \
 JSC_BUILD_DIR="${build_dir}/patch-only" \
 bash /workspace/tools/jsc/jsc-configure-probe.sh
 
+decoding_options_header="${webkit_source}/Source/WebCore/platform/graphics/DecodingOptions.h"
+if [[ -f "${decoding_options_header}" ]] &&
+    grep -q 'bool operator==(const DecodingOptions&) const = default;' "${decoding_options_header}"; then
+  echo "Patching WebCore DecodingOptions equality for GCC 9.3..."
+  python3 - "${decoding_options_header}" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = "    bool operator==(const DecodingOptions&) const = default;"
+new = """    bool operator==(const DecodingOptions& other) const
+    {
+        return m_decodingMode == other.m_decodingMode && m_sizeForDrawing == other.m_sizeForDrawing;
+    }"""
+if old not in text:
+    raise SystemExit(f"expected DecodingOptions equality line not found in {path}")
+path.write_text(text.replace(old, new, 1))
+PY
+fi
+
 cd "${build_dir}"
 
 if [[ -f build.ninja ]] && ! grep -q 'BB10BROWSER_WPE_LINK_DEPS_V1' build.ninja; then
