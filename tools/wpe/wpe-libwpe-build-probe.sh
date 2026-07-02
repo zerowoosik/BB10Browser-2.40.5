@@ -88,6 +88,7 @@ else
   cat > "${cross_file}" <<EOF
 [binaries]
 c = '${toolchain_root}/bin/arm-blackberry-qnx8eabi-gcc'
+cpp = '${toolchain_root}/bin/arm-blackberry-qnx8eabi-g++'
 ar = '${toolchain_root}/bin/arm-blackberry-qnx8eabi-ar'
 strip = '${toolchain_root}/bin/arm-blackberry-qnx8eabi-strip'
 pkgconfig = 'pkg-config'
@@ -104,7 +105,9 @@ pkg_config_libdir = ['${pc_overlay}', '${prefix}/lib/pkgconfig', '${QNX_TARGET}/
 
 [built-in options]
 c_args = ['--sysroot=${QNX_TARGET}', '-I${bb10_ndk_target}/usr/include', '-D__QNXNTO__', '-fPIC']
+cpp_args = ['--sysroot=${QNX_TARGET}', '-I${bb10_ndk_target}/usr/include', '-D__QNXNTO__', '-fPIC']
 c_link_args = ['--sysroot=${QNX_TARGET}', '-L${bb10_ndk_target}/armle-v7/usr/lib', '-Wl,-rpath-link,${bb10_ndk_target}/armle-v7/usr/lib', '-Wl,-rpath-link,${prefix}/lib', '-lsocket']
+cpp_link_args = ['--sysroot=${QNX_TARGET}', '-L${bb10_ndk_target}/armle-v7/usr/lib', '-Wl,-rpath-link,${bb10_ndk_target}/armle-v7/usr/lib', '-Wl,-rpath-link,${prefix}/lib', '-lsocket']
 EOF
 
   echo "Building libwpe ${libwpe_version} for QNX ARM..."
