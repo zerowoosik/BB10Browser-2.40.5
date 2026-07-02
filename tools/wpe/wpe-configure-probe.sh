@@ -57,6 +57,29 @@ WEBKIT_SOURCE="${webkit_source}" \
 JSC_BUILD_DIR="${build_dir}/patch-only" \
 bash /workspace/tools/jsc/jsc-configure-probe.sh
 
+wpe_options="${webkit_source}/Source/cmake/OptionsWPE.cmake"
+if [[ -f "${wpe_options}" ]] &&
+    ! grep -q 'BB10Browser QNX disables GBM for Screen/EGL backend work' "${wpe_options}"; then
+  echo "Patching WPE options to keep GBM disabled on QNX..."
+  python3 - "${wpe_options}" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = "SET_AND_EXPOSE_TO_BUILD(USE_GBM TRUE)"
+new = """if (CMAKE_SYSTEM_NAME STREQUAL "QNX")
+    # BB10Browser QNX disables GBM for Screen/EGL backend work.
+    SET_AND_EXPOSE_TO_BUILD(USE_GBM FALSE)
+else ()
+    SET_AND_EXPOSE_TO_BUILD(USE_GBM TRUE)
+endif ()"""
+if old not in text:
+    raise SystemExit(f"expected USE_GBM line not found in {path}")
+path.write_text(text.replace(old, new, 1))
+PY
+fi
+
 if [[ -d "${icu_prefix}/include/unicode" ]]; then
   echo "Using QNX-built ICU prefix: ${icu_prefix}"
   extra_c_flags="-I${icu_prefix}/include -DU_SHOW_INTERNAL_API=1 -DUCONFIG_NO_FORMATTING=0 -DU_DISABLE_RENAMING=1 ${extra_c_flags}"
