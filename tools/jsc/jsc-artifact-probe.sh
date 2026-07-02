@@ -6,6 +6,7 @@ build_dir="${JSC_BUILD_DIR:-/workspace/.bb10-build/jsc-gcc9/configure-wpe-2.40.5
 icu_prefix="${JSC_ICU_PREFIX:-/workspace/.bb10-build/icu/qnx-arm-icu-66_1}"
 
 export PATH="${toolchain_root}/bin:${PATH}"
+export LD_LIBRARY_PATH="${toolchain_root}/x86_64-linux/arm-blackberry-qnx8eabi/lib64:${LD_LIBRARY_PATH:-}"
 
 jsc_bin="${build_dir}/bin/jsc"
 jsc_lib="${build_dir}/lib/libJavaScriptCore.so.1.0.0"
@@ -38,7 +39,7 @@ echo
 
 echo "ICU target libraries:"
 for lib in "${icu_uc}" "${icu_i18n}" "${icu_data}"; do
-  file "${lib}"
+  file -L "${lib}"
 done
 echo
 
