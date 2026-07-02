@@ -117,7 +117,8 @@ EOF
     --prefix "${prefix}" \
     --libdir lib \
     --buildtype release \
-    -Dlibxkbcommon:enable-x11=false
+    -Dlibxkbcommon:enable-x11=false \
+    -Dlibxkbcommon:enable-wayland=false
   meson compile -C "${libwpe_build}" -j "${jobs}"
   meson install -C "${libwpe_build}"
 fi
