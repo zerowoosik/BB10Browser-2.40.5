@@ -117,8 +117,8 @@ pkg_config_libdir = ['${prefix}/lib/pkgconfig', '${icu_prefix}/lib/pkgconfig', '
 [built-in options]
 c_args = ['--sysroot=${QNX_TARGET}', '-I${prefix}/include', '-I${icu_prefix}/include', '-D__QNXNTO__', '-fPIC', '-include', 'stdint.h']
 cpp_args = ['--sysroot=${QNX_TARGET}', '-I${prefix}/include', '-I${icu_prefix}/include', '-D__QNXNTO__', '-fPIC']
-c_link_args = ['--sysroot=${QNX_TARGET}', '-L${prefix}/lib', '-L${icu_prefix}/lib', '-Wl,-rpath-link,${prefix}/lib', '-Wl,-rpath-link,${icu_prefix}/lib', '-Wl,-rpath-link,${QNX_TARGET}/usr/lib', '-lsocket']
-cpp_link_args = ['--sysroot=${QNX_TARGET}', '-L${prefix}/lib', '-L${icu_prefix}/lib', '-Wl,-rpath-link,${prefix}/lib', '-Wl,-rpath-link,${icu_prefix}/lib', '-Wl,-rpath-link,${QNX_TARGET}/usr/lib', '-lsocket']
+c_link_args = ['--sysroot=${QNX_TARGET}', '-L${prefix}/lib', '-L${icu_prefix}/lib', '-Wl,-rpath-link,${prefix}/lib', '-Wl,-rpath-link,${icu_prefix}/lib', '-Wl,-rpath-link,${QNX_TARGET}/usr/lib', '-licui18n', '-lsocket']
+cpp_link_args = ['--sysroot=${QNX_TARGET}', '-L${prefix}/lib', '-L${icu_prefix}/lib', '-Wl,-rpath-link,${prefix}/lib', '-Wl,-rpath-link,${icu_prefix}/lib', '-Wl,-rpath-link,${QNX_TARGET}/usr/lib', '-licui18n', '-lsocket']
 EOF
 
   echo "Building libpsl ${libpsl_version} for QNX ARM..."
