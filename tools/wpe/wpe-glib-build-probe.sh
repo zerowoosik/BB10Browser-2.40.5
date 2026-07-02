@@ -142,14 +142,19 @@ EOF
     --libdir lib \
     --buildtype release \
     --wrap-mode default \
+    --force-fallback-for=pcre2 \
     -Ddefault_library=shared \
-    -Dinternal_pcre=true \
     -Dforce_posix_threads=true \
     -Dtests=false \
     -Dinstalled_tests=false \
-    -Dintrospection=disabled \
     -Dgtk_doc=false \
+    -Dman=false \
+    -Ddtrace=false \
+    -Dsystemtap=false \
+    -Dsysprof=disabled \
     -Dnls=disabled \
+    -Dglib_debug=disabled \
+    -Dlibelf=disabled \
     -Dlibmount=disabled \
     -Dselinux=disabled \
     -Dxattr=false \
