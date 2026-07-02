@@ -9,7 +9,7 @@ zlib_version="${ZLIB_VERSION:-1.3.1}"
 libpng_version="${LIBPNG_VERSION:-1.6.43}"
 
 zlib_archive="${deps_root}/src/zlib-${zlib_version}.tar.gz"
-zlib_url="${ZLIB_URL:-https://zlib.net/zlib-${zlib_version}.tar.gz}"
+zlib_url="${ZLIB_URL:-https://zlib.net/fossils/zlib-${zlib_version}.tar.gz}"
 zlib_src="${deps_root}/src/zlib-${zlib_version}"
 zlib_build="${deps_root}/build/zlib-${zlib_version}-qnx-arm"
 
@@ -50,9 +50,17 @@ mkdir -p "${deps_root}/src" "${deps_root}/build" "${prefix}"
 download_if_missing() {
   local url="$1"
   local archive="$2"
+  if [[ -f "${archive}" ]] && ! tar -tf "${archive}" >/dev/null 2>&1; then
+    echo "Removing invalid archive: ${archive}"
+    rm -f "${archive}"
+  fi
+
   if [[ ! -f "${archive}" ]]; then
+    local tmp_archive="${archive}.tmp"
     echo "Downloading ${url}"
-    curl -L --fail --output "${archive}" "${url}"
+    rm -f "${tmp_archive}"
+    curl -L --fail --output "${tmp_archive}" "${url}"
+    mv "${tmp_archive}" "${archive}"
   else
     echo "Using existing archive: ${archive}"
   fi
