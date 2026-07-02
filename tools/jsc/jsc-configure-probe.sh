@@ -83,6 +83,14 @@ if [[ -f "${marked_space}" ]]; then
   fi
 fi
 
+intl_number_format_inlines="${webkit_source}/Source/JavaScriptCore/runtime/IntlNumberFormatInlines.h"
+if [[ -f "${intl_number_format_inlines}" ]]; then
+  if grep -q 'ufieldpositer_next' "${intl_number_format_inlines}" && ! grep -q '#include <unicode/ufieldpositer.h>' "${intl_number_format_inlines}"; then
+    echo "Patching IntlNumberFormatInlines.h to include ICU UFieldPositionIterator declarations."
+    sed -i.bak 's|#include "JSGlobalObjectFunctions.h"|#include "JSGlobalObjectFunctions.h"\n\n#include <unicode/ufieldpositer.h>|' "${intl_number_format_inlines}"
+  fi
+fi
+
 fast_malloc="${webkit_source}/Source/WTF/wtf/FastMalloc.cpp"
 if [[ -f "${fast_malloc}" ]]; then
   if grep -q '#include <sys/resource.h>' "${fast_malloc}" && ! grep -q '#include <sys/time.h>' "${fast_malloc}"; then

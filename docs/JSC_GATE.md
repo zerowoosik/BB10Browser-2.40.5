@@ -336,6 +336,20 @@ MarkedSpace.cpp:72:101: error: call of overloaded 'pow(JSC::OptionsStorage::Doub
 The configure probe now patches that size-class calculation to cast both
 arguments to `double` before calling `pow()`.
 
+With the `pow()` patch applied, a clean WPE 2.40.5 configure/build reached
+`[824/1633]`. The build passed `LLIntSettingsExtractor`,
+`LLIntOffsetsExtractor`, `LowLevelInterpreter.cpp`, the previous
+`BlockDirectory.cpp`/`mincore()` failure, and the `MarkedSpace.cpp`/`pow()`
+failure. The next stop was an ICU declaration visibility issue:
+
+```text
+IntlNumberFormatInlines.h:214:16: error: 'ufieldpositer_next' was not declared in this scope
+```
+
+The WPE-bundled ICU headers include `unicode/ufieldpositer.h`, which declares
+`ufieldpositer_next()`. The configure probe now patches
+`IntlNumberFormatInlines.h` to include that header explicitly.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:
