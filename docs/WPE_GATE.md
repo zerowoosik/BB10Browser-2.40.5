@@ -94,6 +94,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEPNGBuildPro
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPESQLiteBuildProbe.ps1 -Jobs 4
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEWebPBuildProbe.ps1 -Jobs 4
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPELibWPEBuildProbe.ps1 -Jobs 4
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPESoupBuildProbe.ps1 -Jobs 4
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPETasn1BuildProbe.ps1 -Jobs 4
 ```
 
 Verified target artifacts include:
@@ -118,6 +120,8 @@ libwebp 1.3.2
 libwebpdemux 1.3.2
 libwpe 1.14.1
 libxkbcommon 1.4.0
+libpsl 0.21.5
+libsoup 2.74.3
 ```
 
 Important QNX/GCC9 patches proven during `libwpe`:
