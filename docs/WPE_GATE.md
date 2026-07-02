@@ -160,6 +160,44 @@ The expected next result after the HarfBuzz probe is either:
 - HarfBuzz builds but WPE later requires a shaping feature that the minimal
   probe disabled, in which case that feature set must be expanded deliberately.
 
+Verified after reboot on 2026-07-02:
+
+```text
+harfbuzz 2.7.4
+harfbuzz-icu 2.7.4
+libharfbuzz.so.20704: QNX ARM shared library
+libharfbuzz-icu.so.20704: QNX ARM shared library
+```
+
+After HarfBuzz, WPE configure reaches the next required image dependency:
+
+```text
+Found HarfBuzz: .bb10-build/wpe-deps/qnx-arm/include/harfbuzz
+Could NOT find JPEG (missing: JPEG_INCLUDE_DIR)
+```
+
+The configure probe pins HarfBuzz library/include paths to the WPE dependency
+prefix because CMake otherwise can mix the new HarfBuzz headers with the older
+QNX sysroot HarfBuzz library.
+
+## JPEG Probe
+
+The next dependency build probe is:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEJPEGBuildProbe.ps1 -Jobs 4
+```
+
+It builds:
+
+```text
+libjpeg-turbo 2.1.5.1
+```
+
+for QNX ARM32 into the WPE dependency prefix with SIMD and TurboJPEG disabled
+for the first pass. WPE requires baseline `JPEG::JPEG` discovery before it can
+continue to libepoxy/libgcrypt/libxml2/png/sqlite/webp/libwpe checks.
+
 ## Boundary
 
 This gate still does not use Chromium or BerryBrowser binaries/resources.

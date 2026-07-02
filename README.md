@@ -89,3 +89,9 @@ After Fontconfig/Freetype are found, build HarfBuzz and HarfBuzz-ICU:
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEHarfBuzzBuildProbe.ps1 -Jobs 4
 ```
+
+After HarfBuzz is found, build the first required image codec dependency:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEJPEGBuildProbe.ps1 -Jobs 4
+```

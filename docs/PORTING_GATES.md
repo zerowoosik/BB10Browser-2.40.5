@@ -38,8 +38,10 @@ Current status:
   `.bb10-build/wpe-deps/qnx-arm`.
 - Fontconfig >= 2.8.0 and Freetype >= 2.4.2 are cleared with QNX ARM
   expat/freetype/fontconfig libraries in `.bb10-build/wpe-deps/qnx-arm`.
-- The current missing target dependency is HarfBuzz >= 0.9.18.
-- `tools/wpe/Run-WPEHarfBuzzBuildProbe.ps1` is the next dependency probe.
+- HarfBuzz >= 0.9.18 and HarfBuzz-ICU are cleared with QNX ARM HarfBuzz 2.7.4
+  libraries in `.bb10-build/wpe-deps/qnx-arm`.
+- The current missing target dependency is JPEG.
+- `tools/wpe/Run-WPEJPEGBuildProbe.ps1` is the next dependency probe.
 
 ## Gate 4: Network
 
