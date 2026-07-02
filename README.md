@@ -83,3 +83,9 @@ After Cairo is found, the next expected dependency gate is Fontconfig/Freetype:
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEFontsBuildProbe.ps1 -Jobs 4
 ```
+
+After Fontconfig/Freetype are found, build HarfBuzz and HarfBuzz-ICU:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEHarfBuzzBuildProbe.ps1 -Jobs 4
+```

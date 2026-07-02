@@ -36,8 +36,10 @@ Current status:
   the QNX-built ICU 66.1 prefix.
 - Cairo >= 1.14.0 is cleared with QNX ARM pixman/cairo libraries in
   `.bb10-build/wpe-deps/qnx-arm`.
-- The current missing target dependency is Fontconfig >= 2.8.0.
-- `tools/wpe/Run-WPEFontsBuildProbe.ps1` is the next dependency probe.
+- Fontconfig >= 2.8.0 and Freetype >= 2.4.2 are cleared with QNX ARM
+  expat/freetype/fontconfig libraries in `.bb10-build/wpe-deps/qnx-arm`.
+- The current missing target dependency is HarfBuzz >= 0.9.18.
+- `tools/wpe/Run-WPEHarfBuzzBuildProbe.ps1` is the next dependency probe.
 
 ## Gate 4: Network
 

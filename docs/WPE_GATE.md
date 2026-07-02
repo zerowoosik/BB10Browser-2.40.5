@@ -27,8 +27,8 @@ Could NOT find Cairo (missing: Cairo_LIBRARY Cairo_INCLUDE_DIR)
 Required is at least version "1.14.0"
 ```
 
-Cairo is now cleared by the Cairo/Pixman probe. After that, WPE configure finds
-Cairo and stops at Fontconfig:
+Cairo is now cleared by the Cairo/Pixman probe. After that, WPE configure found
+Cairo and stopped at Fontconfig:
 
 ```text
 Found Cairo: .bb10-build/wpe-deps/qnx-arm/lib/libcairo.so
@@ -103,19 +103,62 @@ into the same WPE dependency prefix. Freetype is kept minimal at first:
 are proven separately. Fontconfig cache generation is disabled during install
 because target `fc-cache` cannot be executed inside the Linux build container.
 
+Verified on 2026-07-02:
+
+```text
+expat 2.6.2
+freetype 26.1.20
+fontconfig 2.14.2
+libexpat.so.10: QNX ARM shared library
+libfreetype.so.26: QNX ARM shared library
+libfontconfig.so.13: QNX ARM shared library
+```
+
+After this probe, WPE configure finds Cairo, Fontconfig, and Freetype, then
+stops at HarfBuzz:
+
+```text
+Found Cairo: .bb10-build/wpe-deps/qnx-arm/lib/libcairo.so
+Found Fontconfig: ...
+Found Freetype: ...
+Required version (0.9.18) is higher than found version ()
+```
+
+The configure probe now pins Fontconfig and Freetype library paths to the WPE
+dependency prefix so CMake does not mix new headers with QNX sysroot libraries.
+
+## HarfBuzz Probe
+
+The next dependency build probe is:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEHarfBuzzBuildProbe.ps1 -Jobs 4
+```
+
+It builds:
+
+```text
+harfbuzz 2.7.4
+harfbuzz-icu
+```
+
+against the same WPE dependency prefix and the QNX-built ICU 66.1 prefix.
+GLib/GObject/Cairo/Graphite2 integration is disabled at first; WebKit's WPE
+configure needs HarfBuzz and HarfBuzz-ICU discovery before those optional pieces
+matter.
+
 After Cairo succeeds, rerun:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEConfigureProbe.ps1
 ```
 
-The expected next result after the font probe is either:
+The expected next result after the HarfBuzz probe is either:
 
-- CMake finds Fontconfig/Freetype and stops at HarfBuzz/PNG/SQLite/GLib/
-  LibSoup/WPE/libepoxy; or
-- Fontconfig builds but WPE later requires a font/Cairo feature that the
-  minimal probes disabled, in which case that feature set must be expanded
-  deliberately.
+- CMake finds HarfBuzz and stops at PNG/JPEG/WebP/SQLite/GLib/LibSoup/WPE/
+  libepoxy; or
+- HarfBuzz builds but WPE later requires a shaping feature that the minimal
+  probe disabled, in which case that feature set must be expanded deliberately.
 
 ## Boundary
 
