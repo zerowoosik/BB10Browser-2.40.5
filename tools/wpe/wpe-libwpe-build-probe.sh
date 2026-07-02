@@ -41,7 +41,7 @@ export PATH="${toolchain_root}/bin:${PATH}"
 
 readelf="${toolchain_root}/bin/arm-blackberry-qnx8eabi-readelf"
 
-for tool in curl tar meson ninja pkg-config "${toolchain_root}/bin/arm-blackberry-qnx8eabi-gcc"; do
+for tool in curl tar meson ninja perl pkg-config "${toolchain_root}/bin/arm-blackberry-qnx8eabi-gcc"; do
   if ! command -v "${tool}" >/dev/null 2>&1; then
     echo "Missing required tool: ${tool}" >&2
     exit 30
@@ -82,6 +82,19 @@ if [[ ! -d "${libwpe_src}" ]]; then
   tar -xf "${libwpe_archive}" -C "${deps_root}/src"
 fi
 
+xkb_subproject="${libwpe_src}/subprojects/libxkbcommon-1.4.0"
+if [[ ! -d "${xkb_subproject}" ]]; then
+  echo "Downloading libwpe xkbcommon fallback subproject..."
+  meson subprojects download --sourcedir "${libwpe_src}" libxkbcommon
+fi
+
+if [[ -d "${xkb_subproject}/src" ]] \
+   && grep -R -q 'eof[[:space:]]*(struct scanner' "${xkb_subproject}/src"; then
+  echo "Patching libxkbcommon scanner eof() helper for QNX unistd.h collision..."
+  find "${xkb_subproject}/src" -type f \( -name '*.c' -o -name '*.h' -o -name '*.y' \) -print0 \
+    | xargs -0 perl -pi -e 's/\beof\s*\(/scanner_eof(/g'
+fi
+
 if [[ -f "${prefix}/include/wpe/wpe.h" && -f "${prefix}/lib/libwpe-1.0.so" ]]; then
   echo "libwpe already installed: ${prefix}"
 else
@@ -119,7 +132,9 @@ EOF
     --buildtype release \
     -Dlibxkbcommon:enable-x11=false \
     -Dlibxkbcommon:enable-wayland=false \
-    -Dlibxkbcommon:enable-docs=false
+    -Dlibxkbcommon:enable-docs=false \
+    -Dlibxkbcommon:enable-tools=false \
+    -Dlibxkbcommon:enable-xkbregistry=false
   meson compile -C "${libwpe_build}" -j "${jobs}"
   meson install -C "${libwpe_build}"
 fi
