@@ -34,8 +34,10 @@ Current status:
 
 - WPE WebKit 2.40.5 configure reaches the WPE CMake path with QNX GCC 9.3 and
   the QNX-built ICU 66.1 prefix.
-- The first missing target dependency is Cairo >= 1.14.0.
-- `tools/wpe/Run-WPECairoBuildProbe.ps1` is the next dependency probe.
+- Cairo >= 1.14.0 is cleared with QNX ARM pixman/cairo libraries in
+  `.bb10-build/wpe-deps/qnx-arm`.
+- The current missing target dependency is Fontconfig >= 2.8.0.
+- `tools/wpe/Run-WPEFontsBuildProbe.ps1` is the next dependency probe.
 
 ## Gate 4: Network
 

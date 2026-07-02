@@ -77,3 +77,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPECairoBuildP
 
 Then rerun the WPE configure probe to expose the next dependency gate. See
 `docs/WPE_GATE.md`.
+
+After Cairo is found, the next expected dependency gate is Fontconfig/Freetype:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEFontsBuildProbe.ps1 -Jobs 4
+```

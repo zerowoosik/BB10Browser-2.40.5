@@ -20,14 +20,25 @@ cmake version 3.22.1
 QNX-built ICU prefix: .bb10-build\icu\qnx-arm-icu-66_1
 ```
 
-The first real WPE dependency failure is Cairo:
+The first real WPE dependency failure was Cairo:
 
 ```text
 Could NOT find Cairo (missing: Cairo_LIBRARY Cairo_INCLUDE_DIR)
 Required is at least version "1.14.0"
 ```
 
-This means the next gate is a target dependency prefix, not another WebKit
+Cairo is now cleared by the Cairo/Pixman probe. After that, WPE configure finds
+Cairo and stops at Fontconfig:
+
+```text
+Found Cairo: .bb10-build/wpe-deps/qnx-arm/lib/libcairo.so
+found suitable version "1.16.0", minimum required is "1.14.0"
+
+Could NOT find Fontconfig (missing: Fontconfig_INCLUDE_DIR)
+Required is at least version "2.8.0"
+```
+
+This means the current gate is target dependency work, not another WebKit
 compiler baseline downgrade.
 
 ## Dependency Prefix
@@ -62,18 +73,49 @@ Cairo build first: image/pixman surface support only, with desktop backends,
 OpenGL, PDF/SVG/PS, freetype/fontconfig, png, and gobject disabled until each
 dependency is proven separately.
 
+Verified on 2026-07-02:
+
+```text
+pixman 0.42.2
+cairo 1.16.0
+libpixman-1.so.42: QNX ARM shared library
+libcairo.so.11602: QNX ARM shared library
+```
+
+## Fontconfig/Freetype Probe
+
+The next dependency build probe is:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEFontsBuildProbe.ps1 -Jobs 4
+```
+
+It builds:
+
+```text
+expat 2.6.2
+freetype 2.13.2
+fontconfig 2.14.2
+```
+
+into the same WPE dependency prefix. Freetype is kept minimal at first:
+`bzip2`, `png`, `harfbuzz`, and `brotli` are disabled until those dependencies
+are proven separately. Fontconfig cache generation is disabled during install
+because target `fc-cache` cannot be executed inside the Linux build container.
+
 After Cairo succeeds, rerun:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEConfigureProbe.ps1
 ```
 
-The expected next result is either:
+The expected next result after the font probe is either:
 
-- CMake finds Cairo and stops at the next missing WPE dependency, likely
-  Fontconfig/Freetype/HarfBuzz/PNG/SQLite/GLib/LibSoup/WPE/libepoxy; or
-- Cairo builds but WPE later requires a Cairo feature that the minimal probe
-  disabled, in which case the Cairo feature set must be expanded deliberately.
+- CMake finds Fontconfig/Freetype and stops at HarfBuzz/PNG/SQLite/GLib/
+  LibSoup/WPE/libepoxy; or
+- Fontconfig builds but WPE later requires a font/Cairo feature that the
+  minimal probes disabled, in which case that feature set must be expanded
+  deliberately.
 
 ## Boundary
 
