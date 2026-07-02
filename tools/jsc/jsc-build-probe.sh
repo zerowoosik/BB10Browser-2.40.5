@@ -34,7 +34,7 @@ fi
 if [[ -n "${icu_include_dir}" && -d "${icu_include_dir}/unicode" ]]; then
   export CPATH="${icu_include_dir}:${CPATH:-}"
   echo "Build ICU include override: ${icu_include_dir}"
-  if [[ -f "${build_dir}/build.ninja" ]] && ! grep -Fq -- "-I${icu_include_dir}" "${build_dir}/build.ninja"; then
+  if [[ -f "${build_dir}/build.ninja" ]] && ! grep -Fq -- "-I${icu_include_dir} -isystem ${icu_include_dir}" "${build_dir}/build.ninja"; then
     echo "Patching build.ninja to prefer bundled ICU as a normal include."
     ICU_INCLUDE_DIR_FOR_NINJA="${icu_include_dir}" perl -0pi -e 'my $p = $ENV{ICU_INCLUDE_DIR_FOR_NINJA}; s{\Q-isystem $p\E}{-I$p -isystem $p}g' "${build_dir}/build.ninja"
   fi

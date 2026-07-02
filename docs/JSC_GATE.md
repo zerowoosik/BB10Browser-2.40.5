@@ -389,6 +389,8 @@ failure, so the build probe also patches the existing `build.ninja` once to add
 `-I${ICU_INCLUDE_DIR}` before its `-isystem ${ICU_INCLUDE_DIR}` entry. Future
 configure runs pass the WPE ICU directory as a normal `-I` include and expose
 ICU internal formatting declarations needed by WebKit's Intl code.
+The patch guard checks for the exact `-I... -isystem ...` pair so unrelated ICU
+subdirectories do not make the build probe skip the Ninja rewrite.
 
 ## JSC Build Defaults
 
