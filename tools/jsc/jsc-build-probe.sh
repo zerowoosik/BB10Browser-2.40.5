@@ -26,6 +26,16 @@ export QNX_INC="${toolchain_root}/include"
 export LD_LIBRARY_PATH="${QNX_HOST}/arm-blackberry-qnx8eabi/lib64:${LD_LIBRARY_PATH:-}"
 export PATH="${toolchain_root}/bin:${PATH}"
 
+icu_include_dir=""
+if [[ -f "${build_dir}/CMakeCache.txt" ]]; then
+  icu_include_dir="$(awk -F= '/^ICU_INCLUDE_DIR:PATH=/{ value = $2 } END { print value }' "${build_dir}/CMakeCache.txt")"
+fi
+
+if [[ -n "${icu_include_dir}" && -d "${icu_include_dir}/unicode" ]]; then
+  export CPATH="${icu_include_dir}:${CPATH:-}"
+  echo "Build ICU include override: ${icu_include_dir}"
+fi
+
 echo "Build directory: ${build_dir}"
 echo "Build target: ${target}"
 echo "Build jobs: ${jobs}"

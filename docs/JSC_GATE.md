@@ -368,6 +368,24 @@ The bundled ICU 66.1 headers do contain these declarations in `udat.h`,
 Intl headers, with `U_SHOW_INTERNAL_API` temporarily enabled before `utypes.h`
 sets `U_HIDE_INTERNAL_API`.
 
+After that patch, the incremental build no longer returned to the full
+`1633`-edge graph; it stopped at `[1/798]` / `[2/798]` on the same Intl/ICU
+family. The generated CMake cache reports ICU headers from the WPE 2.40.5
+bundle, but ICU libraries from the QNX GCC9 sysroot:
+
+```text
+ICU_INCLUDE_DIR=/workspace/.bb10-build/wpewebkit/wpewebkit-2.40.5/Source/WTF/icu
+ICU_I18N_LIBRARY=/work/tgxbb10-gcc9/root/qnx800/arm-blackberry-qnx8eabi/usr/lib/libicui18n.so
+```
+
+That means the next probe needs to distinguish header selection from a possible
+header/library ABI gap. The build probe now reads `ICU_INCLUDE_DIR` from the
+existing `CMakeCache.txt` and exports it through `CPATH`, so the current build
+directory can retry from the incremental failure point without deleting and
+recreating the `1633`-edge configure tree. Future configure runs also pass the
+WPE ICU directory as a normal `-I` include and expose ICU internal formatting
+declarations needed by WebKit's Intl code.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:

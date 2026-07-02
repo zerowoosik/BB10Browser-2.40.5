@@ -246,8 +246,6 @@ common_cmake_args=(
   -DPORT=JSCOnly
   -DCMAKE_BUILD_TYPE=Release
   -DCMAKE_TOOLCHAIN_FILE="${toolchain_file}"
-  "-DCMAKE_C_FLAGS=${extra_c_flags}"
-  "-DCMAKE_CXX_FLAGS=${extra_cxx_flags}"
   -DENABLE_JIT=OFF
   -DENABLE_FTL_JIT=OFF
   -DENABLE_C_LOOP=ON
@@ -259,10 +257,17 @@ common_cmake_args=(
 
 if [[ -d "${webkit_source}/Source/WTF/icu/unicode" ]]; then
   echo "Using WebKit-bundled ICU headers: ${webkit_source}/Source/WTF/icu"
+  extra_c_flags="-I${webkit_source}/Source/WTF/icu -DU_SHOW_INTERNAL_API=1 -DUCONFIG_NO_FORMATTING=0 ${extra_c_flags}"
+  extra_cxx_flags="-I${webkit_source}/Source/WTF/icu -DU_SHOW_INTERNAL_API=1 -DUCONFIG_NO_FORMATTING=0 ${extra_cxx_flags}"
   common_cmake_args+=(
     "-DICU_INCLUDE_DIR:PATH=${webkit_source}/Source/WTF/icu"
   )
 fi
+
+common_cmake_args+=(
+  "-DCMAKE_C_FLAGS=${extra_c_flags}"
+  "-DCMAKE_CXX_FLAGS=${extra_cxx_flags}"
+)
 
 echo "Configuring JavaScriptCore for QNX ARM32..."
 set +e
