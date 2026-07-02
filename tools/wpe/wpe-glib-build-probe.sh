@@ -122,6 +122,31 @@ path.write_text(text)
 PY
     fi
   done
+
+  gspawn_file="${glib_src}/glib/gspawn.c"
+  if [[ -f "${gspawn_file}" ]] &&
+      ! grep -q 'BB10Browser QNX avoids spawn.h sys/part.h enum constants' "${gspawn_file}"; then
+    echo "  disabling spawn.h include for QNX in glib/gspawn.c"
+    python3 - "${gspawn_file}" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = """#ifdef HAVE_SPAWN_H
+#include <spawn.h>
+#endif /* HAVE_SPAWN_H */
+"""
+new = """#if defined(HAVE_SPAWN_H) && !defined(__QNXNTO__)
+#include <spawn.h>
+#endif /* HAVE_SPAWN_H && !__QNXNTO__ */
+/* BB10Browser QNX avoids spawn.h sys/part.h enum constants. */
+"""
+if old not in text:
+    raise SystemExit(f"expected spawn.h include block not found in {path}")
+path.write_text(text.replace(old, new))
+PY
+  fi
 fi
 
 if [[ -f "${prefix}/include/glib-2.0/glib.h" && -f "${prefix}/lib/libglib-2.0.so" ]]; then
