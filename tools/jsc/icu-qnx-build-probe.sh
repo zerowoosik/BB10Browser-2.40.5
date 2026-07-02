@@ -61,6 +61,17 @@ if [[ ! -x "${src_dir}/configure" ]]; then
   exit 31
 fi
 
+apply_icu_qnx_patches() {
+  local plurrule="${src_dir}/i18n/plurrule.cpp"
+
+  if [[ -f "${plurrule}" ]] && grep -q 'n = fmod(n, opNum);' "${plurrule}"; then
+    echo "Patching ICU plurrule.cpp fmod() argument type for QNX GCC/libstdc++."
+    perl -0pi.bak -e 's/n = fmod\(n, opNum\);/n = fmod(n, static_cast<double>(opNum));/g' "${plurrule}"
+  fi
+}
+
+apply_icu_qnx_patches
+
 echo "ICU source: ${src_dir}"
 echo "ICU prefix: ${prefix}"
 echo "Build jobs: ${jobs}"
