@@ -104,8 +104,9 @@ fi
 
 if [[ -d "${glib_src}" ]]; then
   echo "Applying QNX GLib warning-policy patch..."
-  grep -RIl -- '-Werror=format' "${glib_src}" | while IFS= read -r file; do
-    if ! grep -q 'BB10Browser QNX keeps format diagnostics non-fatal' "${file}"; then
+  find "${glib_src}" -type f \( -name 'meson.build' -o -name '*.py' \) -print | while IFS= read -r file; do
+    if grep -q -- '-Werror=format' "${file}" &&
+        ! grep -q 'BB10Browser QNX keeps format diagnostics non-fatal' "${file}"; then
       echo "  relaxing -Werror=format in ${file#${glib_src}/}"
       python3 - "$file" <<'PY'
 from pathlib import Path
