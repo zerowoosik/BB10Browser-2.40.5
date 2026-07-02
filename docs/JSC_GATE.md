@@ -462,6 +462,90 @@ If it succeeds, rerun the existing JSC build probe. `jsc-build-probe.sh`
 auto-detects `.bb10-build\icu\qnx-arm-icu-66_1` and patches the current
 `build.ninja` link lines from QNX ICU 49 to the QNX-built ICU 66.1 libraries.
 
+That ICU probe now succeeds on the Windows build node. One QNX/libstdc++
+compatibility patch was needed for ICU 66.1:
+
+```text
+plurrule.cpp:821: error: call of overloaded 'fmod(double&, std::int32_t&)' is ambiguous
+```
+
+`tools/jsc/icu-qnx-build-probe.sh` patches that ignored source tree so the
+second argument is cast to `double`. After that, the target install prefix was
+created at:
+
+```text
+C:\bb10dev\BB10Browser\.bb10-build\icu\qnx-arm-icu-66_1
+```
+
+The ICU target libraries are QNX ARM32 ELF shared objects and export the
+unrenamed symbols that JavaScriptCore needs:
+
+```text
+u_getVersion
+u_strlen
+ucfpos_open
+udat_formatForFields
+udtitvfmt_openResult
+unumf_openResult
+ureldatefmt_open
+```
+
+With that ICU prefix present, `Run-JSCBuildProbe.ps1 -Jobs 4` now builds the
+`jsc` target successfully. Verified on 2026-07-02:
+
+```text
+JSC build probe OK: jsc
+.bb10-build/jsc-gcc9/configure-wpe-2.40.5/bin/jsc:
+  ELF 32-bit LSB pie executable, ARM, EABI5, dynamically linked,
+  interpreter /usr/lib/ldqnx.so.2
+.bb10-build/jsc-gcc9/configure-wpe-2.40.5/lib/libJavaScriptCore.so.1.0.0:
+  ELF 32-bit LSB shared object, ARM, EABI5, dynamically linked
+```
+
+Run the artifact probe for a repeatable dependency check:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Run-JSCArtifactProbe.ps1
+```
+
+The current dependency result is:
+
+```text
+jsc NEEDED:
+  libsocket.so.3
+  libJavaScriptCore.so.1
+  libicudata.so.66
+  libicui18n.so.66
+  libicuuc.so.66
+  libstdc++.so.6
+  libm.so.2
+  libgcc_s.so.1
+  libc.so.3
+
+libJavaScriptCore NEEDED:
+  libicudata.so.66
+  libicui18n.so.66
+  libicuuc.so.66
+  libstdc++.so.6
+  libm.so.2
+  libgcc_s.so.1
+  libsocket.so.3
+  libc.so.3
+```
+
+This completes the build half of the JSC gate: the project can produce QNX
+ARM32 JavaScriptCore and `jsc` CLI ELF artifacts from WPE WebKit 2.40.5 using
+GCC 9.3. It does not yet prove runtime execution on a BlackBerry device.
+
+The next gate is a runtime bundle and device smoke:
+
+- collect `jsc`, `libJavaScriptCore.so.1`, `libWTF.so.1`, ICU 66.1 target
+  libraries, and GCC runtime libraries that are not already present on BB10;
+- fix or override runtime library lookup, because current build artifacts still
+  contain build-time RPATH entries such as the Docker `/workspace/...` path;
+- run `jsc` on-device with a small ES smoke script and capture exit code,
+  stdout, memory use, and crash logs.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:
