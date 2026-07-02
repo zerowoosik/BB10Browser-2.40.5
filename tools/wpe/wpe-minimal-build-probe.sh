@@ -2,6 +2,7 @@
 set -euo pipefail
 
 toolchain_root="${BB10_GCC9_ROOT:-/work/tgxbb10-gcc9/root/qnx800}"
+webkit_source="${WEBKIT_SOURCE:-/workspace/.bb10-build/wpewebkit/wpewebkit-2.40.5}"
 build_dir="${WPE_BUILD_DIR:-/workspace/.bb10-build/wpe-gcc9/configure-wpe-2.40.5-minimal}"
 jobs="${WPE_JOBS:-4}"
 
@@ -24,6 +25,13 @@ if [[ ! -f "${build_dir}/build.ninja" ]]; then
   echo "Run tools/wpe/Run-WPEConfigureProbe.ps1 first." >&2
   exit 30
 fi
+
+echo "Applying shared JSC/QNX source patches before WPE minimal build..."
+JSC_PATCH_ONLY=1 \
+BB10_GCC9_ROOT="${toolchain_root}" \
+WEBKIT_SOURCE="${webkit_source}" \
+JSC_BUILD_DIR="${build_dir}/patch-only" \
+bash /workspace/tools/jsc/jsc-configure-probe.sh
 
 cd "${build_dir}"
 
@@ -79,10 +87,19 @@ build_first_available() {
   return 1
 }
 
-build_target WTF || true
-build_target bmalloc || true
-build_target JavaScriptCore || true
-build_target PAL || true
+build_optional_target() {
+  local target="$1"
+  if target_exists "${target}"; then
+    build_target "${target}"
+  else
+    echo "Skipping missing Ninja target: ${target}"
+  fi
+}
+
+build_optional_target WTF
+build_optional_target bmalloc
+build_optional_target JavaScriptCore
+build_optional_target PAL
 build_target WebCore
 build_first_available WebKit WPEWebKit WebKit2
 

@@ -2,6 +2,7 @@ param(
     [string]$ProjectPath = 'C:\bb10dev\BB10Browser',
     [string]$Image = 'bb10browser-jsc-host:22.04',
     [string]$ToolchainRoot = '/work/tgxbb10-gcc9/root/qnx800',
+    [string]$WebKitSourceRel = '.bb10-build\wpewebkit\wpewebkit-2.40.5',
     [string]$BuildRel = '.bb10-build\wpe-gcc9\configure-wpe-2.40.5-minimal',
     [int]$Jobs = 4,
     [string]$ContainerName = 'bb10browser-wpe-minimal-build'
@@ -55,6 +56,7 @@ if (-not (Test-DockerReady)) {
 }
 
 $buildContainer = '/workspace/' + ($BuildRel -replace '\\', '/')
+$webkitSourceContainer = '/workspace/' + ($WebKitSourceRel -replace '\\', '/')
 
 $existingContainer = & $docker --context $context ps -a `
     --filter "name=^/$ContainerName$" `
@@ -72,6 +74,7 @@ if (-not [string]::IsNullOrWhiteSpace(($existingContainer | Out-String))) {
 & $docker --context $context run --rm --pull=never `
     --name $ContainerName `
     -e "BB10_GCC9_ROOT=$ToolchainRoot" `
+    -e "WEBKIT_SOURCE=$webkitSourceContainer" `
     -e "WPE_BUILD_DIR=$buildContainer" `
     -e "WPE_JOBS=$Jobs" `
     -v bb10-gcc9-work:/work `

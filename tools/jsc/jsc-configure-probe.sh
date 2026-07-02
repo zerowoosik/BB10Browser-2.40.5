@@ -174,6 +174,115 @@ if [[ -f "${cpu_time_posix}" ]]; then
   fi
 fi
 
+real_time_threads="${webkit_source}/Source/WTF/wtf/linux/RealTimeThreads.cpp"
+if [[ -f "${real_time_threads}" ]]; then
+  if ! grep -q 'BB10Browser QNX no-op RealTimeThreads' "${real_time_threads}"; then
+    echo "Patching RealTimeThreads.cpp to no-op Linux realtime scheduling on QNX."
+    python3 - "${real_time_threads}" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+path.write_text(r'''/*
+ * Copyright (C) 2021 Igalia S.L.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY APPLE INC. ``AS IS'' AND ANY
+ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL APPLE INC. OR
+ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
+ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+
+#include "config.h"
+#include <wtf/linux/RealTimeThreads.h>
+
+#include <cstdint>
+#include <mutex>
+#include <wtf/Assertions.h>
+#include <wtf/NeverDestroyed.h>
+#include <wtf/Threading.h>
+
+namespace WTF {
+
+RealTimeThreads& RealTimeThreads::singleton()
+{
+    static LazyNeverDestroyed<RealTimeThreads> realTimeThreads;
+    static std::once_flag onceFlag;
+    std::call_once(onceFlag, [&] {
+        realTimeThreads.construct();
+    });
+    return realTimeThreads;
+}
+
+RealTimeThreads::RealTimeThreads()
+    : m_threadGroup(ThreadGroup::create())
+{
+}
+
+void RealTimeThreads::registerThread(Thread& thread)
+{
+    UNUSED_PARAM(thread);
+}
+
+void RealTimeThreads::setEnabled(bool enabled)
+{
+    m_enabled = enabled;
+}
+
+void RealTimeThreads::promoteThreadToRealTime(const Thread& thread)
+{
+    UNUSED_PARAM(thread);
+}
+
+void RealTimeThreads::demoteThreadFromRealTime(const Thread& thread)
+{
+    UNUSED_PARAM(thread);
+}
+
+void RealTimeThreads::demoteAllThreadsFromRealTime()
+{
+}
+
+#if USE(GLIB)
+void RealTimeThreads::realTimeKitMakeThreadRealTime(uint64_t processID, uint64_t threadID, uint32_t priority)
+{
+    UNUSED_PARAM(processID);
+    UNUSED_PARAM(threadID);
+    UNUSED_PARAM(priority);
+}
+
+void RealTimeThreads::scheduleDiscardRealTimeKitProxy()
+{
+}
+
+void RealTimeThreads::discardRealTimeKitProxyTimerFired()
+{
+}
+#endif
+
+} // namespace WTF
+
+// BB10Browser QNX no-op RealTimeThreads: QNX has no Linux RealtimeKit/thread-id path.
+''')
+PY
+  fi
+fi
+
 options_jsc_only="${webkit_source}/Source/cmake/OptionsJSCOnly.cmake"
 if [[ ! -d "${webkit_source}/Source/ThirdParty/capstone" && -f "${options_jsc_only}" ]]; then
   if grep -q 'SET_AND_EXPOSE_TO_BUILD(USE_CAPSTONE TRUE)' "${options_jsc_only}"; then

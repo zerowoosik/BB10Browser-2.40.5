@@ -178,6 +178,11 @@ The QNX-specific GLib fixes proven in this pass are:
 - do not use Meson `sys_root` for the local WPE dependency prefix, otherwise
   pkg-config include paths are incorrectly rooted under the QNX sysroot.
 
+The first Gate 3C compile blocker was `WTF/wtf/linux/RealTimeThreads.cpp`.
+For the minimal BB10 browser gate, Linux RealtimeKit scheduling is patched to a
+QNX no-op because BB10/QNX does not provide that Linux DBus/thread-id path and
+realtime promotion is not required for local HTML/CSS/JS rendering.
+
 The current libsoup2 probe is:
 
 ```powershell
