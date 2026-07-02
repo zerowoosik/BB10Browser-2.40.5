@@ -176,7 +176,7 @@ fi
 
 real_time_threads="${webkit_source}/Source/WTF/wtf/linux/RealTimeThreads.cpp"
 if [[ -f "${real_time_threads}" ]]; then
-  if ! grep -q 'BB10Browser QNX no-op RealTimeThreads' "${real_time_threads}"; then
+  if ! grep -q 'BB10Browser QNX no-op RealTimeThreads v2' "${real_time_threads}"; then
     echo "Patching RealTimeThreads.cpp to no-op Linux realtime scheduling on QNX."
     python3 - "${real_time_threads}" <<'PY'
 from pathlib import Path
@@ -231,6 +231,9 @@ RealTimeThreads& RealTimeThreads::singleton()
 
 RealTimeThreads::RealTimeThreads()
     : m_threadGroup(ThreadGroup::create())
+#if USE(GLIB)
+    , m_discardRealTimeKitProxyTimer(RunLoop::main(), this, &RealTimeThreads::discardRealTimeKitProxyTimerFired)
+#endif
 {
 }
 
@@ -277,7 +280,90 @@ void RealTimeThreads::discardRealTimeKitProxyTimerFired()
 
 } // namespace WTF
 
-// BB10Browser QNX no-op RealTimeThreads: QNX has no Linux RealtimeKit/thread-id path.
+// BB10Browser QNX no-op RealTimeThreads v2: QNX has no Linux RealtimeKit/thread-id path.
+''')
+PY
+  fi
+fi
+
+memory_pressure_unix="${webkit_source}/Source/WTF/wtf/unix/MemoryPressureHandlerUnix.cpp"
+if [[ -f "${memory_pressure_unix}" ]]; then
+  if ! grep -q 'BB10Browser QNX no-op MemoryPressureHandler' "${memory_pressure_unix}"; then
+    echo "Patching MemoryPressureHandlerUnix.cpp to no-op unsupported Unix memory pressure backend on QNX."
+    python3 - "${memory_pressure_unix}" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+path.write_text(r'''/*
+ * Copyright (C) 2011, 2012 Apple Inc. All Rights Reserved.
+ * Copyright (C) 2014 Raspberry Pi Foundation. All Rights Reserved.
+ * Copyright (C) 2018 Igalia S.L.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY APPLE INC. ``AS IS'' AND ANY
+ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL APPLE INC. OR
+ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
+ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+
+#include "config.h"
+#include <wtf/MemoryPressureHandler.h>
+
+#include <optional>
+#include <wtf/Assertions.h>
+#include <wtf/MemoryFootprint.h>
+
+namespace WTF {
+
+void MemoryPressureHandler::install()
+{
+    m_installed = true;
+}
+
+void MemoryPressureHandler::uninstall()
+{
+    m_installed = false;
+}
+
+void MemoryPressureHandler::holdOff(Seconds seconds)
+{
+    UNUSED_PARAM(seconds);
+}
+
+void MemoryPressureHandler::respondToMemoryPressure(Critical critical, Synchronous synchronous)
+{
+    releaseMemory(critical, synchronous);
+}
+
+void MemoryPressureHandler::platformReleaseMemory(Critical critical)
+{
+    UNUSED_PARAM(critical);
+}
+
+std::optional<MemoryPressureHandler::ReliefLogger::MemoryUsage> MemoryPressureHandler::ReliefLogger::platformMemoryUsage()
+{
+    return MemoryUsage { 0, memoryFootprint() };
+}
+
+} // namespace WTF
+
+// BB10Browser QNX no-op MemoryPressureHandler: no Linux/FreeBSD memory-pressure backend exists on BB10.
 ''')
 PY
   fi

@@ -183,6 +183,11 @@ For the minimal BB10 browser gate, Linux RealtimeKit scheduling is patched to a
 QNX no-op because BB10/QNX does not provide that Linux DBus/thread-id path and
 realtime promotion is not required for local HTML/CSS/JS rendering.
 
+The next blocker was `WTF/wtf/unix/MemoryPressureHandlerUnix.cpp`. QNX is not
+covered by the Linux/FreeBSD memory-pressure backend declarations, so the
+minimal gate patches the Unix backend to a QNX no-op and defers exact BB10
+memory-pressure integration to product tuning.
+
 The current libsoup2 probe is:
 
 ```powershell
