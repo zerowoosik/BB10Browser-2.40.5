@@ -3,6 +3,7 @@ param(
     [string]$Image = 'bb10browser-jsc-host:22.04',
     [string]$ToolchainRoot = '/work/tgxbb10-gcc9/root/qnx800',
     [string]$DepsRoot = '.bb10-build\wpe-deps',
+    [string]$ICUPrefixRel = '.bb10-build\icu\qnx-arm-icu-66_1',
     [int]$Jobs = 4,
     [string]$ContainerName = 'bb10browser-wpe-soup-build'
 )
@@ -56,6 +57,7 @@ if (-not (Test-DockerReady)) {
 
 $depsRootContainer = '/workspace/' + ($DepsRoot -replace '\\', '/')
 $depsPrefixContainer = "$depsRootContainer/qnx-arm"
+$icuPrefixContainer = '/workspace/' + ($ICUPrefixRel -replace '\\', '/')
 
 $existingContainer = & $docker --context $context ps -a `
     --filter "name=^/$ContainerName$" `
@@ -75,6 +77,7 @@ if (-not [string]::IsNullOrWhiteSpace(($existingContainer | Out-String))) {
     -e "BB10_GCC9_ROOT=$ToolchainRoot" `
     -e "WPE_DEPS_ROOT=$depsRootContainer" `
     -e "WPE_DEPS_PREFIX=$depsPrefixContainer" `
+    -e "WPE_ICU_PREFIX=$icuPrefixContainer" `
     -e "WPE_DEPS_JOBS=$Jobs" `
     -v bb10-gcc9-work:/work `
     -v "${ProjectPath}:/workspace" `
