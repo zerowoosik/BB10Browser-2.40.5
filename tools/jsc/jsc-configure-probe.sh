@@ -91,6 +91,14 @@ if [[ -f "${intl_number_format_inlines}" ]]; then
   fi
 fi
 
+intl_date_time_format="${webkit_source}/Source/JavaScriptCore/runtime/IntlDateTimeFormat.cpp"
+if [[ -f "${intl_date_time_format}" ]]; then
+  if grep -q 'UDAT_PATTERN' "${intl_date_time_format}" && ! grep -q 'BB10Browser JSC gate exposes ICU date field declarations' "${intl_date_time_format}"; then
+    echo "Patching IntlDateTimeFormat.cpp to expose ICU date field declarations."
+    perl -0pi.bak -e 's|#include "config\.h"\n#include "IntlDateTimeFormat\.h"|#include "config.h"\n\n#if defined(U_HIDE_INTERNAL_API)\n#define BB10BROWSER_RESTORE_U_HIDE_INTERNAL_API 1\n#undef U_HIDE_INTERNAL_API\n#endif\n// BB10Browser JSC gate exposes ICU date field declarations used by Intl.DateTimeFormat.\n#include <unicode/udat.h>\n#include <unicode/udatpg.h>\n#include <unicode/ufieldpositer.h>\n#if defined(BB10BROWSER_RESTORE_U_HIDE_INTERNAL_API)\n#define U_HIDE_INTERNAL_API 1\n#undef BB10BROWSER_RESTORE_U_HIDE_INTERNAL_API\n#endif\n\n#include "IntlDateTimeFormat.h"|s' "${intl_date_time_format}"
+  fi
+fi
+
 fast_malloc="${webkit_source}/Source/WTF/wtf/FastMalloc.cpp"
 if [[ -f "${fast_malloc}" ]]; then
   if grep -q '#include <sys/resource.h>' "${fast_malloc}" && ! grep -q '#include <sys/time.h>' "${fast_malloc}"; then

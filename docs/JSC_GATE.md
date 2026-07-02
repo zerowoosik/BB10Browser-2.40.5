@@ -350,6 +350,23 @@ The WPE-bundled ICU headers include `unicode/ufieldpositer.h`, which declares
 `ufieldpositer_next()`. The configure probe now patches
 `IntlNumberFormatInlines.h` to include that header explicitly.
 
+With the field-position include patch applied, the previous
+`UnifiedSource-f2e18ffc-3.cpp` failure passed. The next stop was
+`IntlDateTimeFormat.cpp` and `IntlCache.h` relying on ICU date declarations
+that are either in headers not included by that translation unit or behind ICU
+internal API guards:
+
+```text
+IntlCache.h:42:89: error: 'UDateTimePGDisplayWidth' has not been declared
+IntlDateTimeFormat.cpp:998:79: error: 'UDAT_PATTERN' was not declared in this scope
+IntlDateTimeFormat.cpp:1393:90: error: 'ufieldpositer_open' was not declared in this scope
+```
+
+The bundled ICU 66.1 headers do contain these declarations in `udat.h`,
+`udatpg.h`, and `ufieldpositer.h`. The configure probe now patches
+`IntlDateTimeFormat.cpp` to include those ICU date headers before the WebKit
+Intl headers, with `U_HIDE_INTERNAL_API` temporarily undefined for the include.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:
