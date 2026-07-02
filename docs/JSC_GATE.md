@@ -422,8 +422,11 @@ TemporalObject.cpp:593:48: error: call of overloaded 'fmod(double&, int)' is amb
 ```
 
 That is the same class of issue as the earlier `MathExtras.h` and
-`MathCommon.h` fixes. The configure probe now patches the ignored WPE 2.40.5
-source tree so the constant argument is `2.0`, keeping both `std::fmod`
+`MathCommon.h` fixes. The first narrow patch fixed `TemporalObject.cpp`, and
+the next `-Jobs 3` build proved the same pattern exists in `TemporalCalendar.cpp`
+and `TemporalDuration.cpp` for integer constants such as `7`, `60`, and `1000`.
+The configure probe now patches the ignored WPE 2.40.5 source tree so
+`std::fmod(..., integer-literal)` uses a `double` literal, keeping both
 arguments in the `double` overload set.
 
 The next incremental retry should run with `-Jobs 3`. If CPU and memory remain

@@ -67,13 +67,14 @@ if [[ -f "${math_common}" ]]; then
   fi
 fi
 
-temporal_object="${webkit_source}/Source/JavaScriptCore/runtime/TemporalObject.cpp"
-if [[ -f "${temporal_object}" ]]; then
-  if grep -q 'std::fmod(truncatedQuotient, 2)' "${temporal_object}"; then
-    echo "Patching TemporalObject.cpp fmod() argument type for QNX GCC/libstdc++."
-    sed -i.bak 's|std::fmod(truncatedQuotient, 2)|std::fmod(truncatedQuotient, 2.0)|' "${temporal_object}"
+for temporal_source in "${webkit_source}"/Source/JavaScriptCore/runtime/Temporal*.cpp; do
+  if [[ -f "${temporal_source}" ]]; then
+    if grep -Eq 'std::fmod\([^,]+, [0-9]+\)' "${temporal_source}"; then
+      echo "Patching $(basename "${temporal_source}") fmod() integer literal argument types for QNX GCC/libstdc++."
+      perl -0pi.bak -e 's/std::fmod\(([^,\n]+), ([0-9]+)\)/std::fmod($1, $2.0)/g' "${temporal_source}"
+    fi
   fi
-fi
+done
 
 block_directory="${webkit_source}/Source/JavaScriptCore/heap/BlockDirectory.cpp"
 if [[ -f "${block_directory}" ]]; then
