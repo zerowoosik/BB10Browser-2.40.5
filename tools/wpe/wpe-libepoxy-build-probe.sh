@@ -95,9 +95,9 @@ EOF
     --prefix "${prefix}" \
     --libdir lib \
     --buildtype release \
-    -Dx11=false \
-    -Dglx=false \
-    -Degl=true \
+    -Dx11=no \
+    -Dglx=no \
+    -Degl=yes \
     -Dtests=false
   meson compile -C "${epoxy_build}" -j "${jobs}"
   meson install -C "${epoxy_build}"
