@@ -50,6 +50,20 @@ for tool in curl tar meson ninja pkg-config python3 "${toolchain_root}/bin/arm-b
   fi
 done
 
+if ! command -v glib-compile-resources >/dev/null 2>&1; then
+  if command -v apt-get >/dev/null 2>&1 && [[ "$(id -u)" == "0" ]]; then
+    echo "Installing native glib-compile-resources for Meson's build machine..."
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends libglib2.0-bin
+  fi
+fi
+
+if ! command -v glib-compile-resources >/dev/null 2>&1; then
+  echo "Missing native build-machine tool: glib-compile-resources" >&2
+  exit 31
+fi
+
 mkdir -p "${deps_root}/src" "${deps_root}/build" "${prefix}"
 
 download_archive() {
