@@ -385,12 +385,23 @@ directory can retry from the incremental failure point without deleting and
 recreating the `1633`-edge configure tree.
 
 `CPATH` alone did not change the printed Ninja compile command or clear the
-failure, so the build probe also patches the existing `build.ninja` once to add
-`-I${ICU_INCLUDE_DIR}` before its `-isystem ${ICU_INCLUDE_DIR}` entry. Future
-configure runs pass the WPE ICU directory as a normal `-I` include and expose
-ICU internal formatting declarations needed by WebKit's Intl code.
-The patch guard checks for the exact `-I... -isystem ...` pair so unrelated ICU
-subdirectories do not make the build probe skip the Ninja rewrite.
+failure, so a dedicated ICU visibility probe was added. With the same
+`IntlDateTimeFormat.cpp` compile flags, even a tiny scratch file that included
+`config.h`, `unicode/udat.h`, and `unicode/udatpg.h` failed to see
+`UDateTimePGDisplayWidth`, `UDAT_PATTERN`, and `udat_formatForFields`.
+
+The include trace showed why: the compile command had both
+`-I${ICU_INCLUDE_DIR}` and `-isystem ${ICU_INCLUDE_DIR}` for the bundled WPE ICU
+directory, and GCC treated the duplicate directory as a system include. QNX's
+older `/work/tgxbb10-gcc9/root/qnx800/include/unicode/*.h` was selected first,
+then WPE's newer `ufieldpositer.h` was mixed in later. That produced an
+unsafe hybrid of old QNX ICU and bundled WPE ICU headers.
+
+The build probe now rewrites the existing `build.ninja` to collapse the bundled
+ICU directory to a single normal `-I${ICU_INCLUDE_DIR}` entry and also injects
+`-DU_SHOW_INTERNAL_API=1 -DUCONFIG_NO_FORMATTING=0` into the current graph.
+Future configure runs still pass the WPE ICU directory as a normal include and
+expose ICU internal formatting declarations needed by WebKit's Intl code.
 
 ## JSC Build Defaults
 

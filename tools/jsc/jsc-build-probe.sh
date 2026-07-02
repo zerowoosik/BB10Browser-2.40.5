@@ -34,9 +34,18 @@ fi
 if [[ -n "${icu_include_dir}" && -d "${icu_include_dir}/unicode" ]]; then
   export CPATH="${icu_include_dir}:${CPATH:-}"
   echo "Build ICU include override: ${icu_include_dir}"
-  if [[ -f "${build_dir}/build.ninja" ]] && ! grep -Fq -- "-I${icu_include_dir} -isystem ${icu_include_dir}" "${build_dir}/build.ninja"; then
-    echo "Patching build.ninja to prefer bundled ICU as a normal include."
-    ICU_INCLUDE_DIR_FOR_NINJA="${icu_include_dir}" perl -0pi -e 'my $p = $ENV{ICU_INCLUDE_DIR_FOR_NINJA}; s{\Q-isystem $p\E}{-I$p -isystem $p}g' "${build_dir}/build.ninja"
+  if [[ -f "${build_dir}/build.ninja" ]] && grep -Fq -- "-isystem ${icu_include_dir}" "${build_dir}/build.ninja"; then
+    echo "Patching build.ninja to use bundled ICU as a normal include, not a duplicate system include."
+    ICU_INCLUDE_DIR_FOR_NINJA="${icu_include_dir}" perl -0pi -e '
+      my $p = $ENV{ICU_INCLUDE_DIR_FOR_NINJA};
+      s{\Q-I$p\E\s+\Q-isystem $p\E}{-I$p}g;
+      s{\Q-isystem $p\E}{-I$p}g;
+      s{\Q-I$p\E\s+\Q-I$p\E}{-I$p}g;
+    ' "${build_dir}/build.ninja"
+  fi
+  if [[ -f "${build_dir}/build.ninja" ]] && ! grep -Fq -- "-DUCONFIG_NO_FORMATTING=0" "${build_dir}/build.ninja"; then
+    echo "Patching build.ninja to keep ICU formatting declarations visible."
+    perl -0pi -e 's{ -fdiagnostics-color=always }{ -DU_SHOW_INTERNAL_API=1 -DUCONFIG_NO_FORMATTING=0 -fdiagnostics-color=always }g' "${build_dir}/build.ninja"
   fi
 fi
 

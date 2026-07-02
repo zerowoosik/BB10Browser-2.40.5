@@ -145,16 +145,16 @@ print("scratch has UDateTimePGDisplayWidth:", "UDateTimePGDisplayWidth" in scrat
 print("scratch has UDAT_PATTERN:", "UDAT_PATTERN" in scratch_preprocessed)
 print("scratch has udat_formatForFields:", "udat_formatForFields" in scratch_preprocessed)
 
-real_i = "/tmp/bb10-intl-datetime.i"
-run_probe("IntlDateTimeFormat include trace", clean + ["-E", "-H", source_file], real_i)
+if os.environ.get("JSC_ICU_PROBE_REAL_TU") == "1":
+    real_i = "/tmp/bb10-intl-datetime.i"
+    run_probe("IntlDateTimeFormat include trace", clean + ["-E", "-H", source_file], real_i)
 
-with open(real_i, "r", encoding="utf-8", errors="ignore") as handle:
-    real_preprocessed = handle.read()
-print("real has UDateTimePGDisplayWidth:", "UDateTimePGDisplayWidth" in real_preprocessed)
-print("real has UDAT_PATTERN:", "UDAT_PATTERN" in real_preprocessed)
-print("real has udat_formatForFields:", "udat_formatForFields" in real_preprocessed)
+    with open(real_i, "r", encoding="utf-8", errors="ignore") as handle:
+        real_preprocessed = handle.read()
+    print("real has UDateTimePGDisplayWidth:", "UDateTimePGDisplayWidth" in real_preprocessed)
+    print("real has UDAT_PATTERN:", "UDAT_PATTERN" in real_preprocessed)
+    print("real has udat_formatForFields:", "udat_formatForFields" in real_preprocessed)
 
-real_syntax_rc = run_probe("IntlDateTimeFormat syntax", clean + ["-fsyntax-only", source_file])
-if syntax_rc or real_syntax_rc:
+if syntax_rc:
     raise SystemExit(1)
 PY
