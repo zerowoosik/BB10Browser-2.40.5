@@ -90,6 +90,34 @@ common_env=(
 download_if_missing "${gpg_error_url}" "${gpg_error_archive}"
 extract_if_missing "${gpg_error_archive}" "${gpg_error_src}"
 
+qnx_lock_header="${gpg_error_src}/src/syscfg/lock-obj-pub.qnx.h"
+if [[ ! -f "${qnx_lock_header}" ]]; then
+  echo "Creating libgpg-error QNX lock object header: ${qnx_lock_header}"
+  cat > "${qnx_lock_header}" <<'EOF'
+## lock-obj-pub.qnx.h
+## Created for BB10/QNX ARM.  Configure measured pthread_mutex_t as 8 bytes.
+## To be included by mkheader into gpg-error.h
+
+typedef struct
+{
+  long _vers;
+  union {
+    volatile char _priv[8];
+    long _x_align;
+    long *_xp_align;
+  } u;
+} gpgrt_lock_t;
+
+#define GPGRT_LOCK_INITIALIZER {1,{{0,0,0,0,0,0,0,0}}}
+##
+## Local Variables:
+## mode: c
+## buffer-read-only: t
+## End:
+##
+EOF
+fi
+
 if [[ -f "${prefix}/include/gpg-error.h" && -f "${prefix}/lib/libgpg-error.so" ]]; then
   echo "libgpg-error already installed: ${prefix}"
 else
