@@ -16,6 +16,7 @@ RUN dpkg --add-architecture i386 \
         gperf \
         git \
         make \
+        meson \
         ninja-build \
         perl \
         libc6:i386 \

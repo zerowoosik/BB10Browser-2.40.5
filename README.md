@@ -95,3 +95,11 @@ After HarfBuzz is found, build the first required image codec dependency:
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEJPEGBuildProbe.ps1 -Jobs 4
 ```
+
+After JPEG is found, rebuild the host image once for Meson support and build
+LibEpoxy against the stock BB10 NDK EGL/GLES headers:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Build-JSCHostImage.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPELibEpoxyBuildProbe.ps1 -Jobs 4
+```

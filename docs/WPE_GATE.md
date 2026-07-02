@@ -198,6 +198,39 @@ for QNX ARM32 into the WPE dependency prefix with SIMD and TurboJPEG disabled
 for the first pass. WPE requires baseline `JPEG::JPEG` discovery before it can
 continue to libepoxy/libgcrypt/libxml2/png/sqlite/webp/libwpe checks.
 
+Verified on 2026-07-02:
+
+```text
+libjpeg-turbo 2.1.5.1
+libjpeg.so.8: QNX ARM shared library
+```
+
+After JPEG, WPE configure reaches the next required GL dispatch dependency:
+
+```text
+Found JPEG: .bb10-build/wpe-deps/qnx-arm/lib/libjpeg.so
+Could NOT find LibEpoxy: Found unsuitable version "", but required is at least "1.4.0"
+```
+
+## LibEpoxy Probe
+
+The next dependency build probe is:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPELibEpoxyBuildProbe.ps1 -Jobs 4
+```
+
+It builds:
+
+```text
+libepoxy 1.5.10
+```
+
+for QNX ARM32 into the WPE dependency prefix. The GCC9 QNX sysroot does not
+carry the BB10 EGL/GLES headers, so this probe mounts the stock BB10 NDK target
+read-only at `/bbndk-target` and uses its `EGL`, `GLES2`, `KHR`, and `dlfcn`
+headers during the libepoxy build.
+
 ## Boundary
 
 This gate still does not use Chromium or BerryBrowser binaries/resources.
