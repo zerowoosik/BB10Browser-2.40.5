@@ -117,7 +117,7 @@ sys_root = '${QNX_TARGET}'
 pkg_config_libdir = ['${pc_overlay}', '${prefix}/lib/pkgconfig', '${QNX_TARGET}/usr/lib/pkgconfig', '${QNX_TARGET}/usr/share/pkgconfig']
 
 [built-in options]
-c_args = ['--sysroot=${QNX_TARGET}', '-D__QNXNTO__', '-fPIC']
+c_args = ['--sysroot=${QNX_TARGET}', '-D__QNXNTO__', '-fPIC', '-include', 'stdint.h']
 cpp_args = ['--sysroot=${QNX_TARGET}', '-D__QNXNTO__', '-fPIC']
 c_link_args = ['--sysroot=${QNX_TARGET}', '-L${bb10_ndk_target}/armle-v7/usr/lib', '-Wl,-rpath-link,${bb10_ndk_target}/armle-v7/usr/lib', '-Wl,-rpath-link,${prefix}/lib', '-lsocket']
 cpp_link_args = ['--sysroot=${QNX_TARGET}', '-L${bb10_ndk_target}/armle-v7/usr/lib', '-Wl,-rpath-link,${bb10_ndk_target}/armle-v7/usr/lib', '-Wl,-rpath-link,${prefix}/lib', '-lsocket']
