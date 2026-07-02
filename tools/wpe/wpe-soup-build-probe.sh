@@ -55,7 +55,7 @@ if ! command -v glib-compile-resources >/dev/null 2>&1; then
     echo "Installing native glib-compile-resources for Meson's build machine..."
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
-    apt-get install -y --no-install-recommends libglib2.0-bin
+    apt-get install -y --no-install-recommends libglib2.0-bin libglib2.0-dev-bin
   fi
 fi
 
