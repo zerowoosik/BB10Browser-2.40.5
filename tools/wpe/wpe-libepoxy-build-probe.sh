@@ -95,7 +95,7 @@ EOF
     --prefix "${prefix}" \
     --libdir lib \
     --buildtype release \
-    -Dx11=no \
+    -Dx11=false \
     -Dglx=no \
     -Degl=yes \
     -Dtests=false
