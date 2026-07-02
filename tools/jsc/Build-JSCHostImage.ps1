@@ -68,7 +68,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "JSC host image build failed with exit code $LASTEXITCODE"
 }
 
-& $docker --context $context run --rm --pull=never $Image bash -lc 'cmake --version | head -n 1; ninja --version; meson --version'
+& $docker --context $context run --rm --pull=never $Image bash -lc 'cmake --version | head -n 1; ninja --version; meson --version; unifdef -V'
 
 if ($LASTEXITCODE -ne 0) {
     throw "JSC host image verification failed with exit code $LASTEXITCODE"

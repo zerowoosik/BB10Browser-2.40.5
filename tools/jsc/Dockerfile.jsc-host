@@ -28,6 +28,7 @@ RUN dpkg --add-architecture i386 \
         python3 \
         ruby \
         tar \
+        unifdef \
         wget \
         xz-utils \
         zlib1g:i386 \
