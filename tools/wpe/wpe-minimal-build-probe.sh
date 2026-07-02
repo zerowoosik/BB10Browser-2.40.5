@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+toolchain_root="${BB10_GCC9_ROOT:-/work/tgxbb10-gcc9/root/qnx800}"
+build_dir="${WPE_BUILD_DIR:-/workspace/.bb10-build/wpe-gcc9/configure-wpe-2.40.5-minimal}"
+jobs="${WPE_JOBS:-4}"
+
+if [[ ! -d "${toolchain_root}" ]]; then
+  echo "Missing GCC9 QNX toolchain root: ${toolchain_root}" >&2
+  exit 20
+fi
+
+export QNX_HOST="${toolchain_root}/x86_64-linux"
+export QNX_TARGET="${toolchain_root}/arm-blackberry-qnx8eabi"
+export QNX_CONFIGURATION="/work/tgxbb10-gcc9/bbndk"
+export QNX_PREBUILT="${QNX_HOST}/arm-blackberry-qnx8eabi"
+export QNX_PREBUILT_GCCLIB="${QNX_HOST}/arm-blackberry-qnx8eabi/lib64/gcc/arm-blackberry-qnx8eabi/9.3.0"
+export QNX_INC="${toolchain_root}/include"
+export LD_LIBRARY_PATH="${QNX_HOST}/arm-blackberry-qnx8eabi/lib64:${LD_LIBRARY_PATH:-}"
+export PATH="${toolchain_root}/bin:${PATH}"
+
+if [[ ! -f "${build_dir}/build.ninja" ]]; then
+  echo "Missing WPE build.ninja: ${build_dir}/build.ninja" >&2
+  echo "Run tools/wpe/Run-WPEConfigureProbe.ps1 first." >&2
+  exit 30
+fi
+
+cd "${build_dir}"
+
+echo "WPE minimal build probe"
+echo "Build dir: ${build_dir}"
+echo "Jobs: ${jobs}"
+arm-blackberry-qnx8eabi-g++ --version | head -n 1
+ninja --version
+
+target_list="${build_dir}/ninja-targets-all.txt"
+interesting_targets="${build_dir}/ninja-targets-interesting.txt"
+ninja -t targets all > "${target_list}"
+grep -E '(bmalloc|WTF|PAL|JavaScriptCore|WebCore|WebKit|MiniBrowser)' "${target_list}" > "${interesting_targets}" || true
+
+echo "Interesting Ninja targets:"
+sed -n '1,220p' "${interesting_targets}"
+
+target_exists() {
+  local target="$1"
+  if grep -qE "(^|/)${target}:" "${target_list}"; then
+    return 0
+  fi
+
+  if ninja -n "${target}" >/tmp/wpe-ninja-dry-run.log 2>&1; then
+    return 0
+  fi
+
+  return 1
+}
+
+build_target() {
+  local target="$1"
+  if ! target_exists "${target}"; then
+    echo "Skipping missing Ninja target: ${target}"
+    return 2
+  fi
+
+  echo
+  echo "Building Ninja target: ${target}"
+  ninja -j "${jobs}" "${target}"
+}
+
+build_first_available() {
+  local target
+  for target in "$@"; do
+    if target_exists "${target}"; then
+      build_target "${target}"
+      return 0
+    fi
+  done
+
+  echo "None of these Ninja targets are available: $*" >&2
+  return 1
+}
+
+build_target WTF || true
+build_target bmalloc || true
+build_target JavaScriptCore || true
+build_target PAL || true
+build_target WebCore
+build_first_available WebKit WPEWebKit WebKit2
+
+echo
+echo "Relevant WPE build outputs:"
+find "${build_dir}" \
+  \( -name 'libWPEWebKit*.so*' \
+  -o -name 'libWebKit*.so*' \
+  -o -name 'libJavaScriptCore*.so*' \
+  -o -name 'libWebCore*.a' \
+  -o -name 'libWTF*.a' \
+  -o -name 'libbmalloc*.a' \) \
+  -print | sort
+
+echo "WPE_MINIMAL_BUILD_OK"

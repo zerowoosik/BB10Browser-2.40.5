@@ -51,19 +51,31 @@ SQLite 3.45.3
 Unifdef 2.10
 WebP 1.3.2
 libwpe 1.14.1
+libpsl 0.21.5
+libsoup 2.74.3
+libtasn1 4.19.0
 ```
 
-The current WPE configure blocker is:
+The previous WPE configure blockers were cleared by adding libsoup2/libpsl,
+libtasn1, and by turning off nonessential QNX-hostile features for the minimal
+browser gate:
 
 ```text
-Could NOT find LibSoup: Found unsuitable version "", but required is at least "2.54.0"
-CMake Error at Source/cmake/OptionsWPE.cmake:187 (message):
-  libsoup is required.
+ENABLE_XSLT=OFF
+ENABLE_JOURNALD_LOG=OFF
+USE_GBM=OFF
+USE_SOUP2=ON
+ENABLE_WEB_CRYPTO=ON
 ```
 
-This means the gate has moved from graphics/image/font dependencies into the
-network stack dependency surface: GLib/GIO, libsoup2, and then TLS/certificate
-support.
+The WPE configure probe now generates `build.ninja` under:
+
+```text
+C:\bb10dev\BB10Browser\.bb10-build\wpe-gcc9\configure-wpe-2.40.5-minimal
+```
+
+Gate 3C has therefore moved from dependency discovery into actual WPE/WebCore
+target compilation.
 
 ## Dependency Prefix
 
@@ -96,6 +108,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEWebPBuildPr
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPELibWPEBuildProbe.ps1 -Jobs 4
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPESoupBuildProbe.ps1 -Jobs 4
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPETasn1BuildProbe.ps1 -Jobs 4
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEMinimalBuildProbe.ps1 -Jobs 4
 ```
 
 Verified target artifacts include:
@@ -122,6 +135,7 @@ libwpe 1.14.1
 libxkbcommon 1.4.0
 libpsl 0.21.5
 libsoup 2.74.3
+libtasn1 4.19.0
 ```
 
 Important QNX/GCC9 patches proven during `libwpe`:
