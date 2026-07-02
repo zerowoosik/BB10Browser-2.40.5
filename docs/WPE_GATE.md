@@ -140,32 +140,47 @@ The current probe is:
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEGLibBuildProbe.ps1 -Jobs 4
 ```
 
-Observed status on 2026-07-02:
+Observed status on 2026-07-03:
 
 ```text
 libffi 3.4.6: QNX ARM shared build/install succeeded
 GLib 2.74.7: Meson configure succeeded
 pcre2 10.40 fallback: QNX ARM compile progressed past UINT*_MAX blockers
-GLib build stopped at 118/566
+GLib build passed the previous -Werror=format sentinel stop
+GLib build stopped at 131/566
 ```
 
 Current GLib blocker:
 
 ```text
-glib/gcharset.c: error: missing sentinel in function call [-Werror=format=]
-glib/gbookmarkfile.c: error: missing sentinel in function call [-Werror=format=]
+glib/ghmac.c:135:12: in expansion of macro 'g_alloca0'
+glib/galloca.h:114:48: error: null argument where non-null required
+cc1: some warnings being treated as errors
 ```
 
-This is not yet a LibSoup failure. The approved next experiment is to relax
-GLib's QNX GCC9 `-Werror=format` treatment inside
-`tools/wpe/wpe-glib-build-probe.sh` and rerun:
+The previous blocker is now classified as cleared:
+
+```text
+glib/gcharset.c: warning: missing sentinel in function call [-Wformat=]
+glib/gbookmarkfile.c: warning: missing sentinel in function call [-Wformat=]
+```
+
+This is not yet a LibSoup failure. Do not start libsoup2 until GLib/GIO
+installs. The next candidate experiment is either:
+
+- add QNX-only `-Wno-error=nonnull` beside the existing
+  `-Wno-error=format`, or
+- patch the specific GLib `g_alloca0()`/`ghmac.c` path so GCC9 no longer sees
+  a possible null argument to `memset()`.
+
+After choosing the next patch, rerun:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEGLibBuildProbe.ps1 -Jobs 4
 ```
 
-Stop and report if GLib/GIO passes or reaches the next clear blocker. Only then
-move to libsoup2.
+Stop and report if GLib/GIO passes or reaches the next clear blocker. Only
+then move to libsoup2.
 
 ## Boundary
 

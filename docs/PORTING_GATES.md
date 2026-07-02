@@ -51,9 +51,13 @@ Current status:
 - WPE configure now stops at LibSoup >= 2.54.0.
 - The GLib pre-gate has partially progressed: libffi builds, GLib configure
   succeeds, pcre2 fallback compiles past the QNX `UINT*_MAX` blocker, and the
-  current stop is GLib `-Werror=format` sentinel errors at build target 118/566.
-- The next approved action is to relax GLib's QNX-only format warning policy and
-  rerun `Run-WPEGLibBuildProbe.ps1 -Jobs 4`.
+  QNX-only format warning relaxation moves the build past the old 118/566
+  sentinel stop.
+- Current Gate 3A checkpoint: GLib 2.74.7 now stops at 131/566 in
+  `glib/ghmac.c` because QNX GCC9 treats `g_alloca0(block_size)` as
+  `-Werror=nonnull`.
+- The next approved action is to decide whether to relax `-Werror=nonnull` for
+  QNX GLib or patch the specific GLib allocation macro/callsite.
 - Do not start libsoup or the next large WPE probe until GLib/GIO reaches a
   clear pass or blocker and is reported.
 

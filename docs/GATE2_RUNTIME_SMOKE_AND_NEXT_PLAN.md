@@ -140,6 +140,19 @@ Core Native app. Gate 3 may resume from the GLib/GIO pre-gate.
 The app UI should keep Gate 2 fixed instead of cycling porting gates on touch;
 touch events are only diagnostic input evidence.
 
+Follow-up package status on 2026-07-03:
+
+```text
+BB10Browser-Device-Debug.bar built successfully with buildId 3.
+Rooted reinstall was attempted, but Windows could not reach root@169.254.0.1:22.
+PLINK/PSCP result: Network error: Connection timed out.
+Test-NetConnection result: TCP connect to 169.254.0.1:22 failed.
+```
+
+This does not revoke the earlier Gate 2 pass. It only means the latest UI
+cleanup package was not reinstalled during this checkpoint because the rooted
+device SSH path was unavailable.
+
 ## Gate 3 Recommendation
 
 Continue from the current GLib/GIO pre-gate:
@@ -158,11 +171,19 @@ Continue from the current GLib/GIO pre-gate:
 5. After libsoup2, re-run the WPE WebKit 2.40.5 configure probe to expose the
    next real dependency.
 
-The current known Gate 3 blocker is:
+The previous Gate 3 blocker was cleared:
 
 ```text
-glib/gcharset.c: error: missing sentinel in function call [-Werror=format=]
-glib/gbookmarkfile.c: error: missing sentinel in function call [-Werror=format=]
+glib/gcharset.c: warning: missing sentinel in function call [-Wformat=]
+glib/gbookmarkfile.c: warning: missing sentinel in function call [-Wformat=]
+```
+
+The current known Gate 3A blocker is:
+
+```text
+glib/ghmac.c:135:12: in expansion of macro 'g_alloca0'
+glib/galloca.h:114:48: error: null argument where non-null required
+cc1: some warnings being treated as errors
 ```
 
 ## Gate 4 Recommendation
