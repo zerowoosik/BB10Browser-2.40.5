@@ -403,6 +403,15 @@ ICU directory to a single normal `-I${ICU_INCLUDE_DIR}` entry and also injects
 Future configure runs still pass the WPE ICU directory as a normal include and
 expose ICU internal formatting declarations needed by WebKit's Intl code.
 
+After the header selection fix, the build moved from compile errors to the
+`LLIntSettingsExtractor` link stage. The QNX sysroot ICU headers/libraries are
+ICU `49.1.2`, while the WPE 2.40.5 bundled headers are ICU `66.1`. The QNX
+libraries export unversioned symbols such as `u_getVersion` and
+`uidna_openUTS46`, but the ICU 66 headers rename calls to `u_getVersion_66` by
+default. A small link probe proved that bundled ICU headers plus QNX ICU libs
+link when `U_DISABLE_RENAMING=1` is defined. The build and configure probes now
+add `-DU_DISABLE_RENAMING=1` alongside the other ICU visibility flags.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:

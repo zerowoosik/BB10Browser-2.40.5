@@ -45,7 +45,11 @@ if [[ -n "${icu_include_dir}" && -d "${icu_include_dir}/unicode" ]]; then
   fi
   if [[ -f "${build_dir}/build.ninja" ]] && ! grep -Fq -- "-DUCONFIG_NO_FORMATTING=0" "${build_dir}/build.ninja"; then
     echo "Patching build.ninja to keep ICU formatting declarations visible."
-    perl -0pi -e 's{ -fdiagnostics-color=always }{ -DU_SHOW_INTERNAL_API=1 -DUCONFIG_NO_FORMATTING=0 -fdiagnostics-color=always }g' "${build_dir}/build.ninja"
+    perl -0pi -e 's{ -fdiagnostics-color=always }{ -DU_SHOW_INTERNAL_API=1 -DUCONFIG_NO_FORMATTING=0 -DU_DISABLE_RENAMING=1 -fdiagnostics-color=always }g' "${build_dir}/build.ninja"
+  fi
+  if [[ -f "${build_dir}/build.ninja" ]] && ! grep -Fq -- "-DU_DISABLE_RENAMING=1" "${build_dir}/build.ninja"; then
+    echo "Patching build.ninja to match QNX ICU 49 unversioned library symbols."
+    perl -0pi -e 's{ -DU_SHOW_INTERNAL_API=1 -DUCONFIG_NO_FORMATTING=0 }{ -DU_SHOW_INTERNAL_API=1 -DUCONFIG_NO_FORMATTING=0 -DU_DISABLE_RENAMING=1 }g' "${build_dir}/build.ninja"
   fi
 fi
 

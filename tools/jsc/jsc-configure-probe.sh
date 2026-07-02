@@ -257,8 +257,8 @@ common_cmake_args=(
 
 if [[ -d "${webkit_source}/Source/WTF/icu/unicode" ]]; then
   echo "Using WebKit-bundled ICU headers: ${webkit_source}/Source/WTF/icu"
-  extra_c_flags="-I${webkit_source}/Source/WTF/icu -DU_SHOW_INTERNAL_API=1 -DUCONFIG_NO_FORMATTING=0 ${extra_c_flags}"
-  extra_cxx_flags="-I${webkit_source}/Source/WTF/icu -DU_SHOW_INTERNAL_API=1 -DUCONFIG_NO_FORMATTING=0 ${extra_cxx_flags}"
+  extra_c_flags="-I${webkit_source}/Source/WTF/icu -DU_SHOW_INTERNAL_API=1 -DUCONFIG_NO_FORMATTING=0 -DU_DISABLE_RENAMING=1 ${extra_c_flags}"
+  extra_cxx_flags="-I${webkit_source}/Source/WTF/icu -DU_SHOW_INTERNAL_API=1 -DUCONFIG_NO_FORMATTING=0 -DU_DISABLE_RENAMING=1 ${extra_cxx_flags}"
   common_cmake_args+=(
     "-DICU_INCLUDE_DIR:PATH=${webkit_source}/Source/WTF/icu"
   )
