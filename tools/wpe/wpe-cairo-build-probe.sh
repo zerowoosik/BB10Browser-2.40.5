@@ -77,7 +77,7 @@ common_env=(
   "AR=${ar}"
   "RANLIB=${ranlib}"
   "STRIP=${strip}"
-  "CPPFLAGS=-I${prefix}/include -D__QNXNTO__"
+  "CPPFLAGS=-I${prefix}/include -I${prefix}/include/freetype2 -D__QNXNTO__"
   "CFLAGS=-O2 -fPIC"
   "CXXFLAGS=-O2 -fPIC"
   "LDFLAGS=-L${prefix}/lib -Wl,-rpath-link,${prefix}/lib -Wl,-rpath-link,${QNX_TARGET}/usr/lib"
@@ -120,12 +120,15 @@ build_cairo() {
   download_once "${cairo_url}" "${cairo_archive}"
   extract_once "${cairo_archive}" "${cairo_src}"
 
-  if [[ -f "${prefix}/lib/pkgconfig/cairo.pc" && -f "${prefix}/lib/libcairo.so" ]]; then
+  if [[ -f "${prefix}/lib/pkgconfig/cairo.pc" \
+        && -f "${prefix}/lib/pkgconfig/cairo-ft.pc" \
+        && -f "${prefix}/include/cairo/cairo-ft.h" \
+        && -f "${prefix}/lib/libcairo.so" ]]; then
     echo "Cairo already installed: ${prefix}"
     return
   fi
 
-  echo "Building Cairo ${cairo_version} for QNX ARM..."
+  echo "Building Cairo ${cairo_version} for QNX ARM with FreeType/Fontconfig support..."
   rm -rf "${cairo_build}"
   mkdir -p "${cairo_build}"
   (
@@ -154,8 +157,8 @@ build_cairo() {
       --enable-egl=no \
       --enable-cogl=no \
       --enable-qt=no \
-      --enable-ft=no \
-      --enable-fc=no \
+      --enable-ft=yes \
+      --enable-fc=yes \
       --enable-ps=no \
       --enable-pdf=no \
       --enable-svg=no \
@@ -184,6 +187,13 @@ export PKG_CONFIG_LIBDIR="${prefix}/lib/pkgconfig:${QNX_TARGET}/usr/lib/pkgconfi
 echo "Dependency prefix: ${prefix}"
 pkg-config --modversion pixman-1
 pkg-config --modversion cairo
+pkg-config --modversion cairo-ft
+pkg-config --modversion cairo-fc
+
+if [[ ! -f "${prefix}/include/cairo/cairo-ft.h" ]]; then
+  echo "Missing expected Cairo FreeType header: ${prefix}/include/cairo/cairo-ft.h" >&2
+  exit 51
+fi
 
 for lib in "${prefix}/lib/libpixman-1.so" "${prefix}/lib/libcairo.so"; do
   if [[ ! -f "${lib}" ]]; then
