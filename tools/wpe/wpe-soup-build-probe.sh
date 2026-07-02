@@ -98,6 +98,27 @@ if [[ ! -d "${libsoup_src}" ]]; then
   tar -xf "${libsoup_archive}" -C "${deps_root}/src"
 fi
 
+libsoup_meson="${libsoup_src}/meson.build"
+if [[ -f "${libsoup_meson}" ]] &&
+    ! grep -q 'BB10Browser QNX probe skips libsoup examples' "${libsoup_meson}"; then
+  echo "Patching libsoup examples out of the QNX dependency probe..."
+  python3 - "${libsoup_meson}" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = "subdir('examples')"
+new = """if false
+  # BB10Browser QNX probe skips libsoup examples; Gate 3B only needs the library.
+  subdir('examples')
+endif"""
+if old not in text:
+    raise SystemExit(f"expected examples subdir line not found in {path}")
+path.write_text(text.replace(old, new, 1))
+PY
+fi
+
 if [[ ! -f "${prefix}/lib/pkgconfig/glib-2.0.pc" || ! -f "${prefix}/lib/pkgconfig/gio-2.0.pc" ]]; then
   echo "Missing GLib/GIO pkg-config files in dependency prefix: ${prefix}" >&2
   exit 40
