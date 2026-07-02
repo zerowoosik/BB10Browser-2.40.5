@@ -6,6 +6,7 @@
 *.so.*
 *.log
 
+package/
 arm/o*/
 x86/o*/
 Device-Debug/

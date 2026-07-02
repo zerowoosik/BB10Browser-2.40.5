@@ -13,6 +13,9 @@ RELEASE_OUT := arm/o.le-v7
 BAR_DEBUG := $(APP_NAME)-Device-Debug.bar
 BAR_RELEASE := $(APP_NAME)-Device-Release-unsigned.bar
 
+JSC_RUNTIME_LIB_SRC := .bb10-build\jsc-runtime\qnx-arm-jsc-smoke\lib
+JSC_PACKAGE_LIB_DIR := package\jsc-lib
+
 SRCS := main.c bbutil.c
 COMMON_CFLAGS := -Vgcc_ntoarmv7le -Wall -Wextra \
 	-DUSING_GL20 \
@@ -27,7 +30,7 @@ COMMON_LDFLAGS := -L$(QNX_TARGET)/../target-override/armle-v7/lib \
 	-lbps -lscreen -lEGL -lGLESv2 -lfreetype -lpng -lm
 RELEASE_LDFLAGS := -Wl,-z,relro -Wl,-z,now -pie
 
-.PHONY: all debug release clean package-debug package-dev package-release list-bar list-manifest
+.PHONY: all debug release clean prepare-jsc-runtime package-debug package-dev package-release list-bar list-manifest
 
 all: debug
 
@@ -44,13 +47,21 @@ clean:
 	@if exist "$(RELEASE_OUT)\$(APP_NAME)" del /Q "$(RELEASE_OUT)\$(APP_NAME)"
 	@if exist "$(BAR_DEBUG)" del /Q "$(BAR_DEBUG)"
 	@if exist "$(BAR_RELEASE)" del /Q "$(BAR_RELEASE)"
+	@if exist "$(JSC_PACKAGE_LIB_DIR)" rmdir /S /Q "$(JSC_PACKAGE_LIB_DIR)"
 
-package-dev: debug
+prepare-jsc-runtime:
+	@if not exist "$(JSC_RUNTIME_LIB_SRC)" (echo Missing JSC runtime lib directory: $(JSC_RUNTIME_LIB_SRC) & exit /B 1)
+	@if not exist "package" mkdir "package"
+	@if exist "$(JSC_PACKAGE_LIB_DIR)" rmdir /S /Q "$(JSC_PACKAGE_LIB_DIR)"
+	@mkdir "$(JSC_PACKAGE_LIB_DIR)"
+	@copy /Y "$(JSC_RUNTIME_LIB_SRC)\*.so*" "$(JSC_PACKAGE_LIB_DIR)\"
+
+package-dev: debug prepare-jsc-runtime
 	$(PACKAGER) -package $(BAR_DEBUG) -devMode -configuration Device-Debug bar-descriptor.xml
 
 package-debug: package-dev
 
-package-release: release
+package-release: release prepare-jsc-runtime
 	$(PACKAGER) -package $(BAR_RELEASE) -devMode -configuration Device-Release bar-descriptor.xml
 
 list-bar: list-manifest
