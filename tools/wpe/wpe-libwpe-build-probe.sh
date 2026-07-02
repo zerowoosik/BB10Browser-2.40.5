@@ -116,7 +116,8 @@ EOF
     --cross-file "${cross_file}" \
     --prefix "${prefix}" \
     --libdir lib \
-    --buildtype release
+    --buildtype release \
+    -Dlibxkbcommon:enable-x11=false
   meson compile -C "${libwpe_build}" -j "${jobs}"
   meson install -C "${libwpe_build}"
 fi
