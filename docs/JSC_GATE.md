@@ -412,6 +412,24 @@ default. A small link probe proved that bundled ICU headers plus QNX ICU libs
 link when `U_DISABLE_RENAMING=1` is defined. The build and configure probes now
 add `-DU_DISABLE_RENAMING=1` alongside the other ICU visibility flags.
 
+With ICU symbol renaming disabled, the build passed the previous hard
+`IntlDateTimeFormat.cpp` failure, linked the host-side LLInt extractor tools,
+generated LLInt headers, and compiled the large `LowLevelInterpreter.cpp` unit.
+The next stop was another QNX GCC/libstdc++ overload ambiguity:
+
+```text
+TemporalObject.cpp:593:48: error: call of overloaded 'fmod(double&, int)' is ambiguous
+```
+
+That is the same class of issue as the earlier `MathExtras.h` and
+`MathCommon.h` fixes. The configure probe now patches the ignored WPE 2.40.5
+source tree so the constant argument is `2.0`, keeping both `std::fmod`
+arguments in the `double` overload set.
+
+The next incremental retry should run with `-Jobs 3`. If CPU and memory remain
+comfortable during that run, the same build wrapper can be rerun with
+`-Jobs 4`.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:

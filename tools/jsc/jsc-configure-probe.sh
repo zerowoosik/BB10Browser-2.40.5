@@ -67,6 +67,14 @@ if [[ -f "${math_common}" ]]; then
   fi
 fi
 
+temporal_object="${webkit_source}/Source/JavaScriptCore/runtime/TemporalObject.cpp"
+if [[ -f "${temporal_object}" ]]; then
+  if grep -q 'std::fmod(truncatedQuotient, 2)' "${temporal_object}"; then
+    echo "Patching TemporalObject.cpp fmod() argument type for QNX GCC/libstdc++."
+    sed -i.bak 's|std::fmod(truncatedQuotient, 2)|std::fmod(truncatedQuotient, 2.0)|' "${temporal_object}"
+  fi
+fi
+
 block_directory="${webkit_source}/Source/JavaScriptCore/heap/BlockDirectory.cpp"
 if [[ -f "${block_directory}" ]]; then
   if grep -q 'decltype(mincore)' "${block_directory}" && ! grep -q 'BB10Browser JSC gate skips mincore' "${block_directory}"; then
