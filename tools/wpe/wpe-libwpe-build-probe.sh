@@ -95,7 +95,7 @@ if [[ -d "${xkb_subproject}/src" ]] \
     | xargs -0 perl -pi -e 's/\beof\s*\(/scanner_eof(/g'
 fi
 
-if [[ -f "${prefix}/include/wpe/wpe.h" && -f "${prefix}/lib/libwpe-1.0.so" ]]; then
+if [[ -f "${prefix}/include/wpe-1.0/wpe/wpe.h" && -f "${prefix}/lib/libwpe-1.0.so" ]]; then
   echo "libwpe already installed: ${prefix}"
 else
   cat > "${cross_file}" <<EOF
@@ -145,7 +145,7 @@ export PKG_CONFIG_LIBDIR="${prefix}/lib/pkgconfig:${QNX_TARGET}/usr/lib/pkgconfi
 echo "Dependency prefix: ${prefix}"
 pkg-config --modversion wpe-1.0
 
-for file in "${prefix}/include/wpe/wpe.h" "${prefix}/lib/libwpe-1.0.so"; do
+for file in "${prefix}/include/wpe-1.0/wpe/wpe.h" "${prefix}/lib/libwpe-1.0.so"; do
   if [[ ! -e "${file}" ]]; then
     echo "Missing expected libwpe artifact: ${file}" >&2
     exit 50
