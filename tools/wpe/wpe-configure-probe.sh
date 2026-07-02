@@ -7,6 +7,7 @@ build_dir="${WPE_BUILD_DIR:-/workspace/.bb10-build/wpe-gcc9/configure-wpe-2.40.5
 toolchain_file="/workspace/tools/jsc/qnx-gcc9-toolchain.cmake"
 generator="${WPE_CMAKE_GENERATOR:-Ninja}"
 icu_prefix="${WPE_ICU_PREFIX:-/workspace/.bb10-build/icu/qnx-arm-icu-66_1}"
+wpe_deps_prefix="${WPE_DEPS_PREFIX:-/workspace/.bb10-build/wpe-deps/qnx-arm}"
 extra_c_flags="${WPE_EXTRA_C_FLAGS:--Wno-ignored-attributes}"
 extra_cxx_flags="${WPE_EXTRA_CXX_FLAGS:--Wno-ignored-attributes}"
 
@@ -25,7 +26,9 @@ export LD_LIBRARY_PATH="${QNX_HOST}/arm-blackberry-qnx8eabi/lib64:${LD_LIBRARY_P
 export PATH="${toolchain_root}/bin:${PATH}"
 
 export PKG_CONFIG_SYSROOT_DIR="${QNX_TARGET}"
-export PKG_CONFIG_LIBDIR="${QNX_TARGET}/usr/lib/pkgconfig:${QNX_TARGET}/usr/share/pkgconfig:${icu_prefix}/lib/pkgconfig"
+export BB10_EXTRA_FIND_ROOTS="${icu_prefix};${wpe_deps_prefix}"
+export PKG_CONFIG_SYSROOT_DIR=""
+export PKG_CONFIG_LIBDIR="${wpe_deps_prefix}/lib/pkgconfig:${icu_prefix}/lib/pkgconfig:${QNX_TARGET}/usr/lib/pkgconfig:${QNX_TARGET}/usr/share/pkgconfig"
 
 if [[ ! -f "${webkit_source}/CMakeLists.txt" ]]; then
   echo "WebKit source root is missing CMakeLists.txt: ${webkit_source}" >&2
@@ -60,6 +63,14 @@ if [[ -d "${icu_prefix}/include/unicode" ]]; then
   extra_cxx_flags="-I${icu_prefix}/include -DU_SHOW_INTERNAL_API=1 -DUCONFIG_NO_FORMATTING=0 -DU_DISABLE_RENAMING=1 ${extra_cxx_flags}"
 else
   echo "Missing QNX-built ICU prefix; WPE configure will likely fail ICU discovery: ${icu_prefix}" >&2
+fi
+
+if [[ -d "${wpe_deps_prefix}" ]]; then
+  echo "Using WPE dependency prefix: ${wpe_deps_prefix}"
+  extra_c_flags="-I${wpe_deps_prefix}/include ${extra_c_flags}"
+  extra_cxx_flags="-I${wpe_deps_prefix}/include ${extra_cxx_flags}"
+else
+  echo "Missing WPE dependency prefix; configure may stop at Cairo or the next target library: ${wpe_deps_prefix}" >&2
 fi
 
 rm -rf "${build_dir}"
@@ -109,6 +120,7 @@ common_cmake_args=(
   -DICU_UC_LIBRARY_RELEASE:FILEPATH="${icu_prefix}/lib/libicuuc.so"
   -DICU_I18N_LIBRARY_RELEASE:FILEPATH="${icu_prefix}/lib/libicui18n.so"
   -DICU_DATA_LIBRARY_RELEASE:FILEPATH="${icu_prefix}/lib/libicudata.so"
+  -DCMAKE_PREFIX_PATH:STRING="${wpe_deps_prefix};${icu_prefix}"
   "-DCMAKE_C_FLAGS=${extra_c_flags}"
   "-DCMAKE_CXX_FLAGS=${extra_cxx_flags}"
 )

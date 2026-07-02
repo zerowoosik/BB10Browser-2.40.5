@@ -5,6 +5,7 @@ param(
     [string]$WebKitSourceRel = '.bb10-build\wpewebkit\wpewebkit-2.40.5',
     [string]$BuildRel = '.bb10-build\wpe-gcc9\configure-wpe-2.40.5-minimal',
     [string]$ICUPrefixRel = '.bb10-build\icu\qnx-arm-icu-66_1',
+    [string]$WPEDepsPrefixRel = '.bb10-build\wpe-deps\qnx-arm',
     [string]$Generator = 'Ninja',
     [string]$ContainerName = 'bb10browser-wpe-configure'
 )
@@ -64,6 +65,7 @@ if (-not (Test-DockerReady)) {
 $webkitSourceContainer = '/workspace/' + ($WebKitSourceRel -replace '\\', '/')
 $buildContainer = '/workspace/' + ($BuildRel -replace '\\', '/')
 $icuPrefixContainer = '/workspace/' + ($ICUPrefixRel -replace '\\', '/')
+$wpeDepsPrefixContainer = '/workspace/' + ($WPEDepsPrefixRel -replace '\\', '/')
 
 $existingContainer = & $docker --context $context ps -a `
     --filter "name=^/$ContainerName$" `
@@ -84,6 +86,7 @@ if (-not [string]::IsNullOrWhiteSpace(($existingContainer | Out-String))) {
     -e "WEBKIT_SOURCE=$webkitSourceContainer" `
     -e "WPE_BUILD_DIR=$buildContainer" `
     -e "WPE_ICU_PREFIX=$icuPrefixContainer" `
+    -e "WPE_DEPS_PREFIX=$wpeDepsPrefixContainer" `
     -e "WPE_CMAKE_GENERATOR=$Generator" `
     -v bb10-gcc9-work:/work `
     -v "${ProjectPath}:/workspace" `

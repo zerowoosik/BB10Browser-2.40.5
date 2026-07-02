@@ -58,3 +58,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Run-JSCConfigurePr
 
 The source checkout and configure output stay under `.bb10-build/` and are not
 committed to this project.
+
+## WPE/WebCore Configure Gate
+
+After the JSC build artifact is available, start the WPE configure dependency
+gate:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEConfigureProbe.ps1
+```
+
+The first WPE configure result on 2026-07-02 reached the QNX ARM32 toolchain
+and stopped at missing Cairo. Build the first target dependency prefix with:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPECairoBuildProbe.ps1 -Jobs 4
+```
+
+Then rerun the WPE configure probe to expose the next dependency gate. See
+`docs/WPE_GATE.md`.
