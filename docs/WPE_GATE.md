@@ -231,6 +231,39 @@ carry the BB10 EGL/GLES headers, so this probe mounts the stock BB10 NDK target
 read-only at `/bbndk-target` and uses its `EGL`, `GLES2`, `KHR`, and `dlfcn`
 headers during the libepoxy build.
 
+Verified on 2026-07-02:
+
+```text
+libepoxy 1.5.10
+libepoxy.so.0: QNX ARM shared library
+```
+
+After LibEpoxy, WPE configure reaches the next required crypto dependency:
+
+```text
+Found LibEpoxy: .bb10-build/wpe-deps/qnx-arm/include
+Could NOT find LibGcrypt (missing: LibGcrypt_LIBRARY LibGcrypt_INCLUDE_DIR
+LibGcrypt_GpgError_LIBRARY LibGcrypt_GpgError_INCLUDE_DIR)
+```
+
+## LibGcrypt Probe
+
+The next dependency build probe is:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEGcryptBuildProbe.ps1 -Jobs 4
+```
+
+It builds:
+
+```text
+libgpg-error 1.47
+libgcrypt 1.10.3
+```
+
+for QNX ARM32 into the WPE dependency prefix. WebKit's `FindLibGcrypt.cmake`
+requires both `gcrypt.h`/`libgcrypt` and `gpg-error.h`/`libgpg-error`.
+
 ## Boundary
 
 This gate still does not use Chromium or BerryBrowser binaries/resources.

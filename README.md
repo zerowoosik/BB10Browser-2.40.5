@@ -103,3 +103,9 @@ LibEpoxy against the stock BB10 NDK EGL/GLES headers:
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Build-JSCHostImage.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPELibEpoxyBuildProbe.ps1 -Jobs 4
 ```
+
+After LibEpoxy is found, build the LibGcrypt/libgpg-error crypto dependency:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEGcryptBuildProbe.ps1 -Jobs 4
+```

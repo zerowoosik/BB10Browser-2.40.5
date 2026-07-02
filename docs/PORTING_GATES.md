@@ -42,8 +42,11 @@ Current status:
   libraries in `.bb10-build/wpe-deps/qnx-arm`.
 - JPEG is cleared with QNX ARM libjpeg-turbo 2.1.5.1 in
   `.bb10-build/wpe-deps/qnx-arm`.
-- The current missing target dependency is LibEpoxy >= 1.4.0.
-- `tools/wpe/Run-WPELibEpoxyBuildProbe.ps1` is the next dependency probe.
+- LibEpoxy >= 1.4.0 is cleared with QNX ARM libepoxy 1.5.10 in
+  `.bb10-build/wpe-deps/qnx-arm`.
+- The current missing target dependency is LibGcrypt >= 1.6.0 plus
+  libgpg-error.
+- `tools/wpe/Run-WPEGcryptBuildProbe.ps1` is the next dependency probe.
 
 ## Gate 4: Network
 
