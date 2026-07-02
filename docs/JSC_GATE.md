@@ -382,9 +382,13 @@ That means the next probe needs to distinguish header selection from a possible
 header/library ABI gap. The build probe now reads `ICU_INCLUDE_DIR` from the
 existing `CMakeCache.txt` and exports it through `CPATH`, so the current build
 directory can retry from the incremental failure point without deleting and
-recreating the `1633`-edge configure tree. Future configure runs also pass the
-WPE ICU directory as a normal `-I` include and expose ICU internal formatting
-declarations needed by WebKit's Intl code.
+recreating the `1633`-edge configure tree.
+
+`CPATH` alone did not change the printed Ninja compile command or clear the
+failure, so the build probe also patches the existing `build.ninja` once to add
+`-I${ICU_INCLUDE_DIR}` before its `-isystem ${ICU_INCLUDE_DIR}` entry. Future
+configure runs pass the WPE ICU directory as a normal `-I` include and expose
+ICU internal formatting declarations needed by WebKit's Intl code.
 
 ## JSC Build Defaults
 
