@@ -26,6 +26,13 @@ Status target:
 - Run `tools/jsc_smoke/es_smoke.js`.
 - Record memory use and crash logs.
 
+Current status:
+
+- Passed on device through the installed Core Native app package.
+- The app loaded `app/native/lib/libJavaScriptCore.so.1`, resolved the JSC C
+  API, created a JS context, and evaluated the modern JS smoke.
+- Device log evidence: `JSC_SMOKE_OK: JSC_SMOKE_OK values=6 bigint=42`.
+
 ## Gate 3: WebCore/WPE Minimal
 
 Status target:
@@ -45,7 +52,10 @@ Current status:
 - The GLib pre-gate has partially progressed: libffi builds, GLib configure
   succeeds, pcre2 fallback compiles past the QNX `UINT*_MAX` blocker, and the
   current stop is GLib `-Werror=format` sentinel errors at build target 118/566.
-- Do not start the next GLib patch/probe or libsoup probe until approved.
+- The next approved action is to relax GLib's QNX-only format warning policy and
+  rerun `Run-WPEGLibBuildProbe.ps1 -Jobs 4`.
+- Do not start libsoup or the next large WPE probe until GLib/GIO reaches a
+  clear pass or blocker and is reported.
 
 ## Gate 4: Network
 

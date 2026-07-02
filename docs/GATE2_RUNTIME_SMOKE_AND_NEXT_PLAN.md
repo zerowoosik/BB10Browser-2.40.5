@@ -1,9 +1,10 @@
 # Gate 2 Runtime Smoke Report and Next Plan
 
-Date: 2026-07-02
+Date: 2026-07-03
 
-This note records the Gate 2 runtime smoke attempt only. No Gate 3 GLib,
-LibSoup, WPE, or WebCore build was continued after this check.
+This note records Gate 2 runtime smoke status and the Gate 3 handoff. The
+initial direct copied-ELF smoke was blocked by BB10 execution policy, but the
+follow-up app-packaged runtime smoke has now passed.
 
 ## Scope
 
@@ -16,17 +17,29 @@ Requested scope:
 
 ## Current Gate 2 Result
 
-Gate 2 is split into two parts:
+Gate 2 is passed.
 
-- Build half: passed.
-- Device runtime smoke: blocked before `jsc` could execute.
+The build half remains valid: the project produced QNX ARM32 JavaScriptCore
+artifacts from WPE WebKit 2.40.5 with GCC 9.3.
 
-The build half remains valid: the project has produced QNX ARM32
-JavaScriptCore artifacts from WPE WebKit 2.40.5 with GCC 9.3.
+The runtime half is now proven through the installed Core Native app package.
+The app loads the packaged `libJavaScriptCore.so.1`, resolves the JSC C API,
+creates a JavaScript context, evaluates modern JavaScript syntax, and receives
+the expected result.
 
-The device runtime smoke did not prove JavaScriptCore runtime execution. The
-connected device accepted SSH and file copy, but BB10 refused to execute copied
-ELF files from writable locations with `Operation not permitted`.
+Verified device log:
+
+```text
+jsc dlopen candidate=libJavaScriptCore.so.1
+jsc dlopen ok candidate=libJavaScriptCore.so.1
+jsc symbols resolved
+jsc evaluate returned result=11135568 exception=0
+JSC_SMOKE_OK: JSC_SMOKE_OK values=6 bigint=42
+jsc smoke end ok=1
+```
+
+The app-packaged proof is the valid Gate 2 runtime proof. The copied-ELF proof
+below remains useful only as evidence of BB10 writable-path execution policy.
 
 ## Runtime Smoke Evidence
 
@@ -119,28 +132,17 @@ Device-side copied files:
 The copied device files are useful for inspection, but not for final runtime
 proof because the device refuses to execute copied ELF files from those paths.
 
-## Required Gate 2 Follow-Up
+## Gate 2 Closeout
 
-Before treating Gate 2 as fully passed, change the runtime proof strategy:
+The required follow-up was completed by packaging the smoke into the existing
+Core Native app. Gate 3 may resume from the GLib/GIO pre-gate.
 
-1. Package the JSC smoke as a Core Native BAR or as a helper inside the existing
-   BB10Browser native app package.
-2. Install it through the normal BB10/rooted BAR install flow so the executable
-   lands under the application package/native execution context.
-3. Run `jsc` from that installed app/native context, not from `/accounts`,
-   `/var/tmp`, or `/root`.
-4. Capture stdout, exit code, and device logs.
-5. Then decide whether Gate 2 is pass, fail, or needs another packaging fix.
-
-This should be the next small plan before returning to Gate 3. It is still
-Gate 2 work, not WPE/WebCore work.
+The app UI should keep Gate 2 fixed instead of cycling porting gates on touch;
+touch events are only diagnostic input evidence.
 
 ## Gate 3 Recommendation
 
-Gate 3 should not resume until the Gate 2 runtime proof is resolved or the user
-explicitly accepts build-only JSC evidence as enough to continue.
-
-When Gate 3 resumes, continue from the current GLib/GIO pre-gate:
+Continue from the current GLib/GIO pre-gate:
 
 1. Patch or configure GLib 2.74.7 so QNX GCC 9.3 does not treat the sentinel
    format warnings as fatal.
@@ -152,7 +154,7 @@ When Gate 3 resumes, continue from the current GLib/GIO pre-gate:
    ```
 
 3. Stop and report when GLib/GIO passes or reaches the next clear blocker.
-4. Only after approval, move to libsoup2.
+4. Only after GLib/GIO passes, move to libsoup2.
 5. After libsoup2, re-run the WPE WebKit 2.40.5 configure probe to expose the
    next real dependency.
 
@@ -196,11 +198,9 @@ usable.
 
 ## Stop Point
 
-Work stops here. The next recommended action is a new, narrow Gate 2 runtime
-packaging plan:
+Work stops at the next Gate 3 checkpoint. The immediate command is:
 
-```text
-Build/install a Core Native JSC smoke BAR, run JSC from the installed app/native
-context, capture output/logs, and then decide whether Gate 3 may resume.
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File `
+  C:\bb10dev\BB10Browser\tools\wpe\Run-WPEGLibBuildProbe.ps1 -Jobs 4
 ```
-

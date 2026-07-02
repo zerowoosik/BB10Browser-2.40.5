@@ -102,6 +102,27 @@ if [[ ! -d "${glib_src}" ]]; then
   tar -xf "${glib_archive}" -C "${deps_root}/src"
 fi
 
+if [[ -d "${glib_src}" ]]; then
+  echo "Applying QNX GLib warning-policy patch..."
+  grep -RIl -- '-Werror=format' "${glib_src}" | while IFS= read -r file; do
+    if ! grep -q 'BB10Browser QNX keeps format diagnostics non-fatal' "${file}"; then
+      echo "  relaxing -Werror=format in ${file#${glib_src}/}"
+      python3 - "$file" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+text = text.replace("'-Werror=format',", "'-Wno-error=format', # BB10Browser QNX keeps format diagnostics non-fatal\n")
+text = text.replace('"-Werror=format",', '"-Wno-error=format", # BB10Browser QNX keeps format diagnostics non-fatal\n')
+text = text.replace("'-Werror=format'", "'-Wno-error=format' # BB10Browser QNX keeps format diagnostics non-fatal")
+text = text.replace('"-Werror=format"', '"-Wno-error=format" # BB10Browser QNX keeps format diagnostics non-fatal')
+path.write_text(text)
+PY
+    fi
+  done
+fi
+
 if [[ -f "${prefix}/include/glib-2.0/glib.h" && -f "${prefix}/lib/libglib-2.0.so" ]]; then
   echo "GLib already installed: ${prefix}"
 else
@@ -125,8 +146,8 @@ sys_root = '${QNX_TARGET}'
 pkg_config_libdir = ['${prefix}/lib/pkgconfig', '${QNX_TARGET}/usr/lib/pkgconfig', '${QNX_TARGET}/usr/share/pkgconfig']
 
 [built-in options]
-c_args = ['--sysroot=${QNX_TARGET}', '-D__QNXNTO__', '-fPIC', '-include', 'stdint.h', '-DINT16_MIN=(-32767-1)', '-DINT16_MAX=32767', '-DUINT16_MAX=65535', '-DUINT32_MAX=4294967295U']
-cpp_args = ['--sysroot=${QNX_TARGET}', '-D__QNXNTO__', '-fPIC']
+c_args = ['--sysroot=${QNX_TARGET}', '-D__QNXNTO__', '-fPIC', '-Wno-error=format', '-include', 'stdint.h', '-DINT16_MIN=(-32767-1)', '-DINT16_MAX=32767', '-DUINT16_MAX=65535', '-DUINT32_MAX=4294967295U']
+cpp_args = ['--sysroot=${QNX_TARGET}', '-D__QNXNTO__', '-fPIC', '-Wno-error=format']
 c_link_args = ['--sysroot=${QNX_TARGET}', '-Wl,-rpath-link,${prefix}/lib', '-lsocket']
 cpp_link_args = ['--sysroot=${QNX_TARGET}', '-Wl,-rpath-link,${prefix}/lib', '-lsocket']
 EOF

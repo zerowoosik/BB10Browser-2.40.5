@@ -6,13 +6,21 @@ configure step classify the BB10/QNX ARM32 dependency surface.
 
 ## Gate Operation
 
-As of 2026-07-02, dependency work is run as approval checkpoints:
+As of 2026-07-03, dependency work is run as approval checkpoints:
 
 - Finish the current probe or reach a clear blocker.
 - Report the exact pass/fail point and next candidate patch.
 - Do not start the next gate or large dependency probe until the user approves.
 
 This avoids silently turning one dependency gate into a multi-day chain.
+
+The JavaScriptCore runtime gate is now passed through the installed BB10 app:
+
+```text
+JSC_SMOKE_OK: JSC_SMOKE_OK values=6 bigint=42
+```
+
+Gate 3 may therefore continue from the GLib/GIO pre-gate.
 
 ## Current Configure Result
 
@@ -148,11 +156,16 @@ glib/gcharset.c: error: missing sentinel in function call [-Werror=format=]
 glib/gbookmarkfile.c: error: missing sentinel in function call [-Werror=format=]
 ```
 
-This is not yet a LibSoup failure. It is the next GLib compile compatibility
-patch candidate. The likely next experiment is to relax GLib's
-`-Werror=format` treatment for QNX GCC9 or patch the affected sentinel
-annotations/calls. Do not run that experiment until the next gate continuation
-is approved.
+This is not yet a LibSoup failure. The approved next experiment is to relax
+GLib's QNX GCC9 `-Werror=format` treatment inside
+`tools/wpe/wpe-glib-build-probe.sh` and rerun:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEGLibBuildProbe.ps1 -Jobs 4
+```
+
+Stop and report if GLib/GIO passes or reaches the next clear blocker. Only then
+move to libsoup2.
 
 ## Boundary
 

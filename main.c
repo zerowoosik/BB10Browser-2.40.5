@@ -197,15 +197,15 @@ static const char *gate_name(port_gate_t gate)
 {
     switch (gate) {
     case PORT_GATE_NATIVE_SCREEN:
-        return "Native Screen/EGL smoke";
+        return "Gate 1: Native Screen/EGL smoke";
     case PORT_GATE_JSC:
-        return "JavaScriptCore runtime smoke";
+        return "Gate 2: JavaScriptCore runtime smoke";
     case PORT_GATE_WPE:
-        return "Next: WebCore/WPE minimal";
+        return "Gate 3 next: WebCore/WPE minimal";
     case PORT_GATE_NETWORK:
-        return "Next: HTTPS/TLS checks";
+        return "Gate 4 next: HTTPS/TLS checks";
     case PORT_GATE_PRODUCT:
-        return "Next: single-tab shell";
+        return "Gate 5 next: single-tab shell";
     default:
         return "Unknown";
     }
@@ -428,7 +428,8 @@ static void render_status(const app_state_t *state)
     draw_line("Core Native + Screen + EGL + GLES2", 28, state->screen_height - 92, 0.92f, 0.94f, 0.96f);
     draw_line("WPE/JSC first gate: keep native shell small and measurable.", 28, state->screen_height - 132, 0.78f, 0.84f, 0.9f);
 
-    snprintf(line, sizeof(line), "Gate: %s", gate_name(state->gate));
+    snprintf(line, sizeof(line), "Gate: %s%s", gate_name(state->gate),
+            state->jsc_smoke_ok ? " passed" : "");
     draw_line(line, 28, state->screen_height - 196, 0.75f, 1.0f, 0.68f);
 
     snprintf(line, sizeof(line), "JSC: %s", state->jsc_status[0] ? state->jsc_status : "not run");
@@ -451,7 +452,7 @@ static void render_status(const app_state_t *state)
             state->keys, state->frames);
     draw_line(line, 28, state->screen_height - 356, 0.86f, 0.89f, 0.92f);
 
-    draw_line("Tap to cycle porting gate. Swipe/keyboard events stay in this shell.", 28, 80, 0.68f, 0.74f, 0.8f);
+    draw_line("Touch logging only. Gate state stays fixed for JSC regression checks.", 28, 80, 0.68f, 0.74f, 0.8f);
 
     bbutil_swap();
 }
@@ -514,7 +515,6 @@ static void handle_screen_event(bps_event_t *event, app_state_t *state)
         state->last_touch_id = touch_id;
         state->last_touch_type = touch_type;
         state->last_pressure = pressure;
-        state->gate = (port_gate_t)((state->gate + 1) % (PORT_GATE_PRODUCT + 1));
         break;
     case SCREEN_EVENT_MTOUCH_MOVE:
         state->moves++;
