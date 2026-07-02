@@ -168,7 +168,6 @@ cpu = 'armv7'
 endian = 'little'
 
 [properties]
-sys_root = '${QNX_TARGET}'
 pkg_config_libdir = ['${prefix}/lib/pkgconfig', '${QNX_TARGET}/usr/lib/pkgconfig', '${QNX_TARGET}/usr/share/pkgconfig']
 
 [built-in options]
