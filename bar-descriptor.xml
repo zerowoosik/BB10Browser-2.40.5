@@ -69,6 +69,8 @@
         <systemChrome>none</systemChrome>
     </initialWindow>
 
+    <permission>access_shared</permission>
+
     <!--  The icon for the application. -->
     <icon>
        <image>icon.png</image>
