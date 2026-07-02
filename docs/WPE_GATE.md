@@ -6,13 +6,13 @@ configure step classify the BB10/QNX ARM32 dependency surface.
 
 ## Gate Operation
 
-As of 2026-07-03, dependency work is run as approval checkpoints:
+As of 2026-07-03, this run is continuous from Gate 3A through Gate 5 unless a
+hard blocker appears:
 
-- Finish the current probe or reach a clear blocker.
-- Report the exact pass/fail point and next candidate patch.
-- Do not start the next gate or large dependency probe until the user approves.
-
-This avoids silently turning one dependency gate into a multi-day chain.
+- WPE 2.40.5 downgrade is not allowed without new approval.
+- Chromium fallback is not allowed without new approval.
+- QNX API/ABI structural blockers or repeated small-patch failures still stop
+  the run for a report.
 
 The JavaScriptCore runtime gate is now passed through the installed BB10 app:
 
@@ -131,10 +131,10 @@ Important QNX/GCC9 patches proven during `libwpe`:
 
 ## Current GLib/LibSoup Pre-Gate
 
-LibSoup is the next required WPE dependency. Before building libsoup2, the
-lower GLib/GIO stack must be proven.
+LibSoup is the next required WPE dependency. The lower GLib/GIO stack is now
+proven enough to start the libsoup2 probe.
 
-The current probe is:
+The GLib probe was:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEGLibBuildProbe.ps1 -Jobs 4
@@ -146,41 +146,32 @@ Observed status on 2026-07-03:
 libffi 3.4.6: QNX ARM shared build/install succeeded
 GLib 2.74.7: Meson configure succeeded
 pcre2 10.40 fallback: QNX ARM compile progressed past UINT*_MAX blockers
-GLib build passed the previous -Werror=format sentinel stop
-GLib build stopped at 131/566
+GLib/GObject/GIO 2.74.7: QNX ARM shared build/install succeeded
+pkg-config: glib-2.0, gobject-2.0, gio-2.0 all report 2.74.7
+readelf: libglib-2.0.so, libgobject-2.0.so, libgio-2.0.so SONAME/NEEDED checked
 ```
 
-Current GLib blocker:
+The QNX-specific GLib fixes proven in this pass are:
 
-```text
-glib/ghmac.c:135:12: in expansion of macro 'g_alloca0'
-glib/galloca.h:114:48: error: null argument where non-null required
-cc1: some warnings being treated as errors
-```
+- keep GCC9 `-Wformat` diagnostics non-fatal for GLib sentinel call sites;
+- keep GCC9 `-Wnonnull` diagnostics non-fatal for the `g_alloca0()`/HMAC path;
+- avoid QNX `spawn.h` pulling `sys/part.h` enum constants into GLib when
+  `posix_spawn` is already unavailable;
+- do not use Meson `sys_root` for the local WPE dependency prefix, otherwise
+  pkg-config include paths are incorrectly rooted under the QNX sysroot.
 
-The previous blocker is now classified as cleared:
-
-```text
-glib/gcharset.c: warning: missing sentinel in function call [-Wformat=]
-glib/gbookmarkfile.c: warning: missing sentinel in function call [-Wformat=]
-```
-
-This is not yet a LibSoup failure. Do not start libsoup2 until GLib/GIO
-installs. The next candidate experiment is either:
-
-- add QNX-only `-Wno-error=nonnull` beside the existing
-  `-Wno-error=format`, or
-- patch the specific GLib `g_alloca0()`/`ghmac.c` path so GCC9 no longer sees
-  a possible null argument to `memset()`.
-
-After choosing the next patch, rerun:
+The current libsoup2 probe is:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPEGLibBuildProbe.ps1 -Jobs 4
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\wpe\Run-WPESoupBuildProbe.ps1 -Jobs 4
 ```
 
-Stop and report if GLib/GIO passes or reaches the next clear blocker. Only
-then move to libsoup2.
+Gate 3B success requires:
+
+- `libsoup-2.4.pc`
+- `libsoup-2.4.so`
+- `pkg-config --modversion libsoup-2.4`
+- WPE configure moving past the previous `LibSoup >= 2.54.0` blocker
 
 ## Boundary
 
