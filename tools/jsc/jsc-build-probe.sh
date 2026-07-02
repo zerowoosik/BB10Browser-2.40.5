@@ -6,6 +6,8 @@ build_dir="${JSC_BUILD_DIR:-/workspace/.bb10-build/jsc-gcc9/configure-wpe-2.40.5
 target="${JSC_BUILD_TARGET:-jsc}"
 jobs="${JSC_BUILD_JOBS:-2}"
 log_dir="${JSC_BUILD_LOG_DIR:-${build_dir}}"
+icu_prefix="${JSC_ICU_PREFIX:-}"
+default_icu_prefix="/workspace/.bb10-build/icu/qnx-arm-icu-66_1"
 
 if [[ ! -d "${toolchain_root}" ]]; then
   echo "Missing GCC9 QNX toolchain root: ${toolchain_root}" >&2
@@ -29,6 +31,25 @@ export PATH="${toolchain_root}/bin:${PATH}"
 icu_include_dir=""
 if [[ -f "${build_dir}/CMakeCache.txt" ]]; then
   icu_include_dir="$(awk -F= '/^ICU_INCLUDE_DIR:PATH=/{ value = $2 } END { print value }' "${build_dir}/CMakeCache.txt")"
+fi
+
+if [[ -z "${icu_prefix}" && -d "${default_icu_prefix}/include/unicode" ]]; then
+  icu_prefix="${default_icu_prefix}"
+fi
+
+if [[ -n "${icu_prefix}" && -d "${icu_prefix}/include/unicode" ]]; then
+  echo "Build ICU prefix override: ${icu_prefix}"
+  if [[ -f "${build_dir}/build.ninja" ]]; then
+    echo "Patching build.ninja to link against QNX-built ICU libraries."
+    ICU_PREFIX_FOR_NINJA="${icu_prefix}" QNX_TARGET_FOR_NINJA="${QNX_TARGET}" perl -0pi -e '
+      my $p = $ENV{ICU_PREFIX_FOR_NINJA};
+      my $q = $ENV{QNX_TARGET_FOR_NINJA};
+      s{\Q$q/usr/lib/libicuuc.so\E}{$p/lib/libicuuc.so}g;
+      s{\Q$q/usr/lib/libicui18n.so\E}{$p/lib/libicui18n.so}g;
+      s{\Q$q/usr/lib/libicudata.so\E}{$p/lib/libicudata.so}g;
+    ' "${build_dir}/build.ninja"
+  fi
+  icu_include_dir="${icu_prefix}/include"
 fi
 
 if [[ -n "${icu_include_dir}" && -d "${icu_include_dir}/unicode" ]]; then

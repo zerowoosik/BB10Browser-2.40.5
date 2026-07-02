@@ -5,6 +5,7 @@ param(
     [string]$BuildRel = '.bb10-build\jsc-gcc9\configure-wpe-2.40.5',
     [string]$Target = 'jsc',
     [int]$Jobs = 2,
+    [string]$ICUPrefixRel = '',
     [string]$ContainerName = 'bb10browser-jsc-build'
 )
 
@@ -61,6 +62,10 @@ if (-not (Test-DockerReady)) {
 }
 
 $buildContainer = '/workspace/' + ($BuildRel -replace '\\', '/')
+$icuPrefixContainer = ''
+if (-not [string]::IsNullOrWhiteSpace($ICUPrefixRel)) {
+    $icuPrefixContainer = '/workspace/' + ($ICUPrefixRel -replace '\\', '/')
+}
 
 $existingContainer = & $docker --context $context ps -a `
     --filter "name=^/$ContainerName$" `
@@ -81,6 +86,7 @@ if (-not [string]::IsNullOrWhiteSpace(($existingContainer | Out-String))) {
     -e "JSC_BUILD_DIR=$buildContainer" `
     -e "JSC_BUILD_TARGET=$Target" `
     -e "JSC_BUILD_JOBS=$Jobs" `
+    -e "JSC_ICU_PREFIX=$icuPrefixContainer" `
     -v bb10-gcc9-work:/work `
     -v "${ProjectPath}:/workspace" `
     -w /workspace `

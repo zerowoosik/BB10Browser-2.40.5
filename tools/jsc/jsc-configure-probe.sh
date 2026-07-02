@@ -8,6 +8,8 @@ toolchain_file="/workspace/tools/jsc/qnx-gcc9-toolchain.cmake"
 generator="${JSC_CMAKE_GENERATOR:-}"
 extra_c_flags="${JSC_EXTRA_C_FLAGS:--Wno-ignored-attributes}"
 extra_cxx_flags="${JSC_EXTRA_CXX_FLAGS:--Wno-ignored-attributes}"
+icu_prefix="${JSC_ICU_PREFIX:-}"
+default_icu_prefix="/workspace/.bb10-build/icu/qnx-arm-icu-66_1"
 
 if [[ ! -d "${toolchain_root}" ]]; then
   echo "Missing GCC9 QNX toolchain root: ${toolchain_root}" >&2
@@ -264,7 +266,21 @@ common_cmake_args=(
   -DUSE_SYSTEM_MALLOC=ON
 )
 
-if [[ -d "${webkit_source}/Source/WTF/icu/unicode" ]]; then
+if [[ -z "${icu_prefix}" && -d "${default_icu_prefix}/include/unicode" ]]; then
+  icu_prefix="${default_icu_prefix}"
+fi
+
+if [[ -n "${icu_prefix}" && -d "${icu_prefix}/include/unicode" ]]; then
+  echo "Using QNX-built ICU prefix: ${icu_prefix}"
+  extra_c_flags="-I${icu_prefix}/include -DU_SHOW_INTERNAL_API=1 -DUCONFIG_NO_FORMATTING=0 -DU_DISABLE_RENAMING=1 ${extra_c_flags}"
+  extra_cxx_flags="-I${icu_prefix}/include -DU_SHOW_INTERNAL_API=1 -DUCONFIG_NO_FORMATTING=0 -DU_DISABLE_RENAMING=1 ${extra_cxx_flags}"
+  common_cmake_args+=(
+    "-DICU_INCLUDE_DIR:PATH=${icu_prefix}/include"
+    "-DICU_UC_LIBRARY_RELEASE:FILEPATH=${icu_prefix}/lib/libicuuc.so"
+    "-DICU_I18N_LIBRARY_RELEASE:FILEPATH=${icu_prefix}/lib/libicui18n.so"
+    "-DICU_DATA_LIBRARY_RELEASE:FILEPATH=${icu_prefix}/lib/libicudata.so"
+  )
+elif [[ -d "${webkit_source}/Source/WTF/icu/unicode" ]]; then
   echo "Using WebKit-bundled ICU headers: ${webkit_source}/Source/WTF/icu"
   extra_c_flags="-I${webkit_source}/Source/WTF/icu -DU_SHOW_INTERNAL_API=1 -DUCONFIG_NO_FORMATTING=0 -DU_DISABLE_RENAMING=1 ${extra_c_flags}"
   extra_cxx_flags="-I${webkit_source}/Source/WTF/icu -DU_SHOW_INTERNAL_API=1 -DUCONFIG_NO_FORMATTING=0 -DU_DISABLE_RENAMING=1 ${extra_cxx_flags}"

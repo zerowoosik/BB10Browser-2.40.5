@@ -433,6 +433,35 @@ The next incremental retry should run with `-Jobs 3`. If CPU and memory remain
 comfortable during that run, the same build wrapper can be rerun with
 `-Jobs 4`.
 
+After the Windows laptop reboot, Docker Desktop reported 8 CPUs and about
+7.65 GiB of Linux engine memory. A `-Jobs 4` incremental build completed the
+remaining JavaScriptCore compile work and reached the first
+`libJavaScriptCore.so` link attempt. The link failed because the build was still
+linking against the QNX sysroot ICU 49 libraries while compiling against ICU
+66.1 headers:
+
+```text
+undefined reference to `udtitvfmt_openResult'
+undefined reference to `unumf_openResult'
+undefined reference to `ureldatefmt_open'
+undefined reference to `icu::TimeZone::detectHostTimeZone()'
+```
+
+This is now an ICU library-version gate, not a C++ compile gate. The next
+probe is to build ICU 66.1 for QNX ARM with symbol renaming disabled, matching
+the current `U_DISABLE_RENAMING=1` JSC objects, and then relink
+`libJavaScriptCore.so` against those libraries.
+
+The ICU probe entrypoint is:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\jsc\Run-ICUQNXBuildProbe.ps1 -Jobs 4
+```
+
+If it succeeds, rerun the existing JSC build probe. `jsc-build-probe.sh`
+auto-detects `.bb10-build\icu\qnx-arm-icu-66_1` and patches the current
+`build.ninja` link lines from QNX ICU 49 to the QNX-built ICU 66.1 libraries.
+
 ## JSC Build Defaults
 
 Use these defaults for the first real JavaScriptCore attempt:

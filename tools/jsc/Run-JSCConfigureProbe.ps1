@@ -4,7 +4,8 @@ param(
     [string]$ToolchainRoot = '/work/tgxbb10-gcc9/root/qnx800',
     [string]$WebKitSourceRel = '.bb10-build\webkit\WebKit',
     [string]$BuildRel = '.bb10-build\jsc-gcc9\configure-probe',
-    [string]$Generator = ''
+    [string]$Generator = '',
+    [string]$ICUPrefixRel = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -61,6 +62,10 @@ if (-not (Test-DockerReady)) {
 
 $webkitSourceContainer = '/workspace/' + ($WebKitSourceRel -replace '\\', '/')
 $buildContainer = '/workspace/' + ($BuildRel -replace '\\', '/')
+$icuPrefixContainer = ''
+if (-not [string]::IsNullOrWhiteSpace($ICUPrefixRel)) {
+    $icuPrefixContainer = '/workspace/' + ($ICUPrefixRel -replace '\\', '/')
+}
 
 & $docker --context $context run --rm --pull=never `
     -e "BB10_GCC9_ROOT=$ToolchainRoot" `
@@ -68,6 +73,7 @@ $buildContainer = '/workspace/' + ($BuildRel -replace '\\', '/')
     -e "JSC_BUILD_DIR=$buildContainer" `
     -e "JSC_CMAKE_GENERATOR=$Generator" `
     -e "JSC_PATCH_ONLY=$($env:JSC_PATCH_ONLY)" `
+    -e "JSC_ICU_PREFIX=$icuPrefixContainer" `
     -v bb10-gcc9-work:/work `
     -v "${ProjectPath}:/workspace" `
     -w /workspace `
