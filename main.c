@@ -178,7 +178,7 @@ static void run_jsc_runtime_smoke(app_state_t *state)
     static const char *script =
         "(function(){"
         "const values=[1,2,3].flatMap((x)=>[x,x*x]);"
-        "const maybe=({webkit:{port:'JSC'}}).webkit?.port??'missing';"
+        "const maybe=({webkit:{port:'JSC'}}).webkit?.port?? 'missing';"
         "const big=40n+2n;"
         "class Gate{#value=42;value(){return this.#value;}}"
         "if(values.join(',')!=='1,1,2,4,3,9')throw new Error('array smoke failed');"
