@@ -130,6 +130,14 @@ if [[ -f "${js_dom_convert_numbers}" ]]; then
   fi
 fi
 
+color_transfer_functions="${webkit_source}/Source/WebCore/platform/graphics/ColorTransferFunctions.h"
+if [[ -f "${color_transfer_functions}" ]]; then
+  if grep -q 'return std::pow(c, 1.0 / gamma) \* sign;' "${color_transfer_functions}"; then
+    echo "Patching ColorTransferFunctions.h pow() argument type for QNX GCC/libstdc++."
+    perl -0pi.bak -e 's|return std::pow\(c, 1\.0 / gamma\) \* sign;|return static_cast<T>(std::pow(static_cast<double>(c), 1.0 / gamma) * sign);|g' "${color_transfer_functions}"
+  fi
+fi
+
 cd "${build_dir}"
 
 if [[ -f build.ninja ]] && ! grep -q 'BB10BROWSER_WPE_LINK_DEPS_V1' build.ninja; then
