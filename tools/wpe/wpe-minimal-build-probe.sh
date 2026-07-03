@@ -56,6 +56,49 @@ path.write_text(text.replace(old, new, 1))
 PY
 fi
 
+fetch_body_consumer="${webkit_source}/Source/WebCore/Modules/fetch/FetchBodyConsumer.cpp"
+if [[ -f "${fetch_body_consumer}" ]] &&
+    grep -q 'memmem(part, partLength' "${fetch_body_consumer}" &&
+    ! grep -q 'BB10BROWSER_QNX_MEMMEM_FALLBACK_V1' "${fetch_body_consumer}"; then
+  echo "Patching WebCore FetchBodyConsumer memmem fallback for QNX..."
+  python3 - "${fetch_body_consumer}" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+marker = "namespace WebCore {\n"
+fallback = """#if defined(__QNXNTO__)
+#include <string.h>
+
+static const void* bb10BrowserQnxMemmem(const void* haystack, size_t haystackLength, const void* needle, size_t needleLength)
+{
+    if (!needleLength)
+        return haystack;
+    if (!haystack || !needle || haystackLength < needleLength)
+        return nullptr;
+
+    const auto* haystackBytes = static_cast<const unsigned char*>(haystack);
+    const auto* needleBytes = static_cast<const unsigned char*>(needle);
+    const size_t lastOffset = haystackLength - needleLength;
+    for (size_t offset = 0; offset <= lastOffset; ++offset) {
+        if (haystackBytes[offset] == needleBytes[0] && !::memcmp(haystackBytes + offset, needleBytes, needleLength))
+            return haystackBytes + offset;
+    }
+    return nullptr;
+}
+
+#define memmem bb10BrowserQnxMemmem
+#endif
+// BB10BROWSER_QNX_MEMMEM_FALLBACK_V1
+
+"""
+if marker not in text:
+    raise SystemExit(f"expected namespace marker not found in {path}")
+path.write_text(text.replace(marker, fallback + marker, 1))
+PY
+fi
+
 cd "${build_dir}"
 
 if [[ -f build.ninja ]] && ! grep -q 'BB10BROWSER_WPE_LINK_DEPS_V1' build.ninja; then

@@ -7,7 +7,8 @@ param(
     [string]$ICUPrefixRel = '.bb10-build\icu\qnx-arm-icu-66_1',
     [string]$WPEDepsPrefixRel = '.bb10-build\wpe-deps\qnx-arm',
     [int]$Jobs = 4,
-    [string]$ContainerName = 'bb10browser-wpe-minimal-build'
+    [string]$ContainerName = 'bb10browser-wpe-minimal-build',
+    [string]$LogRel = '.bb10-build\logs'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -61,6 +62,10 @@ $buildContainer = '/workspace/' + ($BuildRel -replace '\\', '/')
 $webkitSourceContainer = '/workspace/' + ($WebKitSourceRel -replace '\\', '/')
 $icuPrefixContainer = '/workspace/' + ($ICUPrefixRel -replace '\\', '/')
 $wpeDepsPrefixContainer = '/workspace/' + ($WPEDepsPrefixRel -replace '\\', '/')
+$logDir = Join-Path $ProjectPath $LogRel
+New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+$logPath = Join-Path $logDir ("wpe-minimal-build-{0}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+Write-Host "WPE minimal build log: $logPath"
 
 $existingContainer = & $docker --context $context ps -a `
     --filter "name=^/$ContainerName$" `
@@ -72,23 +77,38 @@ if (-not [string]::IsNullOrWhiteSpace(($existingContainer | Out-String))) {
         throw "WPE minimal build container is already running: $ContainerName ($status)"
     }
 
+    $previousLog = Join-Path $logDir ("wpe-minimal-build-previous-container-{0}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    & $docker --context $context logs $ContainerName *> $previousLog
+    Write-Host "Saved previous container log: $previousLog"
     & $docker --context $context rm $ContainerName | Out-Host
 }
 
-& $docker --context $context run --rm --pull=never `
-    --name $ContainerName `
-    -e "BB10_GCC9_ROOT=$ToolchainRoot" `
-    -e "WEBKIT_SOURCE=$webkitSourceContainer" `
-    -e "WPE_BUILD_DIR=$buildContainer" `
-    -e "WPE_ICU_PREFIX=$icuPrefixContainer" `
-    -e "WPE_DEPS_PREFIX=$wpeDepsPrefixContainer" `
-    -e "WPE_JOBS=$Jobs" `
-    -v bb10-gcc9-work:/work `
-    -v "${ProjectPath}:/workspace" `
-    -w /workspace `
-    $Image `
-    bash /workspace/tools/wpe/wpe-minimal-build-probe.sh
+$dockerArgs = @(
+    '--context', $context,
+    'run',
+    '--pull=never',
+    '--name', $ContainerName,
+    '-e', "BB10_GCC9_ROOT=$ToolchainRoot",
+    '-e', "WEBKIT_SOURCE=$webkitSourceContainer",
+    '-e', "WPE_BUILD_DIR=$buildContainer",
+    '-e', "WPE_ICU_PREFIX=$icuPrefixContainer",
+    '-e', "WPE_DEPS_PREFIX=$wpeDepsPrefixContainer",
+    '-e', "WPE_JOBS=$Jobs",
+    '-v', 'bb10-gcc9-work:/work',
+    '-v', "${ProjectPath}:/workspace",
+    '-w', '/workspace',
+    $Image,
+    'bash',
+    '/workspace/tools/wpe/wpe-minimal-build-probe.sh'
+)
 
-if ($LASTEXITCODE -ne 0) {
-    throw "WPE minimal build probe failed with exit code $LASTEXITCODE"
+& $docker @dockerArgs 2>&1 | Tee-Object -FilePath $logPath
+$dockerExitCode = $LASTEXITCODE
+
+if ($dockerExitCode -ne 0) {
+    Write-Host "Container preserved for inspection: $ContainerName"
+    throw "WPE minimal build probe failed with exit code $dockerExitCode. Log: $logPath"
 }
+
+Write-Host "Container preserved for inspection: $ContainerName"
+Write-Host "WPE minimal build log saved: $logPath"
