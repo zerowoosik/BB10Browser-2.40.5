@@ -56,23 +56,30 @@ path.write_text(text.replace(old, new, 1))
 PY
 fi
 
-fetch_body_consumer="${webkit_source}/Source/WebCore/Modules/fetch/FetchBodyConsumer.cpp"
-if [[ -f "${fetch_body_consumer}" ]] &&
-    grep -q 'memmem(part, partLength' "${fetch_body_consumer}" &&
-    ! grep -q 'BB10BROWSER_QNX_MEMMEM_FALLBACK_V1' "${fetch_body_consumer}"; then
-  echo "Patching WebCore FetchBodyConsumer memmem fallback for QNX..."
-  python3 - "${fetch_body_consumer}" <<'PY'
+mapfile -t memmem_sources < <(
+  grep -RIl --include='*.cpp' 'memmem(' "${webkit_source}/Source/WebCore" 2>/dev/null || true
+)
+for memmem_source in "${memmem_sources[@]}"; do
+  if grep -q 'BB10BROWSER_QNX_MEMMEM_FALLBACK_V1' "${memmem_source}"; then
+    continue
+  fi
+
+  echo "Patching WebCore memmem fallback for QNX: ${memmem_source#${webkit_source}/}"
+  python3 - "${memmem_source}" <<'PY'
 from pathlib import Path
+import re
 import sys
 
 path = Path(sys.argv[1])
 text = path.read_text()
 marker = "namespace WebCore {\n"
+suffix = re.sub(r"[^0-9A-Za-z_]", "_", path.stem)
+function = f"bb10BrowserQnxMemmem_{suffix}"
 fallback = """#if defined(__QNXNTO__)
 #include <string.h>
 
-static const void* bb10BrowserQnxMemmem(const void* haystack, size_t haystackLength, const void* needle, size_t needleLength)
-{
+static const void* {function}(const void* haystack, size_t haystackLength, const void* needle, size_t needleLength)
+{{
     if (!needleLength)
         return haystack;
     if (!haystack || !needle || haystackLength < needleLength)
@@ -81,23 +88,23 @@ static const void* bb10BrowserQnxMemmem(const void* haystack, size_t haystackLen
     const auto* haystackBytes = static_cast<const unsigned char*>(haystack);
     const auto* needleBytes = static_cast<const unsigned char*>(needle);
     const size_t lastOffset = haystackLength - needleLength;
-    for (size_t offset = 0; offset <= lastOffset; ++offset) {
+    for (size_t offset = 0; offset <= lastOffset; ++offset) {{
         if (haystackBytes[offset] == needleBytes[0] && !::memcmp(haystackBytes + offset, needleBytes, needleLength))
             return haystackBytes + offset;
-    }
+    }}
     return nullptr;
-}
+}}
 
-#define memmem bb10BrowserQnxMemmem
+#define memmem {function}
 #endif
 // BB10BROWSER_QNX_MEMMEM_FALLBACK_V1
 
-"""
+""".format(function=function)
 if marker not in text:
     raise SystemExit(f"expected namespace marker not found in {path}")
 path.write_text(text.replace(marker, fallback + marker, 1))
 PY
-fi
+done
 
 cd "${build_dir}"
 
