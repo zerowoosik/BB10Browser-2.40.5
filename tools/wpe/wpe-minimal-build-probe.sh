@@ -122,6 +122,14 @@ if [[ -f "${css_property_animation}" ]]; then
   fi
 fi
 
+js_dom_convert_numbers="${webkit_source}/Source/WebCore/bindings/js/JSDOMConvertNumbers.cpp"
+if [[ -f "${js_dom_convert_numbers}" ]]; then
+  if grep -q 'x = fmod(x, LimitsTrait::numberOfValues);' "${js_dom_convert_numbers}"; then
+    echo "Patching JSDOMConvertNumbers.cpp fmod() argument type for QNX GCC/libstdc++."
+    perl -0pi.bak -e 's|x = fmod\(x, LimitsTrait::numberOfValues\);|x = fmod(x, static_cast<double>(LimitsTrait::numberOfValues));|g' "${js_dom_convert_numbers}"
+  fi
+fi
+
 cd "${build_dir}"
 
 if [[ -f build.ninja ]] && ! grep -q 'BB10BROWSER_WPE_LINK_DEPS_V1' build.ninja; then
