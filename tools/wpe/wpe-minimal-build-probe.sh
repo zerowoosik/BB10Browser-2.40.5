@@ -106,6 +106,22 @@ path.write_text(text.replace(marker, fallback + marker, 1))
 PY
 done
 
+animation_effect="${webkit_source}/Source/WebCore/animation/AnimationEffect.cpp"
+if [[ -f "${animation_effect}" ]]; then
+  if grep -Eq 'fmod\([^,]+, [0-9]+\)' "${animation_effect}"; then
+    echo "Patching AnimationEffect.cpp fmod() integer literal argument types for QNX GCC/libstdc++."
+    perl -0pi.bak -e 's/\bfmod\(([^,\n]+), ([0-9]+)\)/fmod($1, $2.0)/g' "${animation_effect}"
+  fi
+fi
+
+css_property_animation="${webkit_source}/Source/WebCore/animation/CSSPropertyAnimation.cpp"
+if [[ -f "${css_property_animation}" ]]; then
+  if grep -q 'remainder(std::max(fromLength, toLength), std::min(fromLength, toLength))' "${css_property_animation}"; then
+    echo "Patching CSSPropertyAnimation.cpp remainder() argument types for QNX GCC/libstdc++."
+    perl -0pi.bak -e 's|remainder\(std::max\(fromLength, toLength\), std::min\(fromLength, toLength\)\)|std::remainder(static_cast<double>(std::max(fromLength, toLength)), static_cast<double>(std::min(fromLength, toLength)))|g' "${css_property_animation}"
+  fi
+fi
+
 cd "${build_dir}"
 
 if [[ -f build.ninja ]] && ! grep -q 'BB10BROWSER_WPE_LINK_DEPS_V1' build.ninja; then
