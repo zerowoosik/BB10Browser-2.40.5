@@ -146,6 +146,14 @@ if [[ -f "${js_dom_convert_numbers}" ]]; then
   fi
 fi
 
+timing_function="${webkit_source}/Source/WebCore/platform/animation/TimingFunction.cpp"
+if [[ -f "${timing_function}" ]]; then
+  if grep -q 'fmod(progress \* steps, 1)' "${timing_function}"; then
+    echo "Patching TimingFunction.cpp fmod() integer literal argument type for QNX GCC/libstdc++."
+    perl -0pi.bak -e 's|fmod\(progress \* steps, 1\)|fmod(progress * steps, 1.0)|g' "${timing_function}"
+  fi
+fi
+
 page_color_sampler="${webkit_source}/Source/WebCore/page/PageColorSampler.cpp"
 if [[ -f "${page_color_sampler}" ]]; then
   if grep -q 'pow(resolvedRightHandSide.lightness - resolvedLeftHandSide.lightness, 2)' "${page_color_sampler}"; then
