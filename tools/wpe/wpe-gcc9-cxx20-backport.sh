@@ -662,6 +662,22 @@ sites.append((
     "    bool operator <(const BytecodeIndex& other) const { return asBits() < other.asBits(); }",
 ))
 sites.append((
+    "Source/JavaScriptCore/bytecode/CallVariant.h",
+    "    bool operator==(const CallVariant& other) const\n"
+    "    {\n"
+    "        return m_callee == other.m_callee;\n"
+    "    }\n"
+    "    \n"
+    "    bool operator<(const CallVariant& other) const",
+    "    bool operator==(const CallVariant& other) const\n"
+    "    {\n"
+    "        return m_callee == other.m_callee;\n"
+    "    }\n"
+    "    bool operator!=(const CallVariant& other) const { return !(*this == other); }\n"
+    "    \n"
+    "    bool operator<(const CallVariant& other) const",
+))
+sites.append((
     "Source/JavaScriptCore/runtime/StructureID.h",
     "    explicit operator bool() const { return !!m_bits; }\n"
     "    bool operator==(StructureID const& other) const  { return m_bits == other.m_bits; }\n"
