@@ -227,6 +227,35 @@ path.write_text("\n".join(out) + "\n")
 PY
 fi
 
+if [[ -f build.ninja ]] && ! grep -q 'BB10BROWSER_QNX_LOWLEVEL_INTERPRETER_RELEASE_GUARD_V1' build.ninja; then
+  echo "Patching LowLevelInterpreter.cpp release guard define for -O0 compile."
+  python3 - build.ninja <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+target_fragment = "Source/JavaScriptCore/CMakeFiles/LowLevelInterpreterLib.dir/llint/LowLevelInterpreter.cpp.o"
+lines = path.read_text().splitlines()
+patched = 0
+in_target = False
+out = []
+
+for line in lines:
+    if line.startswith("build "):
+        in_target = target_fragment in line
+    if in_target and line.startswith("  FLAGS =") and "-DRELEASE_WITHOUT_OPTIMIZATIONS" not in line:
+        line += " -DRELEASE_WITHOUT_OPTIMIZATIONS"
+        patched += 1
+    out.append(line)
+
+if not patched and not any(target_fragment in line for line in lines):
+    raise SystemExit(f"BACKPORT ANCHOR FAILURE: LowLevelInterpreter.cpp target not found in {path}")
+
+out.append("# BB10BROWSER_QNX_LOWLEVEL_INTERPRETER_RELEASE_GUARD_V1")
+path.write_text("\n".join(out) + "\n")
+PY
+fi
+
 echo "WPE minimal build probe"
 echo "Build dir: ${build_dir}"
 echo "Jobs: ${jobs}"
