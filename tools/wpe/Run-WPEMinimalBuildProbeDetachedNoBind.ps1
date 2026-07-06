@@ -95,11 +95,16 @@ function Get-DockerSymlinkTarget {
         throw "could not parse Docker symlink reparse data: $Path"
     }
 
-    if ($null -ne $expectedLength -and $bytes.Count -gt $expectedLength) {
-        $bytes = [System.Collections.Generic.List[byte]]::new($bytes.ToArray()[0..($expectedLength - 1)])
+    $allBytes = $bytes.ToArray()
+    if ($null -ne $expectedLength -and $allBytes.Length -gt $expectedLength) {
+        $allBytes = $allBytes[0..($expectedLength - 1)]
     }
 
-    $targetBytes = $bytes.ToArray()[4..($bytes.Count - 1)]
+    if ($allBytes.Length -le 4) {
+        throw "Docker symlink reparse data is too short: $Path"
+    }
+
+    $targetBytes = $allBytes[4..($allBytes.Length - 1)]
     $target = [System.Text.Encoding]::UTF8.GetString($targetBytes)
     if ([string]::IsNullOrWhiteSpace($target)) {
         throw "empty Docker symlink target: $Path"
