@@ -616,6 +616,28 @@ sites.append((
     "inline bool operator!=(const Identifier& a, const char* b) { return !(a == b); }",
 ))
 sites.append((
+    "Source/JavaScriptCore/parser/Nodes.h",
+    "        bool operator==(const FunctionMetadataNode&) const;\n\n"
+    "    public:",
+    "        bool operator==(const FunctionMetadataNode&) const;\n"
+    "        bool operator!=(const FunctionMetadataNode& other) const { return !(*this == other); }\n\n"
+    "    public:",
+))
+sites.append((
+    "Source/JavaScriptCore/bytecode/InstructionStream.h",
+    "        bool operator==(const BaseRef<InstructionBuffer>& other) const\n"
+    "        {\n"
+    "            return &m_instructions == &other.m_instructions && m_index == other.m_index;\n"
+    "        }\n\n"
+    "        BaseRef next() const",
+    "        bool operator==(const BaseRef<InstructionBuffer>& other) const\n"
+    "        {\n"
+    "            return &m_instructions == &other.m_instructions && m_index == other.m_index;\n"
+    "        }\n"
+    "        bool operator!=(const BaseRef<InstructionBuffer>& other) const { return !(*this == other); }\n\n"
+    "        BaseRef next() const",
+))
+sites.append((
     "Source/JavaScriptCore/runtime/StructureID.h",
     "    explicit operator bool() const { return !!m_bits; }\n"
     "    bool operator==(StructureID const& other) const  { return m_bits == other.m_bits; }\n"
