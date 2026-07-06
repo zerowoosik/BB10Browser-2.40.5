@@ -28,14 +28,17 @@ if [[ ! -f "${build_dir}/build.ninja" ]]; then
   exit 30
 fi
 
+wpe_script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+tools_dir="$(cd "${wpe_script_dir}/.." && pwd)"
+jsc_patch_script="${tools_dir}/jsc/jsc-configure-probe.sh"
+
 echo "Applying shared JSC/QNX source patches before WPE minimal build..."
 JSC_PATCH_ONLY=1 \
 BB10_GCC9_ROOT="${toolchain_root}" \
 WEBKIT_SOURCE="${webkit_source}" \
 JSC_BUILD_DIR="${build_dir}/patch-only" \
-bash /workspace/tools/jsc/jsc-configure-probe.sh
+bash "${jsc_patch_script}"
 
-wpe_script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 gcc9_backport_script="${wpe_script_dir}/wpe-gcc9-cxx20-backport.sh"
 if [[ -f "${gcc9_backport_script}" ]]; then
   echo "Applying GCC 9.3 C++20 backport (needed for WPE 2.42.x sources)..."
