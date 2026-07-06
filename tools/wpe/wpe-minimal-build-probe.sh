@@ -212,6 +212,8 @@ for line in lines:
         in_target = target_fragment in line
     if in_target and line.startswith("  FLAGS ="):
         updated = re.sub(r"(?<!\\S)-O[123](?!\\S)", "-O0", line)
+        if "-DRELEASE_WITHOUT_OPTIMIZATIONS" not in updated:
+            updated += " -DRELEASE_WITHOUT_OPTIMIZATIONS"
         if updated != line:
             patched += 1
             line = updated
