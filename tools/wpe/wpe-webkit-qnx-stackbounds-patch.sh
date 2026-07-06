@@ -14,7 +14,8 @@ if [[ ! -f "${stack_bounds}" ]]; then
   exit 20
 fi
 
-if grep -q "${marker}" "${stack_bounds}"; then
+if grep -q "${marker}" "${stack_bounds}" &&
+    ! grep -Eq 'BB10BROWSER_QNX_REAL_STACK_BOUNDS_V1|static StackBounds qnxStackBoundsFromProcfs|return qnxStackBoundsFromProcfs\(thread\);' "${stack_bounds}"; then
   echo "QNX real StackBounds patch already present: ${stack_bounds}"
   exit 0
 fi
@@ -28,6 +29,29 @@ import sys
 path = Path(sys.argv[1])
 marker = os.environ["STACK_MARKER"]
 text = path.read_text()
+
+legacy_helper_start = 'static StackBounds qnxStackBoundsFromProcfs(PlatformThreadHandle thread)'
+legacy_marker = '// BB10BROWSER_QNX_REAL_STACK_BOUNDS_V1'
+while legacy_helper_start in text:
+    helper_start = text.index(legacy_helper_start)
+    marker_index = text.find(legacy_marker, helper_start)
+    if marker_index == -1:
+        break
+
+    start = text.rfind('#if defined(__QNXNTO__)', 0, helper_start)
+    if start == -1:
+        start = helper_start
+
+    endif_index = text.find('#endif', marker_index)
+    if endif_index == -1:
+        raise SystemExit(f"BACKPORT ANCHOR FAILURE: legacy QNX helper endif not found in {path}")
+
+    end = text.find('\n', endif_index)
+    end = len(text) if end == -1 else end + 1
+    if end < len(text) and text[end:end + 1] == '\n':
+        end += 1
+
+    text = text[:start] + text[end:]
 
 include_anchors = [
     '#include "StackBounds.h"\n',
@@ -107,7 +131,7 @@ helper_block = f'''namespace WTF {{
 
 {qnx_helper}'''
 
-if helper_block not in text:
+if marker not in text:
     old_helper_start = '#if defined(__QNXNTO__)\\nstatic StackBounds qnxStackBoundsFromProcfs'
     old_helper_end = '// BB10BROWSER_QNX_REAL_STACK_BOUNDS_V1\\n\\n#endif\\n\\n'
     if old_helper_start in text and old_helper_end in text:
