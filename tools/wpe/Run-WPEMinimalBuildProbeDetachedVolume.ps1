@@ -38,6 +38,8 @@ $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $logPath = Join-Path $logDir ("wpe-minimal-build-volume-{0}.log" -f $stamp)
 $containerLog = '/workspace/' + (($LogRel -replace '\\', '/') + "/wpe-minimal-build-volume-${stamp}.log").TrimStart('/')
 $hostLog = '/host-workspace/' + (($LogRel -replace '\\', '/') + "/wpe-minimal-build-volume-${stamp}.log").TrimStart('/')
+$syncScriptPath = Join-Path $logDir ("wpe-volume-sync-{0}.sh" -f $stamp)
+$syncScriptContainer = '/host-workspace/' + (($LogRel -replace '\\', '/') + "/wpe-volume-sync-${stamp}.sh").TrimStart('/')
 
 $existingContainer = & $docker --context $context ps -a `
     --filter "name=^/$ContainerName$" `
@@ -63,7 +65,28 @@ if (-not [string]::IsNullOrWhiteSpace(($existingSync | Out-String))) {
     & $docker --context $context rm -f $syncName | Out-Host
 }
 
-$syncCommand = "set -euo pipefail; mkdir -p /workspace; cd /host-workspace; tar --exclude='./.git' --exclude='./.bb10-build' -cpf - . | tar -xpf - -C /workspace; for p in `"`$SYNC_WEBKIT_SOURCE_REL`" `"`$SYNC_BUILD_REL`" `"`$SYNC_ICU_PREFIX_REL`" `"`$SYNC_WPE_DEPS_PREFIX_REL`"; do if [ ! -e `"`$p`" ]; then echo `"SYNC_MISSING:`$p`" >&2; exit 31; fi; mkdir -p `"/workspace/`$(dirname `"`$p`")`"; tar -cpf - `"`$p`" | tar -xpf - -C /workspace; done; selected_count=`$(find /workspace/.bb10-build -mindepth 1 | wc -l); selected_kb=`$(du -sk /workspace/.bb10-build | awk '{print `$1}'); echo `"SYNC_SELECTED_COUNT:`${selected_count}`"; echo `"SYNC_SELECTED_KB:`${selected_kb}`"; test -e `"/workspace/`$SYNC_WEBKIT_SOURCE_REL`"; test -e `"/workspace/`$SYNC_BUILD_REL`""
+$syncScript = @'
+set -euo pipefail
+mkdir -p /workspace
+cd /host-workspace
+tar --exclude='./.git' --exclude='./.bb10-build' -cpf - . | tar -xpf - -C /workspace
+for p in "$SYNC_WEBKIT_SOURCE_REL" "$SYNC_BUILD_REL" "$SYNC_ICU_PREFIX_REL" "$SYNC_WPE_DEPS_PREFIX_REL"; do
+    if [ ! -e "$p" ]; then
+        echo "SYNC_MISSING:$p" >&2
+        exit 31
+    fi
+    mkdir -p "/workspace/$(dirname "$p")"
+    tar -cpf - "$p" | tar -xpf - -C /workspace
+done
+selected_count=$(find /workspace/.bb10-build -mindepth 1 | wc -l)
+selected_kb=$(du -sk /workspace/.bb10-build | awk '{print $1}')
+echo "SYNC_SELECTED_COUNT:${selected_count}"
+echo "SYNC_SELECTED_KB:${selected_kb}"
+test -e "/workspace/$SYNC_WEBKIT_SOURCE_REL"
+test -e "/workspace/$SYNC_BUILD_REL"
+'@
+Set-Content -Path $syncScriptPath -Value $syncScript -Encoding ASCII
+$syncCommand = "tr -d '\r' < $syncScriptContainer > /tmp/wpe-volume-sync.sh; bash /tmp/wpe-volume-sync.sh"
 
 Write-Host "Syncing host project to volume ${WorkspaceVolumeName}..."
 & $docker --context $context run `
