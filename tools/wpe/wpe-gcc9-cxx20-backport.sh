@@ -233,6 +233,89 @@ sites.append((
 ))
 
 sites.append((
+    "Source/JavaScriptCore/heap/Allocator.h",
+    "    bool operator==(const Allocator& other) const { return m_localAllocator == other.localAllocator(); }\n"
+    "    explicit operator bool() const { return *this != Allocator(); }",
+    "    bool operator==(const Allocator& other) const { return m_localAllocator == other.localAllocator(); }\n"
+    "    bool operator!=(const Allocator& other) const { return !(*this == other); }\n"
+    "    explicit operator bool() const { return *this != Allocator(); }",
+))
+sites.append((
+    "Source/JavaScriptCore/heap/HeapFinalizerCallback.h",
+    "    bool operator==(const HeapFinalizerCallback& other) const\n"
+    "    {\n"
+    "        return m_finalizer == other.m_finalizer\n"
+    "            && m_userData == other.m_userData;\n"
+    "    }\n"
+    "    \n"
+    "    explicit operator bool() const",
+    "    bool operator==(const HeapFinalizerCallback& other) const\n"
+    "    {\n"
+    "        return m_finalizer == other.m_finalizer\n"
+    "            && m_userData == other.m_userData;\n"
+    "    }\n"
+    "    bool operator!=(const HeapFinalizerCallback& other) const { return !(*this == other); }\n"
+    "    \n"
+    "    explicit operator bool() const",
+))
+sites.append((
+    "Source/JavaScriptCore/heap/VisitRaceKey.h",
+    "    bool operator==(const VisitRaceKey& other) const\n"
+    "    {\n"
+    "        return m_cell == other.m_cell\n"
+    "            && m_raceName == other.m_raceName;\n"
+    "    }\n"
+    "    \n"
+    "    explicit operator bool() const",
+    "    bool operator==(const VisitRaceKey& other) const\n"
+    "    {\n"
+    "        return m_cell == other.m_cell\n"
+    "            && m_raceName == other.m_raceName;\n"
+    "    }\n"
+    "    bool operator!=(const VisitRaceKey& other) const { return !(*this == other); }\n"
+    "    \n"
+    "    explicit operator bool() const",
+))
+
+sites.append((
+    "Source/WTF/wtf/OptionSet.h",
+    "        bool operator==(const Iterator& other) const { return m_value == other.m_value; }\n\n"
+    "    private:",
+    "        bool operator==(const Iterator& other) const { return m_value == other.m_value; }\n"
+    "        bool operator!=(const Iterator& other) const { return !(*this == other); }\n\n"
+    "    private:",
+))
+sites.append((
+    "Source/WTF/wtf/OptionSet.h",
+    "    constexpr friend bool operator==(OptionSet lhs, OptionSet rhs)\n"
+    "    {\n"
+    "        return lhs.m_storage == rhs.m_storage;\n"
+    "    }\n\n"
+    "    constexpr friend OptionSet operator|(OptionSet lhs, OptionSet rhs)",
+    "    constexpr friend bool operator==(OptionSet lhs, OptionSet rhs)\n"
+    "    {\n"
+    "        return lhs.m_storage == rhs.m_storage;\n"
+    "    }\n"
+    "    constexpr friend bool operator!=(OptionSet lhs, OptionSet rhs) { return !(lhs == rhs); }\n\n"
+    "    constexpr friend OptionSet operator|(OptionSet lhs, OptionSet rhs)",
+))
+
+sites.append((
+    "Source/WTF/wtf/SentinelLinkedList.h",
+    "        bool operator==(const BaseIterator& other) const\n"
+    "        {\n"
+    "            return m_node == other.m_node;\n"
+    "        }\n\n"
+    "    private:",
+    "        bool operator==(const BaseIterator& other) const\n"
+    "        {\n"
+    "            return m_node == other.m_node;\n"
+    "        }\n"
+    "        bool operator!=(const BaseIterator& other) const { return !(*this == other); }\n\n"
+    "    private:",
+))
+
+sites.append((
     "Source/WTF/wtf/Deque.h",
     "    T* operator->() const { return Base::after(); }\n\n"
     "    bool operator==(const Iterator& other) const { return Base::isEqual(other); }\n\n"
