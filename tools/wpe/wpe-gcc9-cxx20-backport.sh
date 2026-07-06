@@ -313,6 +313,58 @@ sites.append((
 ))
 
 sites.append((
+    "Source/WTF/wtf/HashTable.h",
+    "    template<typename T, typename U>\n"
+    "    inline bool operator==(const HashTableConstIteratorAdapter<T, U>& a, const HashTableConstIteratorAdapter<T, U>& b)\n"
+    "    {\n"
+    "        return a.m_impl == b.m_impl;\n"
+    "    }\n\n"
+    "    template<typename T, typename U>\n"
+    "    inline bool operator==(const HashTableIteratorAdapter<T, U>& a, const HashTableIteratorAdapter<T, U>& b)\n"
+    "    {\n"
+    "        return a.m_impl == b.m_impl;\n"
+    "    }\n\n"
+    "    template<typename T, typename U>\n"
+    "    inline bool operator==(const HashTableConstIteratorAdapter<T, U>& a, const HashTableIteratorAdapter<T, U>& b)\n"
+    "    {\n"
+    "        return a.m_impl == b.m_impl;\n"
+    "    }\n\n"
+    "    template<typename T, typename U>\n"
+    "    inline bool operator==(const HashTableIteratorAdapter<T, U>& a, const HashTableConstIteratorAdapter<T, U>& b)\n"
+    "    {\n"
+    "        return a.m_impl == b.m_impl;\n"
+    "    }",
+    "    template<typename T, typename U>\n"
+    "    inline bool operator==(const HashTableConstIteratorAdapter<T, U>& a, const HashTableConstIteratorAdapter<T, U>& b)\n"
+    "    {\n"
+    "        return a.m_impl == b.m_impl;\n"
+    "    }\n"
+    "    template<typename T, typename U>\n"
+    "    inline bool operator!=(const HashTableConstIteratorAdapter<T, U>& a, const HashTableConstIteratorAdapter<T, U>& b) { return !(a == b); }\n\n"
+    "    template<typename T, typename U>\n"
+    "    inline bool operator==(const HashTableIteratorAdapter<T, U>& a, const HashTableIteratorAdapter<T, U>& b)\n"
+    "    {\n"
+    "        return a.m_impl == b.m_impl;\n"
+    "    }\n"
+    "    template<typename T, typename U>\n"
+    "    inline bool operator!=(const HashTableIteratorAdapter<T, U>& a, const HashTableIteratorAdapter<T, U>& b) { return !(a == b); }\n\n"
+    "    template<typename T, typename U>\n"
+    "    inline bool operator==(const HashTableConstIteratorAdapter<T, U>& a, const HashTableIteratorAdapter<T, U>& b)\n"
+    "    {\n"
+    "        return a.m_impl == b.m_impl;\n"
+    "    }\n"
+    "    template<typename T, typename U>\n"
+    "    inline bool operator!=(const HashTableConstIteratorAdapter<T, U>& a, const HashTableIteratorAdapter<T, U>& b) { return !(a == b); }\n\n"
+    "    template<typename T, typename U>\n"
+    "    inline bool operator==(const HashTableIteratorAdapter<T, U>& a, const HashTableConstIteratorAdapter<T, U>& b)\n"
+    "    {\n"
+    "        return a.m_impl == b.m_impl;\n"
+    "    }\n"
+    "    template<typename T, typename U>\n"
+    "    inline bool operator!=(const HashTableIteratorAdapter<T, U>& a, const HashTableConstIteratorAdapter<T, U>& b) { return !(a == b); }",
+))
+
+sites.append((
     "Source/WTF/wtf/HashIterators.h",
     "        HashTableConstIteratorAdapter& operator++() { ++m_impl; return *this; }\n"
     "        // postfix ++ intentionally omitted\n\n"
