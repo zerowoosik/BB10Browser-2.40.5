@@ -285,17 +285,17 @@ sites.append((
 ))
 sites.append((
     "Source/WTF/wtf/BitSet.h",
-    "    constexpr bool operator==(const iterator& other) const\n"
-    "    {\n"
-    "        return m_index == other.m_index;\n"
-    "    }\n"
+    "        constexpr bool operator==(const iterator& other) const\n"
+    "        {\n"
+    "            return m_index == other.m_index;\n"
+    "        }\n"
     "        \n"
     "    private:",
-    "    constexpr bool operator==(const iterator& other) const\n"
-    "    {\n"
-    "        return m_index == other.m_index;\n"
-    "    }\n"
-    "    constexpr bool operator!=(const iterator& other) const { return !(*this == other); }\n"
+    "        constexpr bool operator==(const iterator& other) const\n"
+    "        {\n"
+    "            return m_index == other.m_index;\n"
+    "        }\n"
+    "        constexpr bool operator!=(const iterator& other) const { return !(*this == other); }\n"
     "        \n"
     "    private:",
 ))
