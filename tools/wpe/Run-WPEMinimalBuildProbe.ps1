@@ -1,6 +1,6 @@
 param(
     [string]$ProjectPath = 'C:\bb10dev\BB10Browser',
-    [string]$Image = 'bb10browser-jsc-host:22.04',
+    [string]$Image = 'bb10browser-jsc-host:22.04-glib-tools',
     [string]$ToolchainRoot = '/work/tgxbb10-gcc9/root/qnx800',
     [string]$WebKitSourceRel = '.bb10-build\wpewebkit\wpewebkit-2.40.5',
     [string]$BuildRel = '.bb10-build\wpe-gcc9\configure-wpe-2.40.5-minimal',
@@ -8,6 +8,8 @@ param(
     [string]$WPEDepsPrefixRel = '.bb10-build\wpe-deps\qnx-arm',
     [int]$Jobs = 4,
     [string]$ContainerName = 'bb10browser-wpe-minimal-build',
+    [string]$WorkspaceVolume = 'bb10browser-workspace',
+    [switch]$UseHostWorkspace,
     [string]$LogRel = '.bb10-build\logs'
 )
 
@@ -93,6 +95,19 @@ if (-not [string]::IsNullOrWhiteSpace(($existingContainer | Out-String))) {
     & $docker --context $context rm $ContainerName | Out-Host
 }
 
+$workspaceMount = "${WorkspaceVolume}:/workspace"
+$scriptPath = '/host-project/tools/wpe/wpe-minimal-build-probe.sh'
+$hostProjectMount = "${ProjectPath}:/host-project"
+
+if ($UseHostWorkspace) {
+    $workspaceMount = "${ProjectPath}:/workspace"
+    $scriptPath = '/workspace/tools/wpe/wpe-minimal-build-probe.sh'
+    $hostProjectMount = $null
+}
+
+Write-Host "WPE workspace mount: $workspaceMount"
+Write-Host "WPE probe script: $scriptPath"
+
 $dockerArgs = @(
     '--context', $context,
     'run',
@@ -105,11 +120,18 @@ $dockerArgs = @(
     '-e', "WPE_DEPS_PREFIX=$wpeDepsPrefixContainer",
     '-e', "WPE_JOBS=$Jobs",
     '-v', 'bb10-gcc9-work:/work',
-    '-v', "${ProjectPath}:/workspace",
+    '-v', $workspaceMount
+)
+
+if (-not [string]::IsNullOrWhiteSpace($hostProjectMount)) {
+    $dockerArgs += @('-v', $hostProjectMount)
+}
+
+$dockerArgs += @(
     '-w', '/workspace',
     $Image,
     'bash',
-    '/workspace/tools/wpe/wpe-minimal-build-probe.sh'
+    $scriptPath
 )
 
 & $docker @dockerArgs 2>&1 | Tee-Object -FilePath $logPath
