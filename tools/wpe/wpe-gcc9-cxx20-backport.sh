@@ -193,6 +193,17 @@ sites.append((
     "template<size_t inlineCapacity> inline bool operator!=(const String& a, const Vector<char, inlineCapacity>& b) { return !(a == b); }",
 ))
 sites.append((
+    "Source/WTF/wtf/text/WTFString.h",
+    "inline String operator\"\" _str(const UChar* characters, size_t length)\n"
+    "{\n"
+    "    return String(characters, length);\n"
+    "}",
+    "inline String operator\"\" _str(const char16_t* characters, size_t length)\n"
+    "{\n"
+    "    return String(reinterpret_cast<const UChar*>(characters), length);\n"
+    "}",
+))
+sites.append((
     "Source/WTF/wtf/text/StringView.h",
     "    bool operator==(const Iterator&) const;\n\n"
     "private:\n"
