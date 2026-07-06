@@ -216,6 +216,34 @@ sites.append((
     "    private:",
 ))
 sites.append((
+    "Source/WTF/wtf/TinyPtrSet.h",
+    "        bool operator==(const iterator& other) const { return m_index == other.m_index; }\n\n"
+    "    private:",
+    "        bool operator==(const iterator& other) const { return m_index == other.m_index; }\n"
+    "        bool operator!=(const iterator& other) const { return !(*this == other); }\n\n"
+    "    private:",
+))
+sites.append((
+    "Source/WTF/wtf/TinyPtrSet.h",
+    "    bool operator==(const TinyPtrSet& other) const\n"
+    "    {\n"
+    "        if (size() != other.size())\n"
+    "            return false;\n"
+    "        return isSubsetOf(other);\n"
+    "    }\n"
+    "    \n"
+    "private:",
+    "    bool operator==(const TinyPtrSet& other) const\n"
+    "    {\n"
+    "        if (size() != other.size())\n"
+    "            return false;\n"
+    "        return isSubsetOf(other);\n"
+    "    }\n"
+    "    bool operator!=(const TinyPtrSet& other) const { return !(*this == other); }\n"
+    "    \n"
+    "private:",
+))
+sites.append((
     "Source/WTF/wtf/IndexedContainerIterator.h",
     "    bool operator==(const IndexedContainerIterator& other) const\n"
     "    {\n"
@@ -594,7 +622,22 @@ sites.append((
     "inline bool operator==(const JSValue a, const JSCell* b) { return a == JSValue(b); }\n"
     "inline bool operator!=(const JSValue a, const JSCell* b) { return !(a == b); }\n"
     "inline bool operator==(const JSCell* a, const JSValue b) { return JSValue(a) == b; }\n"
+    "inline bool operator!=(const JSCell* a, const JSValue b) { return !(a == b); }\n"
+    "inline bool operator!=(const JSValue a, const JSValue b) { return !(a == b); }\n\n"
+    "bool isThisValueAltered(const PutPropertySlot&, JSObject* baseObject);",
+))
+sites.append((
+    "Source/JavaScriptCore/runtime/JSCJSValue.h",
+    "inline bool operator==(const JSValue a, const JSCell* b) { return a == JSValue(b); }\n"
+    "inline bool operator!=(const JSValue a, const JSCell* b) { return !(a == b); }\n"
+    "inline bool operator==(const JSCell* a, const JSValue b) { return JSValue(a) == b; }\n"
     "inline bool operator!=(const JSCell* a, const JSValue b) { return !(a == b); }\n\n"
+    "bool isThisValueAltered(const PutPropertySlot&, JSObject* baseObject);",
+    "inline bool operator==(const JSValue a, const JSCell* b) { return a == JSValue(b); }\n"
+    "inline bool operator!=(const JSValue a, const JSCell* b) { return !(a == b); }\n"
+    "inline bool operator==(const JSCell* a, const JSValue b) { return JSValue(a) == b; }\n"
+    "inline bool operator!=(const JSCell* a, const JSValue b) { return !(a == b); }\n"
+    "inline bool operator!=(const JSValue a, const JSValue b) { return !(a == b); }\n\n"
     "bool isThisValueAltered(const PutPropertySlot&, JSObject* baseObject);",
 ))
 sites.append((
