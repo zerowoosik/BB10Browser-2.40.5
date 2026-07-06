@@ -1006,6 +1006,10 @@ static void configure_wpe_child_environment(void)
     setenv("JSC_useRegExpJIT", "false", 1);
     setenv("JSC_useConcurrentJIT", "false", 1);
     setenv("JSC_useWebAssembly", "false", 1);
+    /* Size the JSC heap as if the machine only had 128MB of RAM so GC kicks in
+     * aggressively instead of letting the heap grow until the QNX kernel dies. */
+    setenv("JSC_forceRAMSize", "134217728", 1);
+    app_log("GATE8_JSC_RAM_CAP bytes=134217728");
     snprintf(wpe_window_group, sizeof(wpe_window_group), "%ld", (long)getpid());
     snprintf(wpe_web_x, sizeof(wpe_web_x), "%d", 0);
     snprintf(wpe_web_y, sizeof(wpe_web_y), "%d", BROWSER_TOOLBAR_HEIGHT);

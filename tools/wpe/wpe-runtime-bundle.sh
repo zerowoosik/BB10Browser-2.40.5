@@ -241,6 +241,7 @@ compile_wpe_process_wrapper() {
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -321,6 +322,48 @@ static void prepend_preload(const char *native_dir)
     (void)native_dir;
     if (old_value && old_value[0])
         set_env_value("LD_PRELOAD", old_value);
+}
+
+/* Read an env var as a limit in MB, falling back to fallback_mb when unset or
+ * malformed. A value of 0 means "disable this limit" and is returned as-is.
+ * Values <=0 (other than 0) or >4096 are rejected in favour of the fallback. */
+static long limit_mb_from_env(const char *name, long fallback_mb)
+{
+    const char *value = getenv(name);
+    char *end = NULL;
+    long parsed;
+
+    if (!value || !value[0])
+        return fallback_mb;
+
+    errno = 0;
+    parsed = strtol(value, &end, 10);
+    if (errno != 0 || end == value || (end && *end != '\0'))
+        return fallback_mb;
+    if (parsed == 0)
+        return 0;
+    if (parsed < 0 || parsed > 4096)
+        return fallback_mb;
+    return parsed;
+}
+
+/* Apply a single RLIMIT_* cap in MB. mb == 0 disables (skips) the limit.
+ * Never aborts on failure: logs the result to stderr and continues. */
+static void apply_rlimit(int resource, const char *label, long mb)
+{
+    struct rlimit rl;
+    int rc;
+
+    if (mb <= 0) {
+        fprintf(stderr, "wpe-wrapper: rlimit %s disabled\n", label);
+        return;
+    }
+
+    rl.rlim_cur = (rlim_t)((unsigned long)mb * 1024ul * 1024ul);
+    rl.rlim_max = rl.rlim_cur;
+    rc = setrlimit(resource, &rl);
+    fprintf(stderr, "wpe-wrapper: rlimit %s=%ldMB rc=%d errno=%d\n",
+        label, mb, rc, rc == 0 ? 0 : errno);
 }
 
 int main(int argc, char **argv)
@@ -425,6 +468,28 @@ int main(int argc, char **argv)
     child_argv[0] = target;
     for (i = 1; i < argc; ++i)
         child_argv[i] = argv[i];
+
+    /* Cap the WebProcess address space/data segment so a runaway JS
+     * memory-mapping burst fails with ENOMEM (and the process crashes)
+     * long before it takes down the QNX kernel. The NetworkProcess shares
+     * this wrapper but must not be capped, so gate on the target basename. */
+    if (strcmp(base, "WPEWebProcess") == 0) {
+#if defined(RLIMIT_AS)
+        apply_rlimit(RLIMIT_AS, "AS",
+            limit_mb_from_env("BB10_WPE_RLIMIT_AS_MB", 768));
+#elif defined(RLIMIT_VMEM)
+        apply_rlimit(RLIMIT_VMEM, "AS",
+            limit_mb_from_env("BB10_WPE_RLIMIT_AS_MB", 768));
+#else
+        fprintf(stderr, "wpe-wrapper: rlimit AS unsupported on this platform\n");
+#endif
+#if defined(RLIMIT_DATA)
+        apply_rlimit(RLIMIT_DATA, "DATA",
+            limit_mb_from_env("BB10_WPE_RLIMIT_DATA_MB", 512));
+#else
+        fprintf(stderr, "wpe-wrapper: rlimit DATA unsupported on this platform\n");
+#endif
+    }
 
     execv(target, child_argv);
     fprintf(stderr, "wpe-wrapper: execv %s failed: %s\n", target, strerror(errno));
