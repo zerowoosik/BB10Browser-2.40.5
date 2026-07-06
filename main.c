@@ -75,8 +75,9 @@
 #define BROWSER_DEFAULT_VIEW_HEIGHT 640
 #define BROWSER_LOAD_TIMEOUT_MS 120000
 #define BROWSER_DOM_PROBE_MAX 6
-#define BROWSER_MEM_GUARD_DEFAULT_MB 200
-#define BROWSER_WEBPROC_MEM_LIMIT_MB 256
+#define BROWSER_MEM_GUARD_DEFAULT_MB 650
+#define BROWSER_MEM_GUARD_MIN_MB 650
+#define BROWSER_WEBPROC_MEM_LIMIT_MB 384
 #define BROWSER_MEM_GUARD_RETRIP_MS 10000
 
 #ifndef KEYCODE_RETURN
@@ -1010,14 +1011,14 @@ static void configure_wpe_child_environment(void)
     setenv("JSC_useRegExpJIT", "false", 1);
     setenv("JSC_useConcurrentJIT", "false", 1);
     setenv("JSC_useWebAssembly", "false", 1);
-    /* Size the JSC heap as if the machine only had 64MB of RAM so GC kicks in
-     * aggressively instead of letting the heap grow until the QNX kernel dies. */
-    setenv("JSC_forceRAMSize", "67108864", 1);
-    setenv("BB10_WPE_RLIMIT_AS_MB", "1280", 1);
-    setenv("BB10_WPE_RLIMIT_DATA_MB", "640", 1);
-    setenv("BB10_WPE_RLIMIT_FREEMEM_PERMILLE", "700", 1);
-    app_log("GATE8_JSC_RAM_CAP bytes=67108864");
-    app_log("GATE8_WPE_RLIMIT_ENV as_mb=1280 data_mb=640 freemem_permille=700");
+    /* Keep JS enabled for real pages, but size JSC as a low-memory device so
+     * GC starts before Naver's bootstrap can starve the QNX kernel. */
+    setenv("JSC_forceRAMSize", "134217728", 1);
+    setenv("BB10_WPE_RLIMIT_AS_MB", "1536", 1);
+    setenv("BB10_WPE_RLIMIT_DATA_MB", "768", 1);
+    setenv("BB10_WPE_RLIMIT_FREEMEM_PERMILLE", "850", 1);
+    app_log("GATE8_JSC_RAM_CAP bytes=134217728");
+    app_log("GATE8_WPE_RLIMIT_ENV as_mb=1536 data_mb=768 freemem_permille=850");
     snprintf(wpe_window_group, sizeof(wpe_window_group), "%ld", (long)getpid());
     snprintf(wpe_web_x, sizeof(wpe_web_x), "%d", 0);
     snprintf(wpe_web_y, sizeof(wpe_web_y), "%d", BROWSER_TOOLBAR_HEIGHT);
@@ -1289,6 +1290,12 @@ static void browser_load_config(app_state_t *state)
 
         if (end != buffer && parsed >= 0 && parsed <= 2048) {
             state->browser_mem_guard_mb = (int)parsed;
+            if (state->browser_mem_guard_mb > 0 &&
+                    state->browser_mem_guard_mb < BROWSER_MEM_GUARD_MIN_MB) {
+                app_log("GATE7_MEM_GUARD_CLAMP raw=%ld min_mb=%d",
+                        parsed, BROWSER_MEM_GUARD_MIN_MB);
+                state->browser_mem_guard_mb = BROWSER_MEM_GUARD_MIN_MB;
+            }
         }
         app_log("GATE7_MEM_GUARD_CONFIG source=%s raw=%s guard_mb=%d",
                 source_path ? source_path : "(unknown)",
@@ -2231,7 +2238,16 @@ static void webkit_load_changed_cb(void *web_view, int load_event, void *user_da
         } else if (load_event == 2) {
             g_state.browser_load_committed = true;
             set_browser_status(&g_state, "Committed");
+            app_log("GATE8_COMMIT_BEGIN url=%s title=%s freemem_mb=%lld mode=%s",
+                    g_state.browser_committed_url[0] ? g_state.browser_committed_url : "(unknown)",
+                    g_state.browser_title[0] ? g_state.browser_title : "(null)",
+                    device_free_memory_mb(),
+                    browser_mode_name(g_state.browser_mode));
             browser_probe_dom("committed");
+            app_log("GATE8_COMMIT_AFTER_PROBE url=%s title=%s freemem_mb=%lld",
+                    g_state.browser_committed_url[0] ? g_state.browser_committed_url : "(unknown)",
+                    g_state.browser_title[0] ? g_state.browser_title : "(null)",
+                    device_free_memory_mb());
         } else if (load_event == 3) {
             g_state.browser_load_in_progress = false;
             g_state.browser_load_timed_out = false;
@@ -3633,12 +3649,22 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
     if (!state || !g_wpe_view_backend ||
             !g_wpe_view_backend_dispatch_touch_event_fn ||
             !g_wpe_view_backend_dispatch_pointer_event_fn) {
+        app_log("GATE6_TOUCH_DISPATCH_SKIP reason=missing-backend type=%d backend=%p touch_fn=%p pointer_fn=%p",
+                screen_event_type,
+                g_wpe_view_backend,
+                (void *)g_wpe_view_backend_dispatch_touch_event_fn,
+                (void *)g_wpe_view_backend_dispatch_pointer_event_fn);
         return false;
     }
 
     if (screen_event_type == SCREEN_EVENT_MTOUCH_TOUCH) {
         if (!browser_screen_to_web_point(state, screen_x, screen_y, &web_x, &web_y)) {
             state->browser_touch_active = false;
+            app_log("GATE6_TOUCH_DISPATCH_SKIP reason=outside-web screen=%d,%d view=%dx%d toolbar=%d",
+                    screen_x, screen_y,
+                    state->browser_view_width,
+                    state->browser_view_height,
+                    BROWSER_TOOLBAR_HEIGHT);
             return false;
         }
         state->browser_touch_active = true;

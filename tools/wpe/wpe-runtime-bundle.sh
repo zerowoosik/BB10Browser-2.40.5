@@ -478,18 +478,31 @@ int main(int argc, char **argv)
     if (strcmp(base, "WPEWebProcess") == 0) {
 #if defined(RLIMIT_AS)
         apply_rlimit(RLIMIT_AS, "AS",
-            limit_mb_from_env("BB10_WPE_RLIMIT_AS_MB", 768));
+            limit_mb_from_env("BB10_WPE_RLIMIT_AS_MB", 1536));
 #elif defined(RLIMIT_VMEM)
         apply_rlimit(RLIMIT_VMEM, "AS",
-            limit_mb_from_env("BB10_WPE_RLIMIT_AS_MB", 768));
+            limit_mb_from_env("BB10_WPE_RLIMIT_AS_MB", 1536));
 #else
         fprintf(stderr, "wpe-wrapper: rlimit AS unsupported on this platform\n");
 #endif
 #if defined(RLIMIT_DATA)
         apply_rlimit(RLIMIT_DATA, "DATA",
-            limit_mb_from_env("BB10_WPE_RLIMIT_DATA_MB", 512));
+            limit_mb_from_env("BB10_WPE_RLIMIT_DATA_MB", 768));
 #else
         fprintf(stderr, "wpe-wrapper: rlimit DATA unsupported on this platform\n");
+#endif
+#if defined(RLIMIT_FREEMEM)
+        {
+            long permille = limit_permille_from_env("BB10_WPE_RLIMIT_FREEMEM_PERMILLE", 850);
+            if (permille > 0) {
+                struct rlimit lim;
+                lim.rlim_cur = (rlim_t)permille;
+                lim.rlim_max = (rlim_t)permille;
+                int rc = setrlimit(RLIMIT_FREEMEM, &lim);
+                fprintf(stderr, "wpe-wrapper: rlimit FREEMEM=%ld permille rc=%d errno=%d\n",
+                        permille, rc, rc == 0 ? 0 : errno);
+            }
+        }
 #endif
     }
 

@@ -264,16 +264,16 @@ int main(int argc, char **argv)
     if (strcmp(base, "WPEWebProcess") == 0) {
 #if defined(RLIMIT_AS)
         apply_rlimit(RLIMIT_AS, "AS",
-            limit_mb_from_env("BB10_WPE_RLIMIT_AS_MB", 1280));
+            limit_mb_from_env("BB10_WPE_RLIMIT_AS_MB", 1536));
 #elif defined(RLIMIT_VMEM)
         apply_rlimit(RLIMIT_VMEM, "AS",
-            limit_mb_from_env("BB10_WPE_RLIMIT_AS_MB", 1280));
+            limit_mb_from_env("BB10_WPE_RLIMIT_AS_MB", 1536));
 #else
         fprintf(stderr, "wpe-wrapper: rlimit AS unsupported on this platform\n");
 #endif
 #if defined(RLIMIT_DATA)
         apply_rlimit(RLIMIT_DATA, "DATA",
-            limit_mb_from_env("BB10_WPE_RLIMIT_DATA_MB", 640));
+            limit_mb_from_env("BB10_WPE_RLIMIT_DATA_MB", 768));
 #else
         fprintf(stderr, "wpe-wrapper: rlimit DATA unsupported on this platform\n");
 #endif
@@ -282,8 +282,8 @@ int main(int argc, char **argv)
             /* QNX-specific: this caps total system memory usage visible to this
              * process, not only the process's own usage. Keep it above normal
              * boot/app usage, while failing runaway page allocations before
-             * the kernel is starved. Unit is 0.1% of total RAM, so 700 = 70%. */
-            long permille = limit_permille_from_env("BB10_WPE_RLIMIT_FREEMEM_PERMILLE", 700);
+             * the kernel is starved. Unit is 0.1% of total RAM, so 850 = 85%. */
+            long permille = limit_permille_from_env("BB10_WPE_RLIMIT_FREEMEM_PERMILLE", 850);
             if (permille > 0) {
                 struct rlimit lim;
                 lim.rlim_cur = (rlim_t)permille;

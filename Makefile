@@ -80,7 +80,7 @@ prepare-wpe-runtime: prepare-jsc-runtime
 package-dev: debug prepare-jsc-runtime
 	$(PACKAGER) -package $(BAR_DEBUG) -devMode -configuration Device-Debug bar-descriptor.xml
 
-package-debug: package-dev
+package-debug: package-wpe-smoke
 
 package-wpe-smoke: debug prepare-wpe-runtime
 	$(PACKAGER) -package $(BAR_DEBUG) -devMode -configuration Device-Debug bar-descriptor.xml
@@ -90,5 +90,5 @@ package-release: release prepare-jsc-runtime
 
 list-bar: list-manifest
 
-list-manifest: package-dev
+list-manifest: package-wpe-smoke
 	$(PACKAGER) -listManifest $(BAR_DEBUG)

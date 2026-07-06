@@ -395,8 +395,12 @@ static void bb10_renderer_target_egl_resize(void* data, uint32_t width, uint32_t
 
     target->x = bb10_env_int("BB10_WPE_WEB_X", target->x);
     target->y = bb10_env_int("BB10_WPE_WEB_Y", target->y);
-    width = (uint32_t)bb10_env_int("BB10_WPE_WEB_WIDTH", width ? (int)width : (int)target->width);
-    height = (uint32_t)bb10_env_int("BB10_WPE_WEB_HEIGHT", height ? (int)height : (int)target->height);
+    width = width ? width : target->width;
+    height = height ? height : target->height;
+    if (width == 0)
+        width = 720;
+    if (height == 0)
+        height = 640;
 
     target->width = width;
     target->height = height;
