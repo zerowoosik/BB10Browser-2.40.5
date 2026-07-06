@@ -28,6 +28,10 @@ $buildContainer = '/workspace/' + ($BuildRel -replace '\\', '/')
 $webkitSourceContainer = '/workspace/' + ($WebKitSourceRel -replace '\\', '/')
 $icuPrefixContainer = '/workspace/' + ($ICUPrefixRel -replace '\\', '/')
 $wpeDepsPrefixContainer = '/workspace/' + ($WPEDepsPrefixRel -replace '\\', '/')
+$buildHostRel = $BuildRel -replace '\\', '/'
+$webkitSourceHostRel = $WebKitSourceRel -replace '\\', '/'
+$icuPrefixHostRel = $ICUPrefixRel -replace '\\', '/'
+$wpeDepsPrefixHostRel = $WPEDepsPrefixRel -replace '\\', '/'
 $logDir = Join-Path $ProjectPath $LogRel
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -59,13 +63,17 @@ if (-not [string]::IsNullOrWhiteSpace(($existingSync | Out-String))) {
     & $docker --context $context rm -f $syncName | Out-Host
 }
 
-$syncCommand = "set -euo pipefail; mkdir -p /workspace; cd /host-workspace; tar -cpf - . | tar -xpf - -C /workspace; host_count=`$(find /host-workspace -mindepth 1 | wc -l); volume_count=`$(find /workspace -mindepth 1 | wc -l); host_kb=`$(du -sk /host-workspace | awk '{print `$1}'); volume_kb=`$(du -sk /workspace | awk '{print `$1}'); echo `"SYNC_HOST_COUNT:`${host_count}`"; echo `"SYNC_VOLUME_COUNT:`${volume_count}`"; echo `"SYNC_HOST_KB:`${host_kb}`"; echo `"SYNC_VOLUME_KB:`${volume_kb}`"; test `"`${host_count}`" = `"`${volume_count}`""
+$syncCommand = "set -euo pipefail; mkdir -p /workspace; cd /host-workspace; tar --exclude='./.git' --exclude='./.bb10-build' -cpf - . | tar -xpf - -C /workspace; for p in `"`$SYNC_WEBKIT_SOURCE_REL`" `"`$SYNC_BUILD_REL`" `"`$SYNC_ICU_PREFIX_REL`" `"`$SYNC_WPE_DEPS_PREFIX_REL`"; do if [ ! -e `"`$p`" ]; then echo `"SYNC_MISSING:`$p`" >&2; exit 31; fi; mkdir -p `"/workspace/`$(dirname `"`$p`")`"; tar -cpf - `"`$p`" | tar -xpf - -C /workspace; done; selected_count=`$(find /workspace/.bb10-build -mindepth 1 | wc -l); selected_kb=`$(du -sk /workspace/.bb10-build | awk '{print `$1}'); echo `"SYNC_SELECTED_COUNT:`${selected_count}`"; echo `"SYNC_SELECTED_KB:`${selected_kb}`"; test -e `"/workspace/`$SYNC_WEBKIT_SOURCE_REL`"; test -e `"/workspace/`$SYNC_BUILD_REL`""
 
 Write-Host "Syncing host project to volume ${WorkspaceVolumeName}..."
 & $docker --context $context run `
     --pull=never `
     --rm `
     --name $syncName `
+    -e "SYNC_WEBKIT_SOURCE_REL=$webkitSourceHostRel" `
+    -e "SYNC_BUILD_REL=$buildHostRel" `
+    -e "SYNC_ICU_PREFIX_REL=$icuPrefixHostRel" `
+    -e "SYNC_WPE_DEPS_PREFIX_REL=$wpeDepsPrefixHostRel" `
     -v "${WorkspaceVolumeName}:/workspace" `
     -v "${ProjectPath}:/host-workspace:ro" `
     $Image `
