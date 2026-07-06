@@ -318,6 +318,7 @@ typedef struct {
     long long browser_last_memcheck_ms;
     long long browser_last_memlog_ms;
     long long browser_last_mem_guard_trip_ms;
+    long long browser_prev_free_mb;
     int browser_mem_guard_mb;
     browser_mode_t browser_mode;
     char browser_ua[BROWSER_UA_LEN];
@@ -2380,22 +2381,32 @@ static void browser_check_memory_guard(app_state_t *state)
 {
     long long now;
     long long free_mb;
+    long long prev_free_mb;
+    long long drop_mb = 0;
     long long log_interval_ms;
+    const char *trip_reason = NULL;
+    bool prev_set;
 
     if (!state || !state->browser_ready || state->browser_mem_guard_mb <= 0) {
         return;
     }
 
     now = now_ms();
-    if (state->browser_last_memcheck_ms > 0 &&
-            now - state->browser_last_memcheck_ms < 500) {
-        return;
-    }
     state->browser_last_memcheck_ms = now;
 
     free_mb = device_free_memory_mb();
     if (free_mb < 0) {
         return;
+    }
+
+    prev_free_mb = state->browser_prev_free_mb;
+    prev_set = prev_free_mb > 0;
+    if (prev_set && prev_free_mb > free_mb) {
+        drop_mb = prev_free_mb - free_mb;
+        if (drop_mb >= 40) {
+            app_log("GATE8_MEM_DROP prev_mb=%lld now_mb=%lld drop_mb=%lld",
+                    prev_free_mb, free_mb, drop_mb);
+        }
     }
 
     log_interval_ms = state->browser_load_in_progress ? 2000 : 10000;
@@ -2410,17 +2421,29 @@ static void browser_check_memory_guard(app_state_t *state)
                 state->browser_committed_url[0] ? state->browser_committed_url : "(none)");
     }
 
-    if (free_mb >= state->browser_mem_guard_mb) {
+    if (free_mb < state->browser_mem_guard_mb) {
+        trip_reason = "configured-guard";
+    } else if (free_mb < 600) {
+        trip_reason = "absolute-floor";
+    } else if (prev_set && drop_mb >= 100) {
+        trip_reason = "burst-drop";
+    }
+
+    if (!trip_reason) {
+        state->browser_prev_free_mb = free_mb;
         return;
     }
 
     if (state->browser_last_mem_guard_trip_ms > 0 &&
             now - state->browser_last_mem_guard_trip_ms < BROWSER_MEM_GUARD_RETRIP_MS) {
+        state->browser_prev_free_mb = free_mb;
         return;
     }
     state->browser_last_mem_guard_trip_ms = now;
+    state->browser_prev_free_mb = free_mb;
 
-    app_log("GATE7_MEM_GUARD_TRIP freemem_mb=%lld guard_mb=%d mode=%s url=%s",
+    app_log("GATE7_MEM_GUARD_TRIP reason=%s freemem_mb=%lld guard_mb=%d mode=%s url=%s",
+            trip_reason,
             free_mb,
             state->browser_mem_guard_mb,
             browser_mode_name(state->browser_mode),
