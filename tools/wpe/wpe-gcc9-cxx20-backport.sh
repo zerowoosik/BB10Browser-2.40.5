@@ -216,6 +216,23 @@ sites.append((
 ))
 
 sites.append((
+    "Source/WTF/wtf/text/CodePointIterator.h",
+    "    ALWAYS_INLINE bool operator==(const CodePointIterator& other) const\n"
+    "    {\n"
+    "        return m_begin == other.m_begin\n"
+    "            && m_end == other.m_end;\n"
+    "    }\n\n"
+    "    ALWAYS_INLINE bool atEnd() const",
+    "    ALWAYS_INLINE bool operator==(const CodePointIterator& other) const\n"
+    "    {\n"
+    "        return m_begin == other.m_begin\n"
+    "            && m_end == other.m_end;\n"
+    "    }\n"
+    "    ALWAYS_INLINE bool operator!=(const CodePointIterator& other) const { return !(*this == other); }\n\n"
+    "    ALWAYS_INLINE bool atEnd() const",
+))
+
+sites.append((
     "Source/WTF/wtf/Deque.h",
     "    T* operator->() const { return Base::after(); }\n\n"
     "    bool operator==(const Iterator& other) const { return Base::isEqual(other); }\n\n"
