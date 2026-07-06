@@ -63,6 +63,7 @@ typedef struct {
     int min_frame_interval_ms;
     int trace_fd;
     int swap_interval_set;
+    int swap_interval_attempts;
 } BB10RendererTargetEGL;
 
 static void bb10_log(const char* format, ...)
@@ -244,6 +245,7 @@ static void* bb10_renderer_target_egl_create(struct wpe_renderer_backend_egl_tar
     egl_target->frame_count = 0;
     egl_target->trace_fd = -1;
     egl_target->swap_interval_set = 0;
+    egl_target->swap_interval_attempts = 0;
 
     egl_target->min_frame_interval_ms = bb10_env_int("BB10_WPE_MIN_FRAME_MS", 33);
     if (egl_target->min_frame_interval_ms < 0)
@@ -256,14 +258,25 @@ static void* bb10_renderer_target_egl_create(struct wpe_renderer_backend_egl_tar
     return egl_target;
 }
 
+static void bb10_renderer_target_clear_window(BB10RendererTargetEGL* target)
+{
+    if (!target)
+        return;
+
+    if (target->screen_window) {
+        screen_destroy_window(target->screen_window);
+        target->screen_window = NULL;
+    }
+    target->native_window = (EGLNativeWindowType)0;
+}
+
 static void bb10_renderer_target_egl_destroy(void* data)
 {
     BB10RendererTargetEGL* target = (BB10RendererTargetEGL*)data;
     if (!target)
         return;
 
-    if (target->screen_window)
-        screen_destroy_window(target->screen_window);
+    bb10_renderer_target_clear_window(target);
     if (target->trace_fd >= 0) {
         close(target->trace_fd);
         target->trace_fd = -1;
@@ -289,6 +302,7 @@ static void bb10_renderer_target_egl_initialize(void* data, void* backend_data, 
     const char* requested_group = getenv("BB10_WPE_WINDOW_GROUP");
     const char* fallback_group = NULL;
     const char window_id[] = "BB10Browser-WPEView";
+    const char* fail_step = NULL;
 
     if (!target || !backend || !backend->screen_context)
         return;
@@ -305,21 +319,21 @@ static void bb10_renderer_target_egl_initialize(void* data, void* backend_data, 
     target->width = width;
     target->height = height;
 
-    if (target->screen_window)
-        screen_destroy_window(target->screen_window);
-    target->screen_window = NULL;
-    target->native_window = (EGLNativeWindowType)0;
+    bb10_renderer_target_clear_window(target);
 
     if (screen_create_window_type(&target->screen_window,
                 backend->screen_context, SCREEN_CHILD_WINDOW) != 0) {
         bb10_log("screen_create_window_type child failed errno=%d %s", errno, strerror(errno));
-        return;
+        fail_step = "create-window";
+        goto fail;
     }
 
     if (requested_group && requested_group[0]) {
         if (screen_join_window_group(target->screen_window, requested_group) != 0) {
             bb10_log("screen_join_window_group failed group=%s errno=%d %s",
                     requested_group, errno, strerror(errno));
+            fail_step = "join-window-group";
+            goto fail;
         } else {
             fallback_group = requested_group;
         }
@@ -327,24 +341,39 @@ static void bb10_renderer_target_egl_initialize(void* data, void* backend_data, 
 
     if (!fallback_group) {
         snprintf(group_id, sizeof(group_id), "wpe-%ld", (long)getpid());
-        if (screen_create_window_group(target->screen_window, group_id) != 0)
+        if (screen_create_window_group(target->screen_window, group_id) != 0) {
             bb10_log("screen_create_window_group fallback failed group=%s errno=%d %s",
                     group_id, errno, strerror(errno));
+            fail_step = "create-window-group";
+            goto fail;
+        }
         fallback_group = group_id;
     }
 
     if (screen_set_window_property_cv(target->screen_window, SCREEN_PROPERTY_ID_STRING,
-                (int)strlen(window_id), window_id) != 0)
+                (int)strlen(window_id), window_id) != 0) {
         bb10_log("SCREEN_PROPERTY_ID_STRING failed errno=%d %s", errno, strerror(errno));
+        fail_step = "id-string";
+        goto fail;
+    }
 
-    if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_FORMAT, &format) != 0)
+    if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_FORMAT, &format) != 0) {
         bb10_log("SCREEN_PROPERTY_FORMAT failed errno=%d %s", errno, strerror(errno));
+        fail_step = "format";
+        goto fail;
+    }
 
-    if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_USAGE, &usage) != 0)
+    if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_USAGE, &usage) != 0) {
         bb10_log("SCREEN_PROPERTY_USAGE failed errno=%d %s", errno, strerror(errno));
+        fail_step = "usage";
+        goto fail;
+    }
 
-    if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_SENSITIVITY, &sensitivity) != 0)
+    if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_SENSITIVITY, &sensitivity) != 0) {
         bb10_log("SCREEN_PROPERTY_SENSITIVITY failed errno=%d %s", errno, strerror(errno));
+        fail_step = "sensitivity";
+        goto fail;
+    }
 
     size[0] = (int)width;
     size[1] = (int)height;
@@ -352,26 +381,47 @@ static void bb10_renderer_target_egl_initialize(void* data, void* backend_data, 
     source_size[1] = size[1];
     position[0] = target->x;
     position[1] = target->y;
-    if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_BUFFER_SIZE, size) != 0)
+    if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_BUFFER_SIZE, size) != 0) {
         bb10_log("SCREEN_PROPERTY_BUFFER_SIZE failed %dx%d errno=%d %s",
                 size[0], size[1], errno, strerror(errno));
-    if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_SOURCE_SIZE, source_size) != 0)
+        fail_step = "buffer-size";
+        goto fail;
+    }
+    if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_SOURCE_SIZE, source_size) != 0) {
         bb10_log("SCREEN_PROPERTY_SOURCE_SIZE failed %dx%d errno=%d %s",
                 source_size[0], source_size[1], errno, strerror(errno));
-    if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_SIZE, size) != 0)
+        fail_step = "source-size";
+        goto fail;
+    }
+    if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_SIZE, size) != 0) {
         bb10_log("SCREEN_PROPERTY_SIZE failed %dx%d errno=%d %s",
                 size[0], size[1], errno, strerror(errno));
-    if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_POSITION, position) != 0)
+        fail_step = "window-size";
+        goto fail;
+    }
+    if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_POSITION, position) != 0) {
         bb10_log("SCREEN_PROPERTY_POSITION failed %d,%d errno=%d %s",
                 position[0], position[1], errno, strerror(errno));
-    if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_ZORDER, &zorder) != 0)
+        fail_step = "position";
+        goto fail;
+    }
+    if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_ZORDER, &zorder) != 0) {
         bb10_log("SCREEN_PROPERTY_ZORDER failed errno=%d %s", errno, strerror(errno));
+        fail_step = "zorder";
+        goto fail;
+    }
 
-    if (screen_create_window_buffers(target->screen_window, 2) != 0)
+    if (screen_create_window_buffers(target->screen_window, 2) != 0) {
         bb10_log("screen_create_window_buffers failed errno=%d %s", errno, strerror(errno));
+        fail_step = "create-buffers";
+        goto fail;
+    }
 
-    if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_VISIBLE, &visible) != 0)
+    if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_VISIBLE, &visible) != 0) {
         bb10_log("SCREEN_PROPERTY_VISIBLE failed errno=%d %s", errno, strerror(errno));
+        fail_step = "visible";
+        goto fail;
+    }
 
     target->native_window = (EGLNativeWindowType)target->screen_window;
     bb10_log("GATE6_WEBVIEW_GEOMETRY position=%d,%d buffer=%dx%d source=%dx%d window=%dx%d group=%s",
@@ -379,6 +429,15 @@ static void bb10_renderer_target_egl_initialize(void* data, void* backend_data, 
             source_size[0], source_size[1], size[0], size[1], fallback_group);
     bb10_log("GATE6_WINDOW_VISIBLE visible=%d zorder=%d window=%p native_window=%p",
             visible, zorder, (void*)target->screen_window, (void*)target->native_window);
+    return;
+
+fail:
+    bb10_log("GATE6_WINDOW_INIT_FAIL step=%s window=%p errno=%d %s",
+            fail_step ? fail_step : "unknown",
+            (void*)target->screen_window,
+            errno,
+            strerror(errno));
+    bb10_renderer_target_clear_window(target);
 }
 
 static EGLNativeWindowType bb10_renderer_target_egl_get_native_window(void* data)
@@ -437,16 +496,19 @@ static void bb10_renderer_target_egl_frame_will_render(void* data)
     if (!target)
         return;
 
-    /* Enforce vsync on swaps once per target; never crash if EGL is unavailable. */
+    /* Enforce vsync once it is actually available. Early calls can happen
+     * before the EGL display is current, so retry instead of permanently
+     * disabling vsync after the first miss. */
     if (target->swap_interval_set)
         return;
-    target->swap_interval_set = 1;
+    target->swap_interval_attempts++;
 
     get_display_sym = dlsym(RTLD_DEFAULT, "eglGetCurrentDisplay");
     swap_interval_sym = dlsym(RTLD_DEFAULT, "eglSwapInterval");
     if (!get_display_sym || !swap_interval_sym) {
-        bb10_log("swap-interval: eglGetCurrentDisplay=%p eglSwapInterval=%p unavailable, pacing only",
-                get_display_sym, swap_interval_sym);
+        if (target->swap_interval_attempts == 1 || (target->swap_interval_attempts % 60) == 0)
+            bb10_log("swap-interval: eglGetCurrentDisplay=%p eglSwapInterval=%p unavailable attempt=%d",
+                    get_display_sym, swap_interval_sym, target->swap_interval_attempts);
         return;
     }
 
@@ -455,14 +517,19 @@ static void bb10_renderer_target_egl_frame_will_render(void* data)
 
     display = get_display();
     if (display == EGL_NO_DISPLAY) {
-        bb10_log("swap-interval: no current EGL display, pacing only");
+        if (target->swap_interval_attempts == 1 || (target->swap_interval_attempts % 60) == 0)
+            bb10_log("swap-interval: no current EGL display attempt=%d",
+                    target->swap_interval_attempts);
         return;
     }
 
-    if (swap_interval(display, 1) == EGL_TRUE)
+    if (swap_interval(display, 1) == EGL_TRUE) {
+        target->swap_interval_set = 1;
         bb10_log("swap-interval: eglSwapInterval(display=%p, 1) ok", (void*)display);
-    else
-        bb10_log("swap-interval: eglSwapInterval(display=%p, 1) failed", (void*)display);
+    } else if (target->swap_interval_attempts == 1 || (target->swap_interval_attempts % 60) == 0) {
+        bb10_log("swap-interval: eglSwapInterval(display=%p, 1) failed attempt=%d",
+                (void*)display, target->swap_interval_attempts);
+    }
 }
 
 static void bb10_renderer_target_egl_frame_rendered(void* data)
@@ -475,18 +542,6 @@ static void bb10_renderer_target_egl_frame_rendered(void* data)
 
     clock_gettime(CLOCK_MONOTONIC, &now);
 
-    /* Pace the render loop so unthrottled requestAnimationFrame pages cannot
-     * overload the GPU/screen driver and hard-reboot the device. */
-    if (target->min_frame_interval_ms > 0 && target->have_first_frame) {
-        int64_t elapsed = bb10_timespec_diff_ms(&target->last_frame_complete, &now);
-        if (elapsed >= 0 && elapsed < target->min_frame_interval_ms) {
-            useconds_t sleep_us =
-                (useconds_t)((target->min_frame_interval_ms - elapsed) * 1000);
-            usleep(sleep_us);
-            clock_gettime(CLOCK_MONOTONIC, &now);
-        }
-    }
-
     if (!target->have_first_frame) {
         target->first_frame_complete = now;
         target->have_first_frame = 1;
@@ -494,8 +549,8 @@ static void bb10_renderer_target_egl_frame_rendered(void* data)
     target->last_frame_complete = now;
     target->frame_count++;
 
-    /* Survivable frame trace: written to shared storage and fsync'd so it
-     * survives a device hard reset. Opened lazily; on failure disable forever. */
+    /* Keep the render callback non-blocking. The previous fsync/sleep path made
+     * heavy pages block inside WPE's frame-completion path. */
     if (target->frame_count == 1 || (target->frame_count % 90) == 0) {
         int64_t elapsed_since_first =
             bb10_timespec_diff_ms(&target->first_frame_complete, &now);
@@ -517,10 +572,8 @@ static void bb10_renderer_target_egl_frame_rendered(void* data)
             }
         }
 
-        if (target->trace_fd >= 0 && len > 0) {
-            if (write(target->trace_fd, line, (size_t)len) == (ssize_t)len)
-                fsync(target->trace_fd);
-        }
+        if (target->trace_fd >= 0 && len > 0)
+            write(target->trace_fd, line, (size_t)len);
 
         if (len > 0) {
             /* Strip trailing newline for the child stderr log line. */
@@ -539,11 +592,7 @@ static void bb10_renderer_target_egl_deinitialize(void* data)
     if (!target)
         return;
 
-    if (target->screen_window) {
-        screen_destroy_window(target->screen_window);
-        target->screen_window = NULL;
-        target->native_window = (EGLNativeWindowType)0;
-    }
+    bb10_renderer_target_clear_window(target);
     if (target->trace_fd >= 0) {
         close(target->trace_fd);
         target->trace_fd = -1;

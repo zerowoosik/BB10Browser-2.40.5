@@ -294,8 +294,8 @@ fi
 
 memory_pressure_unix="${webkit_source}/Source/WTF/wtf/unix/MemoryPressureHandlerUnix.cpp"
 if [[ -f "${memory_pressure_unix}" ]]; then
-  if ! grep -q 'BB10Browser QNX no-op MemoryPressureHandler' "${memory_pressure_unix}"; then
-    echo "Patching MemoryPressureHandlerUnix.cpp to no-op unsupported Unix memory pressure backend on QNX."
+  if ! grep -q 'BB10Browser QNX MemoryPressureHandler v2' "${memory_pressure_unix}"; then
+    echo "Patching MemoryPressureHandlerUnix.cpp to QNX periodic memory pressure backend."
     python3 - "${memory_pressure_unix}" <<'PY'
 from pathlib import Path
 import sys
@@ -332,18 +332,34 @@ path.write_text(r'''/*
 #include <wtf/MemoryPressureHandler.h>
 
 #include <optional>
+#include <sys/stat.h>
 #include <wtf/Assertions.h>
+#include <wtf/FastMalloc.h>
 #include <wtf/MemoryFootprint.h>
 
 namespace WTF {
 
+static size_t qnxFreeMemory()
+{
+    struct stat st;
+    if (stat("/proc", &st) != 0 || st.st_size <= 0)
+        return 0;
+    return static_cast<size_t>(st.st_size);
+}
+
 void MemoryPressureHandler::install()
 {
+    if (m_installed)
+        return;
     m_installed = true;
+    setShouldUsePeriodicMemoryMonitor(true);
 }
 
 void MemoryPressureHandler::uninstall()
 {
+    if (!m_installed)
+        return;
+    setShouldUsePeriodicMemoryMonitor(false);
     m_installed = false;
 }
 
@@ -360,16 +376,21 @@ void MemoryPressureHandler::respondToMemoryPressure(Critical critical, Synchrono
 void MemoryPressureHandler::platformReleaseMemory(Critical critical)
 {
     UNUSED_PARAM(critical);
+    releaseFastMallocFreeMemory();
+    releaseFastMallocFreeMemoryForThisThread();
 }
 
 std::optional<MemoryPressureHandler::ReliefLogger::MemoryUsage> MemoryPressureHandler::ReliefLogger::platformMemoryUsage()
 {
-    return MemoryUsage { 0, memoryFootprint() };
+    size_t resident = memoryFootprint();
+    size_t freeMemory = qnxFreeMemory();
+    size_t physical = freeMemory ? resident + freeMemory : resident;
+    return MemoryUsage { resident, physical };
 }
 
 } // namespace WTF
 
-// BB10Browser QNX no-op MemoryPressureHandler: no Linux/FreeBSD memory-pressure backend exists on BB10.
+// BB10Browser QNX MemoryPressureHandler v2: periodic footprint monitor plus QNX /proc memory sampling.
 ''')
 PY
   fi
