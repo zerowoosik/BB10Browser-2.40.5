@@ -903,6 +903,14 @@ sites.append((
     "    explicit operator bool() const",
 ))
 sites.append((
+    "Source/JavaScriptCore/profiler/ProfilerOrigin.h",
+    "    bool operator==(const Origin&) const;\n"
+    "    unsigned hash() const;",
+    "    bool operator==(const Origin&) const;\n"
+    "    bool operator!=(const Origin& other) const { return !(*this == other); }\n"
+    "    unsigned hash() const;",
+))
+sites.append((
     "Source/JavaScriptCore/runtime/Options.cpp",
     "        bool operator==(const Option&) const;\n\n"
     "        const char* name() const",
