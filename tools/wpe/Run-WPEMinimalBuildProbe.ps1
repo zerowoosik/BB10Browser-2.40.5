@@ -9,7 +9,6 @@ param(
     [int]$Jobs = 4,
     [string]$ContainerName = 'bb10browser-wpe-minimal-build',
     [string]$WorkspaceVolume = 'bb10browser-workspace',
-    [switch]$UseHostWorkspace,
     [string]$LogRel = '.bb10-build\logs'
 )
 
@@ -96,14 +95,7 @@ if (-not [string]::IsNullOrWhiteSpace(($existingContainer | Out-String))) {
 }
 
 $workspaceMount = "${WorkspaceVolume}:/workspace"
-$scriptPath = '/host-project/tools/wpe/wpe-minimal-build-probe.sh'
-$hostProjectMount = "${ProjectPath}:/host-project"
-
-if ($UseHostWorkspace) {
-    $workspaceMount = "${ProjectPath}:/workspace"
-    $scriptPath = '/workspace/tools/wpe/wpe-minimal-build-probe.sh'
-    $hostProjectMount = $null
-}
+$scriptPath = '/workspace/tools/wpe/wpe-minimal-build-probe.sh'
 
 Write-Host "WPE workspace mount: $workspaceMount"
 Write-Host "WPE probe script: $scriptPath"
@@ -122,10 +114,6 @@ $dockerArgs = @(
     '-v', 'bb10-gcc9-work:/work',
     '-v', $workspaceMount
 )
-
-if (-not [string]::IsNullOrWhiteSpace($hostProjectMount)) {
-    $dockerArgs += @('-v', $hostProjectMount)
-}
 
 $dockerArgs += @(
     '-w', '/workspace',
