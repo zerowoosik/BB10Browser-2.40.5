@@ -146,6 +146,28 @@ if [[ -f "${js_dom_convert_numbers}" ]]; then
   fi
 fi
 
+page_color_sampler="${webkit_source}/Source/WebCore/page/PageColorSampler.cpp"
+if [[ -f "${page_color_sampler}" ]]; then
+  if grep -q 'pow(resolvedRightHandSide.lightness - resolvedLeftHandSide.lightness, 2)' "${page_color_sampler}"; then
+    echo "Patching PageColorSampler.cpp pow() integer literal argument types for QNX GCC/libstdc++."
+    python3 - "${page_color_sampler}" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = "    return sqrt(pow(resolvedRightHandSide.lightness - resolvedLeftHandSide.lightness, 2) + pow(resolvedRightHandSide.a - resolvedLeftHandSide.a, 2) + pow(resolvedRightHandSide.b - resolvedLeftHandSide.b, 2));"
+new = """    auto squareComponent = [](float value) -> double {
+        return static_cast<double>(value) * static_cast<double>(value);
+    };
+    return sqrt(squareComponent(resolvedRightHandSide.lightness - resolvedLeftHandSide.lightness) + squareComponent(resolvedRightHandSide.a - resolvedLeftHandSide.a) + squareComponent(resolvedRightHandSide.b - resolvedLeftHandSide.b));"""
+if old not in text:
+    raise SystemExit(f"expected PageColorSampler colorDifference pow line not found in {path}")
+path.write_text(text.replace(old, new, 1) + ("\n" if not text.endswith("\n") else "") + "// BB10BROWSER_QNX_PAGE_COLOR_SAMPLER_POW_V1\n")
+PY
+  fi
+fi
+
 mixed_content_checker="${webkit_source}/Source/WebCore/loader/MixedContentChecker.cpp"
 if [[ -f "${mixed_content_checker}" ]] && ! grep -q 'BB10BROWSER_QNX_MIXED_CONTENT_FRAMELOADER_INCLUDE_V1' "${mixed_content_checker}"; then
   echo "Patching MixedContentChecker.cpp to include FrameLoader.h explicitly."
