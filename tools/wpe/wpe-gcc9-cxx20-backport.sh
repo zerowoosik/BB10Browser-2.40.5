@@ -654,6 +654,14 @@ sites.append((
     "        BaseRef next() const",
 ))
 sites.append((
+    "Source/JavaScriptCore/bytecode/BytecodeIndex.h",
+    "    bool operator ==(const BytecodeIndex& other) const { return asBits() == other.asBits(); }\n\n"
+    "    bool operator <(const BytecodeIndex& other) const { return asBits() < other.asBits(); }",
+    "    bool operator ==(const BytecodeIndex& other) const { return asBits() == other.asBits(); }\n"
+    "    bool operator !=(const BytecodeIndex& other) const { return !(*this == other); }\n\n"
+    "    bool operator <(const BytecodeIndex& other) const { return asBits() < other.asBits(); }",
+))
+sites.append((
     "Source/JavaScriptCore/runtime/StructureID.h",
     "    explicit operator bool() const { return !!m_bits; }\n"
     "    bool operator==(StructureID const& other) const  { return m_bits == other.m_bits; }\n"
