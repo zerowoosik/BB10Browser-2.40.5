@@ -202,7 +202,7 @@ ninja --version
 target_list="${build_dir}/ninja-targets-all.txt"
 interesting_targets="${build_dir}/ninja-targets-interesting.txt"
 ninja -t targets all > "${target_list}"
-grep -E '(bmalloc|WTF|PAL|JavaScriptCore|WebCore|WebKit|MiniBrowser)' "${target_list}" > "${interesting_targets}" || true
+grep -aE '(bmalloc|WTF|PAL|JavaScriptCore|WebCore|WebKit|MiniBrowser)' "${target_list}" > "${interesting_targets}" || true
 
 echo "Interesting Ninja targets:"
 sed -n '1,220p' "${interesting_targets}"
