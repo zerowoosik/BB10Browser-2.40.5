@@ -260,6 +260,78 @@ sites.append((
     "private:",
 ))
 sites.append((
+    "Source/WTF/wtf/ListHashSet.h",
+    "    // Comparison.\n"
+    "    bool operator==(const iterator& other) const { return m_iterator == other.m_iterator; }\n",
+    "    // Comparison.\n"
+    "    bool operator==(const iterator& other) const { return m_iterator == other.m_iterator; }\n"
+    "    bool operator!=(const iterator& other) const { return !(*this == other); }\n",
+))
+sites.append((
+    "Source/WTF/wtf/RefPtr.h",
+    "    template<typename T1, typename U, typename V, typename X, typename Y, typename Z>\n"
+    "    friend bool operator==(const RefPtr<T1, U, V>&, const RefPtr<X, Y, Z>&);\n"
+    "    template<typename T1, typename U, typename V, typename X>\n"
+    "    friend bool operator==(const RefPtr<T1, U, V>&, X*);\n"
+    "    template<typename T1, typename X, typename Y, typename Z>\n"
+    "    friend bool operator==(T1*, const RefPtr<X, Y, Z>&);",
+    "    template<typename T1, typename U, typename V, typename X, typename Y, typename Z>\n"
+    "    friend bool operator==(const RefPtr<T1, U, V>&, const RefPtr<X, Y, Z>&);\n"
+    "    template<typename T1, typename U, typename V, typename X, typename Y, typename Z>\n"
+    "    friend bool operator!=(const RefPtr<T1, U, V>&, const RefPtr<X, Y, Z>&);\n"
+    "    template<typename T1, typename U, typename V, typename X>\n"
+    "    friend bool operator==(const RefPtr<T1, U, V>&, X*);\n"
+    "    template<typename T1, typename U, typename V, typename X>\n"
+    "    friend bool operator!=(const RefPtr<T1, U, V>&, X*);\n"
+    "    template<typename T1, typename X, typename Y, typename Z>\n"
+    "    friend bool operator==(T1*, const RefPtr<X, Y, Z>&);\n"
+    "    template<typename T1, typename X, typename Y, typename Z>\n"
+    "    friend bool operator!=(T1*, const RefPtr<X, Y, Z>&);",
+))
+sites.append((
+    "Source/WTF/wtf/RefPtr.h",
+    "template<typename T, typename U, typename V, typename X, typename Y, typename Z>\n"
+    "inline bool operator==(const RefPtr<T, U, V>& a, const RefPtr<X, Y, Z>& b)\n"
+    "{\n"
+    "    return a.m_ptr == b.m_ptr;\n"
+    "}\n\n"
+    "template<typename T, typename U, typename V, typename X>\n"
+    "inline bool operator==(const RefPtr<T, U, V>& a, X* b)\n"
+    "{\n"
+    "    return a.m_ptr == b;\n"
+    "}\n\n"
+    "template<typename T, typename X, typename Y, typename Z>\n"
+    "inline bool operator==(T* a, const RefPtr<X, Y, Z>& b)\n"
+    "{\n"
+    "    return a == b.m_ptr;\n"
+    "}\n\n"
+    "template<typename T, typename U, typename V>\n"
+    "inline RefPtr<T, U, V> adoptRef(T* p)",
+    "template<typename T, typename U, typename V, typename X, typename Y, typename Z>\n"
+    "inline bool operator==(const RefPtr<T, U, V>& a, const RefPtr<X, Y, Z>& b)\n"
+    "{\n"
+    "    return a.m_ptr == b.m_ptr;\n"
+    "}\n"
+    "template<typename T, typename U, typename V, typename X, typename Y, typename Z>\n"
+    "inline bool operator!=(const RefPtr<T, U, V>& a, const RefPtr<X, Y, Z>& b) { return !(a == b); }\n\n"
+    "template<typename T, typename U, typename V, typename X>\n"
+    "inline bool operator==(const RefPtr<T, U, V>& a, X* b)\n"
+    "{\n"
+    "    return a.m_ptr == b;\n"
+    "}\n"
+    "template<typename T, typename U, typename V, typename X>\n"
+    "inline bool operator!=(const RefPtr<T, U, V>& a, X* b) { return !(a == b); }\n\n"
+    "template<typename T, typename X, typename Y, typename Z>\n"
+    "inline bool operator==(T* a, const RefPtr<X, Y, Z>& b)\n"
+    "{\n"
+    "    return a == b.m_ptr;\n"
+    "}\n"
+    "template<typename T, typename X, typename Y, typename Z>\n"
+    "inline bool operator!=(T* a, const RefPtr<X, Y, Z>& b) { return !(a == b); }\n\n"
+    "template<typename T, typename U, typename V>\n"
+    "inline RefPtr<T, U, V> adoptRef(T* p)",
+))
+sites.append((
     "Source/WTF/wtf/CodePtr.h",
     "    bool operator==(const CodePtr& other) const { return m_value == other.m_value; }\n\n"
     "    // Disallow any casting operations (except for booleans). Instead, the client",
