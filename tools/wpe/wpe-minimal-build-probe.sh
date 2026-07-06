@@ -182,6 +182,10 @@ if [[ -f "${scrolling_momentum_calculator}" ]]; then
     echo "Patching ScrollingMomentumCalculator.cpp pow() base type for QNX GCC/libstdc++."
     perl -0pi.bak -e 's|std::pow\(m_snapAnimationDecayFactor,|std::pow(static_cast<double>(m_snapAnimationDecayFactor),|g' "${scrolling_momentum_calculator}"
   fi
+  if grep -q 'std::pow(progress, i)' "${scrolling_momentum_calculator}"; then
+    echo "Patching ScrollingMomentumCalculator.cpp cubic progress pow() types for QNX GCC/libstdc++."
+    perl -0pi.bak -e 's|std::pow\(progress, i\)|static_cast<float>(std::pow(static_cast<double>(progress), static_cast<double>(i)))|g' "${scrolling_momentum_calculator}"
+  fi
 fi
 
 mixed_content_checker="${webkit_source}/Source/WebCore/loader/MixedContentChecker.cpp"
