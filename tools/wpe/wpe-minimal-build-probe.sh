@@ -143,6 +143,26 @@ if [[ -f "${js_dom_convert_numbers}" ]]; then
   fi
 fi
 
+mixed_content_checker="${webkit_source}/Source/WebCore/loader/MixedContentChecker.cpp"
+if [[ -f "${mixed_content_checker}" ]] && ! grep -q 'BB10BROWSER_QNX_MIXED_CONTENT_FRAMELOADER_INCLUDE_V1' "${mixed_content_checker}"; then
+  echo "Patching MixedContentChecker.cpp to include FrameLoader.h explicitly."
+  python3 - "${mixed_content_checker}" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+anchor = '#include "Frame.h"\n'
+addition = '#include "FrameLoader.h"\n'
+marker = '// BB10BROWSER_QNX_MIXED_CONTENT_FRAMELOADER_INCLUDE_V1\n'
+if addition not in text:
+    if anchor not in text:
+        raise SystemExit(f"BACKPORT ANCHOR FAILURE: MixedContentChecker Frame.h include not found in {path}")
+    text = text.replace(anchor, anchor + addition, 1)
+path.write_text(text + ("\n" if not text.endswith("\n") else "") + marker)
+PY
+fi
+
 color_transfer_functions="${webkit_source}/Source/WebCore/platform/graphics/ColorTransferFunctions.h"
 if [[ -f "${color_transfer_functions}" ]]; then
   if grep -q 'return std::pow(c, 1.0 / gamma) \* sign;' "${color_transfer_functions}"; then
