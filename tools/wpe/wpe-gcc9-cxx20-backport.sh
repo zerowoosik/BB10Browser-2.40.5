@@ -232,6 +232,14 @@ sites.append((
     "private:",
 ))
 sites.append((
+    "Source/WTF/wtf/CodePtr.h",
+    "    bool operator==(const CodePtr& other) const { return m_value == other.m_value; }\n\n"
+    "    // Disallow any casting operations (except for booleans). Instead, the client",
+    "    bool operator==(const CodePtr& other) const { return m_value == other.m_value; }\n"
+    "    bool operator!=(const CodePtr& other) const { return !(*this == other); }\n\n"
+    "    // Disallow any casting operations (except for booleans). Instead, the client",
+))
+sites.append((
     "Source/WTF/wtf/text/StringView.h",
     "    bool operator==(const Iterator&) const;\n\n"
     "private:\n"
@@ -676,6 +684,34 @@ sites.append((
     "    bool operator!=(const CallVariant& other) const { return !(*this == other); }\n"
     "    \n"
     "    bool operator<(const CallVariant& other) const",
+))
+sites.append((
+    "Source/JavaScriptCore/runtime/GenericOffset.h",
+    "    bool operator==(const GenericOffset& other) const\n"
+    "    {\n"
+    "        return m_offset == other.m_offset;\n"
+    "    }\n"
+    "    bool operator<(const GenericOffset& other) const",
+    "    bool operator==(const GenericOffset& other) const\n"
+    "    {\n"
+    "        return m_offset == other.m_offset;\n"
+    "    }\n"
+    "    bool operator!=(const GenericOffset& other) const { return !(*this == other); }\n"
+    "    bool operator<(const GenericOffset& other) const",
+))
+sites.append((
+    "Source/JavaScriptCore/runtime/DOMAnnotation.h",
+    "inline bool operator==(const DOMAttributeAnnotation& left, const DOMAttributeAnnotation& right)\n"
+    "{\n"
+    "    return left.classInfo == right.classInfo && left.domJIT == right.domJIT;\n"
+    "}\n\n"
+    "} // namespace JSC",
+    "inline bool operator==(const DOMAttributeAnnotation& left, const DOMAttributeAnnotation& right)\n"
+    "{\n"
+    "    return left.classInfo == right.classInfo && left.domJIT == right.domJIT;\n"
+    "}\n\n"
+    "inline bool operator!=(const DOMAttributeAnnotation& left, const DOMAttributeAnnotation& right) { return !(left == right); }\n\n"
+    "} // namespace JSC",
 ))
 sites.append((
     "Source/JavaScriptCore/runtime/StructureID.h",
