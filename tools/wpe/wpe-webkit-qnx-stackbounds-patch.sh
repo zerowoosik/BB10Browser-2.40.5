@@ -7,7 +7,7 @@ set -euo pipefail
 
 webkit_source="${WEBKIT_SOURCE:?WEBKIT_SOURCE is required}"
 stack_bounds="${webkit_source}/Source/WTF/wtf/StackBounds.cpp"
-marker="BB10BROWSER_QNX_REAL_STACK_BOUNDS_V1"
+marker="BB10BROWSER_QNX_REAL_STACK_BOUNDS_V2"
 
 if [[ ! -f "${stack_bounds}" ]]; then
   echo "StackBounds.cpp not found: ${stack_bounds}" >&2
@@ -55,10 +55,13 @@ if include_block not in text:
             f"BACKPORT ANCHOR FAILURE: StackBounds include anchor not found in {path}")
 
 helper_anchor = 'namespace WTF {\n\n'
-helper_block = f'''namespace WTF {{
+qnx_helper = f'''#if defined(__QNXNTO__)
+struct QNXStackBoundsData {{
+    void* origin;
+    void* bound;
+}};
 
-#if defined(__QNXNTO__)
-static StackBounds qnxStackBoundsFromProcfs(PlatformThreadHandle thread)
+static QNXStackBoundsData qnxStackBoundsFromProcfs(PlatformThreadHandle thread)
 {{
     procfs_status status;
     memset(&status, 0, sizeof(status));
@@ -85,12 +88,12 @@ static StackBounds qnxStackBoundsFromProcfs(PlatformThreadHandle thread)
             }}
 
             if (upper > lower)
-                return StackBounds {{ reinterpret_cast<void*>(upper), reinterpret_cast<void*>(lower) }};
+                return {{ reinterpret_cast<void*>(upper), reinterpret_cast<void*>(lower) }};
         }}
     }}
 
     void* stackPointer = __builtin_frame_address(0);
-    return StackBounds {{
+    return {{
         static_cast<char*>(stackPointer) + 1 * MB,
         static_cast<char*>(stackPointer) - 1 * MB
     }};
@@ -100,11 +103,21 @@ static StackBounds qnxStackBoundsFromProcfs(PlatformThreadHandle thread)
 #endif
 
 '''
+helper_block = f'''namespace WTF {{
+
+{qnx_helper}'''
 
 if helper_block not in text:
-    if helper_anchor not in text:
+    old_helper_start = '#if defined(__QNXNTO__)\\nstatic StackBounds qnxStackBoundsFromProcfs'
+    old_helper_end = '// BB10BROWSER_QNX_REAL_STACK_BOUNDS_V1\\n\\n#endif\\n\\n'
+    if old_helper_start in text and old_helper_end in text:
+        start = text.index(old_helper_start)
+        end = text.index(old_helper_end, start) + len(old_helper_end)
+        text = text[:start] + qnx_helper + text[end:]
+    elif helper_anchor in text:
+        text = text.replace(helper_anchor, helper_block, 1)
+    else:
         raise SystemExit(f"BACKPORT ANCHOR FAILURE: namespace anchor not found in {path}")
-    text = text.replace(helper_anchor, helper_block, 1)
 
 old_approx = '''#if defined(__QNXNTO__)
     UNUSED_PARAM(thread);
@@ -118,7 +131,8 @@ old_approx = '''#if defined(__QNXNTO__)
     void* bound = nullptr;'''
 
 new_real = '''#if defined(__QNXNTO__)
-    return qnxStackBoundsFromProcfs(thread);
+    auto qnxBounds = qnxStackBoundsFromProcfs(thread);
+    return StackBounds { qnxBounds.origin, qnxBounds.bound };
 #else
     void* bound = nullptr;'''
 
@@ -129,12 +143,20 @@ old_pristine = '''StackBounds StackBounds::newThreadStackBounds(PlatformThreadHa
 new_pristine = '''StackBounds StackBounds::newThreadStackBounds(PlatformThreadHandle thread)
 {
 #if defined(__QNXNTO__)
+    auto qnxBounds = qnxStackBoundsFromProcfs(thread);
+    return StackBounds { qnxBounds.origin, qnxBounds.bound };
+#else
+    void* bound = nullptr;'''
+
+old_real_v1 = '''#if defined(__QNXNTO__)
     return qnxStackBoundsFromProcfs(thread);
 #else
     void* bound = nullptr;'''
 
 if old_approx in text:
     text = text.replace(old_approx, new_real, 1)
+elif old_real_v1 in text:
+    text = text.replace(old_real_v1, new_real, 1)
 elif old_pristine in text:
     text = text.replace(old_pristine, new_pristine, 1)
     old_tail = '''    return StackBounds { origin, bound };
