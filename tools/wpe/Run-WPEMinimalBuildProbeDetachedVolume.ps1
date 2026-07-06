@@ -59,21 +59,7 @@ if (-not [string]::IsNullOrWhiteSpace(($existingSync | Out-String))) {
     & $docker --context $context rm -f $syncName | Out-Host
 }
 
-$syncCommand = @'
-set -euo pipefail
-mkdir -p /workspace
-cd /host-workspace
-tar -cpf - . | tar -xpf - -C /workspace
-host_count=$(find /host-workspace -mindepth 1 | wc -l)
-volume_count=$(find /workspace -mindepth 1 | wc -l)
-host_kb=$(du -sk /host-workspace | awk '{print $1}')
-volume_kb=$(du -sk /workspace | awk '{print $1}')
-echo "SYNC_HOST_COUNT:${host_count}"
-echo "SYNC_VOLUME_COUNT:${volume_count}"
-echo "SYNC_HOST_KB:${host_kb}"
-echo "SYNC_VOLUME_KB:${volume_kb}"
-test "${host_count}" = "${volume_count}"
-'@
+$syncCommand = "set -euo pipefail; mkdir -p /workspace; cd /host-workspace; tar -cpf - . | tar -xpf - -C /workspace; host_count=`$(find /host-workspace -mindepth 1 | wc -l); volume_count=`$(find /workspace -mindepth 1 | wc -l); host_kb=`$(du -sk /host-workspace | awk '{print `$1}'); volume_kb=`$(du -sk /workspace | awk '{print `$1}'); echo `"SYNC_HOST_COUNT:`${host_count}`"; echo `"SYNC_VOLUME_COUNT:`${volume_count}`"; echo `"SYNC_HOST_KB:`${host_kb}`"; echo `"SYNC_VOLUME_KB:`${volume_kb}`"; test `"`${host_count}`" = `"`${volume_count}`""
 
 Write-Host "Syncing host project to volume ${WorkspaceVolumeName}..."
 & $docker --context $context run `
