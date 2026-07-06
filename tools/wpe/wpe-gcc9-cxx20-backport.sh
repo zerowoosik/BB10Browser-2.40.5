@@ -295,6 +295,80 @@ sites.append((
     "        operator const_iterator() const { return m_iterator; }",
 ))
 
+sites.append((
+    "Source/WTF/wtf/HashIterators.h",
+    "        HashTableConstIteratorAdapter& operator++() { ++m_impl; return *this; }\n"
+    "        // postfix ++ intentionally omitted\n\n"
+    "        Keys keys() { return Keys(*this); }",
+    "        HashTableConstIteratorAdapter& operator++() { ++m_impl; return *this; }\n"
+    "        // postfix ++ intentionally omitted\n\n"
+    "        bool operator==(const HashTableConstIteratorAdapter& other) const { return m_impl == other.m_impl; }\n"
+    "        bool operator!=(const HashTableConstIteratorAdapter& other) const { return !(*this == other); }\n\n"
+    "        Keys keys() { return Keys(*this); }",
+))
+sites.append((
+    "Source/WTF/wtf/HashIterators.h",
+    "        HashTableIteratorAdapter& operator++() { ++m_impl; return *this; }\n"
+    "        // postfix ++ intentionally omitted\n\n"
+    "        operator HashTableConstIteratorAdapter<HashTableType, ValueType>() {",
+    "        HashTableIteratorAdapter& operator++() { ++m_impl; return *this; }\n"
+    "        // postfix ++ intentionally omitted\n\n"
+    "        bool operator==(const HashTableIteratorAdapter& other) const { return m_impl == other.m_impl; }\n"
+    "        bool operator!=(const HashTableIteratorAdapter& other) const { return !(*this == other); }\n\n"
+    "        operator HashTableConstIteratorAdapter<HashTableType, ValueType>() {",
+))
+sites.append((
+    "Source/WTF/wtf/HashIterators.h",
+    "    template<typename T, typename U, typename V>\n"
+    "        inline bool operator==(const HashTableConstKeysIterator<T, U, V>& a, const HashTableConstKeysIterator<T, U, V>& b)\n"
+    "    {\n"
+    "        return a.m_impl == b.m_impl;\n"
+    "    }\n\n"
+    "    template<typename T, typename U, typename V>\n"
+    "        inline bool operator==(const HashTableConstValuesIterator<T, U, V>& a, const HashTableConstValuesIterator<T, U, V>& b)\n"
+    "    {\n"
+    "        return a.m_impl == b.m_impl;\n"
+    "    }\n\n"
+    "    template<typename T, typename U, typename V>\n"
+    "        inline bool operator==(const HashTableKeysIterator<T, U, V>& a, const HashTableKeysIterator<T, U, V>& b)\n"
+    "    {\n"
+    "        return a.m_impl == b.m_impl;\n"
+    "    }\n\n"
+    "    template<typename T, typename U, typename V>\n"
+    "        inline bool operator==(const HashTableValuesIterator<T, U, V>& a, const HashTableValuesIterator<T, U, V>& b)\n"
+    "    {\n"
+    "        return a.m_impl == b.m_impl;\n"
+    "    }",
+    "    template<typename T, typename U, typename V>\n"
+    "        inline bool operator==(const HashTableConstKeysIterator<T, U, V>& a, const HashTableConstKeysIterator<T, U, V>& b)\n"
+    "    {\n"
+    "        return a.m_impl == b.m_impl;\n"
+    "    }\n"
+    "    template<typename T, typename U, typename V>\n"
+    "        inline bool operator!=(const HashTableConstKeysIterator<T, U, V>& a, const HashTableConstKeysIterator<T, U, V>& b) { return !(a == b); }\n\n"
+    "    template<typename T, typename U, typename V>\n"
+    "        inline bool operator==(const HashTableConstValuesIterator<T, U, V>& a, const HashTableConstValuesIterator<T, U, V>& b)\n"
+    "    {\n"
+    "        return a.m_impl == b.m_impl;\n"
+    "    }\n"
+    "    template<typename T, typename U, typename V>\n"
+    "        inline bool operator!=(const HashTableConstValuesIterator<T, U, V>& a, const HashTableConstValuesIterator<T, U, V>& b) { return !(a == b); }\n\n"
+    "    template<typename T, typename U, typename V>\n"
+    "        inline bool operator==(const HashTableKeysIterator<T, U, V>& a, const HashTableKeysIterator<T, U, V>& b)\n"
+    "    {\n"
+    "        return a.m_impl == b.m_impl;\n"
+    "    }\n"
+    "    template<typename T, typename U, typename V>\n"
+    "        inline bool operator!=(const HashTableKeysIterator<T, U, V>& a, const HashTableKeysIterator<T, U, V>& b) { return !(a == b); }\n\n"
+    "    template<typename T, typename U, typename V>\n"
+    "        inline bool operator==(const HashTableValuesIterator<T, U, V>& a, const HashTableValuesIterator<T, U, V>& b)\n"
+    "    {\n"
+    "        return a.m_impl == b.m_impl;\n"
+    "    }\n"
+    "    template<typename T, typename U, typename V>\n"
+    "        inline bool operator!=(const HashTableValuesIterator<T, U, V>& a, const HashTableValuesIterator<T, U, V>& b) { return !(a == b); }",
+))
+
 applied = 0
 skipped = 0
 failed = []
