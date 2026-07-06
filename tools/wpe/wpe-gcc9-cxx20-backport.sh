@@ -290,14 +290,14 @@ sites.append((
     "        return m_index == other.m_index;\n"
     "    }\n"
     "        \n"
-    "private:",
+    "    private:",
     "    constexpr bool operator==(const iterator& other) const\n"
     "    {\n"
     "        return m_index == other.m_index;\n"
     "    }\n"
     "    constexpr bool operator!=(const iterator& other) const { return !(*this == other); }\n"
     "        \n"
-    "private:",
+    "    private:",
 ))
 sites.append((
     "Source/WTF/wtf/RefPtr.h",
