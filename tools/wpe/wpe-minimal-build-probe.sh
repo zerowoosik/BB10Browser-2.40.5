@@ -176,6 +176,14 @@ PY
   fi
 fi
 
+scrolling_momentum_calculator="${webkit_source}/Source/WebCore/platform/ScrollingMomentumCalculator.cpp"
+if [[ -f "${scrolling_momentum_calculator}" ]]; then
+  if grep -q 'std::pow(m_snapAnimationDecayFactor,' "${scrolling_momentum_calculator}"; then
+    echo "Patching ScrollingMomentumCalculator.cpp pow() base type for QNX GCC/libstdc++."
+    perl -0pi.bak -e 's|std::pow\(m_snapAnimationDecayFactor,|std::pow(static_cast<double>(m_snapAnimationDecayFactor),|g' "${scrolling_momentum_calculator}"
+  fi
+fi
+
 mixed_content_checker="${webkit_source}/Source/WebCore/loader/MixedContentChecker.cpp"
 if [[ -f "${mixed_content_checker}" ]] && ! grep -q 'BB10BROWSER_QNX_MIXED_CONTENT_FRAMELOADER_INCLUDE_V1' "${mixed_content_checker}"; then
   echo "Patching MixedContentChecker.cpp to include FrameLoader.h explicitly."
