@@ -615,31 +615,6 @@ sites.append((
     "} // namespace JSC",
 ))
 sites.append((
-    "Source/JavaScriptCore/runtime/JSCJSValue.h",
-    "inline bool operator==(const JSValue a, const JSCell* b) { return a == JSValue(b); }\n"
-    "inline bool operator==(const JSCell* a, const JSValue b) { return JSValue(a) == b; }\n\n"
-    "bool isThisValueAltered(const PutPropertySlot&, JSObject* baseObject);",
-    "inline bool operator==(const JSValue a, const JSCell* b) { return a == JSValue(b); }\n"
-    "inline bool operator!=(const JSValue a, const JSCell* b) { return !(a == b); }\n"
-    "inline bool operator==(const JSCell* a, const JSValue b) { return JSValue(a) == b; }\n"
-    "inline bool operator!=(const JSCell* a, const JSValue b) { return !(a == b); }\n\n"
-    "bool isThisValueAltered(const PutPropertySlot&, JSObject* baseObject);",
-))
-sites.append((
-    "Source/JavaScriptCore/runtime/JSCJSValue.h",
-    "inline bool operator==(const JSValue a, const JSCell* b) { return a == JSValue(b); }\n"
-    "inline bool operator!=(const JSValue a, const JSCell* b) { return !(a == b); }\n"
-    "inline bool operator==(const JSCell* a, const JSValue b) { return JSValue(a) == b; }\n"
-    "inline bool operator!=(const JSCell* a, const JSValue b) { return !(a == b); }\n\n"
-    "bool isThisValueAltered(const PutPropertySlot&, JSObject* baseObject);",
-    "inline bool operator==(const JSValue a, const JSCell* b) { return a == JSValue(b); }\n"
-    "inline bool operator!=(const JSValue a, const JSCell* b) { return !(a == b); }\n"
-    "inline bool operator==(const JSCell* a, const JSValue b) { return JSValue(a) == b; }\n"
-    "inline bool operator!=(const JSCell* a, const JSValue b) { return !(a == b); }\n"
-    "inline bool operator!=(const JSValue a, const JSValue b) { return !(a == b); }\n\n"
-    "bool isThisValueAltered(const PutPropertySlot&, JSObject* baseObject);",
-))
-sites.append((
     "Source/JavaScriptCore/runtime/Identifier.h",
     "    friend bool operator==(const Identifier&, const Identifier&);\n"
     "    friend bool operator==(const Identifier&, const LChar*);\n"
@@ -1090,6 +1065,43 @@ sites.append((
 applied = 0
 skipped = 0
 failed = []
+
+jsc_js_value_path = root / "Source/JavaScriptCore/runtime/JSCJSValue.h"
+jsc_js_value_clean = (
+    "inline bool operator==(const JSValue a, const JSCell* b) { return a == JSValue(b); }\n"
+    "inline bool operator==(const JSCell* a, const JSValue b) { return JSValue(a) == b; }\n\n"
+    "bool isThisValueAltered(const PutPropertySlot&, JSObject* baseObject);"
+)
+jsc_js_value_partial = (
+    "inline bool operator==(const JSValue a, const JSCell* b) { return a == JSValue(b); }\n"
+    "inline bool operator!=(const JSValue a, const JSCell* b) { return !(a == b); }\n"
+    "inline bool operator==(const JSCell* a, const JSValue b) { return JSValue(a) == b; }\n"
+    "inline bool operator!=(const JSCell* a, const JSValue b) { return !(a == b); }\n\n"
+    "bool isThisValueAltered(const PutPropertySlot&, JSObject* baseObject);"
+)
+jsc_js_value_final = (
+    "inline bool operator==(const JSValue a, const JSCell* b) { return a == JSValue(b); }\n"
+    "inline bool operator!=(const JSValue a, const JSCell* b) { return !(a == b); }\n"
+    "inline bool operator==(const JSCell* a, const JSValue b) { return JSValue(a) == b; }\n"
+    "inline bool operator!=(const JSCell* a, const JSValue b) { return !(a == b); }\n"
+    "inline bool operator!=(const JSValue a, const JSValue b) { return !(a == b); }\n\n"
+    "bool isThisValueAltered(const PutPropertySlot&, JSObject* baseObject);"
+)
+if not jsc_js_value_path.is_file():
+    failed.append("missing file: Source/JavaScriptCore/runtime/JSCJSValue.h")
+else:
+    text = jsc_js_value_path.read_text()
+    if jsc_js_value_final in text:
+        skipped += 1
+    elif jsc_js_value_partial in text:
+        jsc_js_value_path.write_text(text.replace(jsc_js_value_partial, jsc_js_value_final, 1))
+        applied += 1
+    elif jsc_js_value_clean in text:
+        jsc_js_value_path.write_text(text.replace(jsc_js_value_clean, jsc_js_value_final, 1))
+        applied += 1
+    else:
+        failed.append("anchor drift: Source/JavaScriptCore/runtime/JSCJSValue.h: JSValue comparison block")
+
 for rel, old, new in sites:
     path = root / rel
     if not path.is_file():
