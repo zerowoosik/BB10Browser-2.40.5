@@ -143,7 +143,9 @@ fi
 
 stack_bounds="${webkit_source}/Source/WTF/wtf/StackBounds.cpp"
 if [[ -f "${stack_bounds}" ]]; then
-  if grep -q 'pthread_getattr_np(thread, &sattr);' "${stack_bounds}" && ! grep -q 'QNX has no pthread_getattr_np' "${stack_bounds}"; then
+  if grep -q 'pthread_getattr_np(thread, &sattr);' "${stack_bounds}" &&
+      ! grep -q 'QNX has no pthread_getattr_np' "${stack_bounds}" &&
+      ! grep -q 'BB10BROWSER_QNX_REAL_STACK_BOUNDS_V1' "${stack_bounds}"; then
     echo "Patching StackBounds.cpp for QNX pthread stack bounds probe."
     perl -0pi.bak -e 's|StackBounds StackBounds::newThreadStackBounds\(PlatformThreadHandle thread\)\n\{\n    void\* bound = nullptr;|StackBounds StackBounds::newThreadStackBounds(PlatformThreadHandle thread)\n{\n#if defined(__QNXNTO__)\n    UNUSED_PARAM(thread);\n    // QNX has no pthread_getattr_np(). This is a JSC gate approximation;\n    // replace with exact QNX stack bounds before relying on runtime limits.\n    void* stackPointer = __builtin_frame_address(0);\n    void* origin = static_cast<char*>(stackPointer) + 1 * MB;\n    void* bound = static_cast<char*>(stackPointer) - 1 * MB;\n    return StackBounds { origin, bound };\n#else\n    void* bound = nullptr;|s' "${stack_bounds}"
     perl -0pi -e 's|    return StackBounds \{ origin, bound \};\n\}\n\n#endif // OS\(OPENBSD\)|    return StackBounds { origin, bound };\n#endif\n}\n\n#endif // OS(OPENBSD)|s' "${stack_bounds}"

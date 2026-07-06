@@ -132,6 +132,89 @@ sites.append((
     "    friend bool operator!=(const ScrollbarColor& a, const ScrollbarColor& b) { return !(a == b); }",
 ))
 
+
+# GCC 9 does not synthesize operator!= from hand-written operator==.
+sites.append((
+    "Source/WTF/wtf/Int128.h",
+    "constexpr bool operator==(UInt128Impl lhs, UInt128Impl rhs) {\n"
+    "  return (UInt128Low64(lhs) == UInt128Low64(rhs) &&\n"
+    "          UInt128High64(lhs) == UInt128High64(rhs));\n"
+    "}\n\n"
+    "constexpr bool operator<(UInt128Impl lhs, UInt128Impl rhs) {",
+    "constexpr bool operator==(UInt128Impl lhs, UInt128Impl rhs) {\n"
+    "  return (UInt128Low64(lhs) == UInt128Low64(rhs) &&\n"
+    "          UInt128High64(lhs) == UInt128High64(rhs));\n"
+    "}\n\n"
+    "constexpr bool operator!=(UInt128Impl lhs, UInt128Impl rhs) { return !(lhs == rhs); }\n\n"
+    "constexpr bool operator<(UInt128Impl lhs, UInt128Impl rhs) {",
+))
+sites.append((
+    "Source/WTF/wtf/Int128.h",
+    "constexpr bool operator==(Int128Impl lhs, Int128Impl rhs) {\n"
+    "  return (Int128Low64(lhs) == Int128Low64(rhs) &&\n"
+    "          Int128High64(lhs) == Int128High64(rhs));\n"
+    "}\n\n"
+    "constexpr bool operator<(Int128Impl lhs, Int128Impl rhs) {",
+    "constexpr bool operator==(Int128Impl lhs, Int128Impl rhs) {\n"
+    "  return (Int128Low64(lhs) == Int128Low64(rhs) &&\n"
+    "          Int128High64(lhs) == Int128High64(rhs));\n"
+    "}\n\n"
+    "constexpr bool operator!=(Int128Impl lhs, Int128Impl rhs) { return !(lhs == rhs); }\n\n"
+    "constexpr bool operator<(Int128Impl lhs, Int128Impl rhs) {",
+))
+sites.append((
+    "Source/WTF/wtf/text/StringView.h",
+    "inline bool operator==(StringView a, StringView b) { return equal(a, b); }\n"
+    "inline bool operator==(StringView a, ASCIILiteral b) { return equal(a, b); }\n"
+    "inline bool operator==(ASCIILiteral a, StringView b) { return equal(b, a); }",
+    "inline bool operator==(StringView a, StringView b) { return equal(a, b); }\n"
+    "inline bool operator!=(StringView a, StringView b) { return !equal(a, b); }\n"
+    "inline bool operator==(StringView a, ASCIILiteral b) { return equal(a, b); }\n"
+    "inline bool operator!=(StringView a, ASCIILiteral b) { return !equal(a, b); }\n"
+    "inline bool operator==(ASCIILiteral a, StringView b) { return equal(b, a); }\n"
+    "inline bool operator!=(ASCIILiteral a, StringView b) { return !equal(b, a); }",
+))
+sites.append((
+    "Source/WTF/wtf/text/StringView.h",
+    "    bool operator==(const Iterator&) const;\n\n"
+    "private:\n"
+    "    enum PositionTag { AtEnd };",
+    "    bool operator==(const Iterator&) const;\n"
+    "    bool operator!=(const Iterator& other) const { return !(*this == other); }\n\n"
+    "private:\n"
+    "    enum PositionTag { AtEnd };",
+))
+sites.append((
+    "Source/WTF/wtf/text/StringView.h",
+    "    WTF_EXPORT_PRIVATE bool operator==(const Iterator&) const;\n\n"
+    "private:\n"
+    "    class Impl;",
+    "    WTF_EXPORT_PRIVATE bool operator==(const Iterator&) const;\n"
+    "    bool operator!=(const Iterator& other) const { return !(*this == other); }\n\n"
+    "private:\n"
+    "    class Impl;",
+))
+sites.append((
+    "Source/WTF/wtf/text/StringView.h",
+    "    bool operator==(const Iterator&) const;\n\n"
+    "private:\n"
+    "    const void* m_current;",
+    "    bool operator==(const Iterator&) const;\n"
+    "    bool operator!=(const Iterator& other) const { return !(*this == other); }\n\n"
+    "private:\n"
+    "    const void* m_current;",
+))
+sites.append((
+    "Source/WTF/wtf/text/StringView.h",
+    "    bool operator==(const Iterator&) const;\n\n"
+    "private:\n"
+    "    StringView m_stringView;",
+    "    bool operator==(const Iterator&) const;\n"
+    "    bool operator!=(const Iterator& other) const { return !(*this == other); }\n\n"
+    "private:\n"
+    "    StringView m_stringView;",
+))
+
 applied = 0
 skipped = 0
 failed = []
@@ -144,7 +227,7 @@ for rel, old, new in sites:
     if old in text:
         path.write_text(text.replace(old, new, 1))
         applied += 1
-    elif new.splitlines()[0] in text:
+    elif new in text:
         skipped += 1
     else:
         failed.append(f"anchor drift: {rel}: {old.strip()}")

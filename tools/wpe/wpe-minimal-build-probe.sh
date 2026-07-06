@@ -35,14 +35,17 @@ WEBKIT_SOURCE="${webkit_source}" \
 JSC_BUILD_DIR="${build_dir}/patch-only" \
 bash /workspace/tools/jsc/jsc-configure-probe.sh
 
-if [[ -f /host-project/tools/wpe/wpe-gcc9-cxx20-backport.sh ]]; then
+wpe_script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+gcc9_backport_script="${wpe_script_dir}/wpe-gcc9-cxx20-backport.sh"
+if [[ -f "${gcc9_backport_script}" ]]; then
   echo "Applying GCC 9.3 C++20 backport (needed for WPE 2.42.x sources)..."
-  WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-gcc9-cxx20-backport.sh
+  WEBKIT_SOURCE="${webkit_source}" bash "${gcc9_backport_script}"
 fi
 
-if [[ -f /host-project/tools/wpe/wpe-webkit-qnx-stackbounds-patch.sh ]]; then
+qnx_stackbounds_script="${wpe_script_dir}/wpe-webkit-qnx-stackbounds-patch.sh"
+if [[ -f "${qnx_stackbounds_script}" ]]; then
   echo "Applying real QNX StackBounds patch for WPE minimal build..."
-  WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-webkit-qnx-stackbounds-patch.sh
+  WEBKIT_SOURCE="${webkit_source}" bash "${qnx_stackbounds_script}"
 fi
 
 decoding_options_header="${webkit_source}/Source/WebCore/platform/graphics/DecodingOptions.h"
