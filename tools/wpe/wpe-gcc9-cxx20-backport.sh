@@ -522,6 +522,54 @@ sites.append((
     "} // namespace JSC",
 ))
 sites.append((
+    "Source/JavaScriptCore/runtime/JSCJSValue.h",
+    "inline bool operator==(const JSValue a, const JSCell* b) { return a == JSValue(b); }\n"
+    "inline bool operator==(const JSCell* a, const JSValue b) { return JSValue(a) == b; }\n\n"
+    "bool isThisValueAltered(const PutPropertySlot&, JSObject* baseObject);",
+    "inline bool operator==(const JSValue a, const JSCell* b) { return a == JSValue(b); }\n"
+    "inline bool operator!=(const JSValue a, const JSCell* b) { return !(a == b); }\n"
+    "inline bool operator==(const JSCell* a, const JSValue b) { return JSValue(a) == b; }\n"
+    "inline bool operator!=(const JSCell* a, const JSValue b) { return !(a == b); }\n\n"
+    "bool isThisValueAltered(const PutPropertySlot&, JSObject* baseObject);",
+))
+sites.append((
+    "Source/JavaScriptCore/runtime/StructureID.h",
+    "    explicit operator bool() const { return !!m_bits; }\n"
+    "    bool operator==(StructureID const& other) const  { return m_bits == other.m_bits; }\n"
+    "    constexpr uint32_t bits() const { return m_bits; }",
+    "    explicit operator bool() const { return !!m_bits; }\n"
+    "    bool operator==(StructureID const& other) const  { return m_bits == other.m_bits; }\n"
+    "    bool operator!=(StructureID const& other) const  { return !(*this == other); }\n"
+    "    constexpr uint32_t bits() const { return m_bits; }",
+))
+sites.append((
+    "Source/JavaScriptCore/runtime/Lookup.h",
+    "        bool operator==(const ConstIterator& other) const\n"
+    "        {\n"
+    "            ASSERT(m_table == other.m_table);\n"
+    "            return m_position == other.m_position;\n"
+    "        }\n\n"
+    "        ConstIterator& operator++()",
+    "        bool operator==(const ConstIterator& other) const\n"
+    "        {\n"
+    "            ASSERT(m_table == other.m_table);\n"
+    "            return m_position == other.m_position;\n"
+    "        }\n"
+    "        bool operator!=(const ConstIterator& other) const { return !(*this == other); }\n\n"
+    "        ConstIterator& operator++()",
+))
+sites.append((
+    "Source/JavaScriptCore/llint/LowLevelInterpreter.cpp",
+    "    UNUSED_VARIABLE(t3);\n"
+    "    UNUSED_VARIABLE(t5);\n"
+    "    UNUSED_VARIABLE(t6);\n"
+    "    UNUSED_VARIABLE(t7);\n\n"
+    "    struct StackPointerScope {",
+    "    UNUSED_VARIABLE(t3);\n"
+    "    UNUSED_VARIABLE(t5);\n\n"
+    "    struct StackPointerScope {",
+))
+sites.append((
     "Source/JavaScriptCore/profiler/ProfilerUID.h",
     "    bool operator==(const UID& other) const\n"
     "    {\n"
