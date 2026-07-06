@@ -78,8 +78,18 @@ if (-not [string]::IsNullOrWhiteSpace(($existingContainer | Out-String))) {
     }
 
     $previousLog = Join-Path $logDir ("wpe-minimal-build-previous-container-{0}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
-    & $docker --context $context logs $ContainerName *> $previousLog
-    Write-Host "Saved previous container log: $previousLog"
+    try {
+        & $docker --context $context logs $ContainerName *> $previousLog
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "Saved previous container log: $previousLog"
+        } else {
+            Write-Warning "Could not save previous container log for $ContainerName (docker logs exit code $LASTEXITCODE); continuing."
+            Remove-Item -LiteralPath $previousLog -ErrorAction SilentlyContinue
+        }
+    } catch {
+        Write-Warning "Could not save previous container log for $ContainerName; continuing. $($_.Exception.Message)"
+        Remove-Item -LiteralPath $previousLog -ErrorAction SilentlyContinue
+    }
     & $docker --context $context rm $ContainerName | Out-Host
 }
 
