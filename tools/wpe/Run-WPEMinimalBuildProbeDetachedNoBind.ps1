@@ -65,6 +65,57 @@ function Copy-DirectoryToContainer {
     Invoke-DockerChecked -DockerArgs @('--context', $context, 'cp', '-L', $Source, "${syncName}:$Destination")
 }
 
+function Get-DockerSymlinkTarget {
+    param([string]$Path)
+
+    $output = & fsutil reparsepoint query $Path
+    if ($LASTEXITCODE -ne 0) {
+        throw "fsutil reparsepoint query failed: $Path"
+    }
+
+    $bytes = New-Object System.Collections.Generic.List[byte]
+    foreach ($line in $output) {
+        if ($line -match '^\s*[0-9a-fA-F]{4}:\s+(.+)$') {
+            foreach ($part in ($matches[1] -split '\s+')) {
+                if ($part -match '^[0-9a-fA-F]{2}$') {
+                    $bytes.Add([Convert]::ToByte($part, 16))
+                }
+            }
+        }
+    }
+
+    if ($bytes.Count -le 4) {
+        throw "could not parse Docker symlink reparse data: $Path"
+    }
+
+    $targetBytes = $bytes.ToArray()[4..($bytes.Count - 1)]
+    $target = [System.Text.Encoding]::UTF8.GetString($targetBytes)
+    if ([string]::IsNullOrWhiteSpace($target)) {
+        throw "empty Docker symlink target: $Path"
+    }
+    return $target
+}
+
+function Restore-DockerSymlinks {
+    param(
+        [string]$SourceRoot,
+        [string]$DestinationRoot
+    )
+
+    $resolvedRoot = (Resolve-Path -LiteralPath $SourceRoot).Path.TrimEnd('\')
+    $links = Get-ChildItem -LiteralPath $SourceRoot -Recurse -Force -Attributes ReparsePoint
+    foreach ($link in $links) {
+        $relative = $link.FullName.Substring($resolvedRoot.Length).TrimStart('\') -replace '\\', '/'
+        $target = Get-DockerSymlinkTarget $link.FullName
+        $linkPath = "${DestinationRoot}/${relative}"
+        $parent = Split-Path -Parent $linkPath
+        Write-Host "Restoring symlink in volume: $linkPath -> $target"
+        Invoke-DockerChecked -DockerArgs @('--context', $context, 'exec', $syncName, 'mkdir', '-p', $parent)
+        Invoke-DockerChecked -DockerArgs @('--context', $context, 'exec', $syncName, 'rm', '-rf', $linkPath)
+        Invoke-DockerChecked -DockerArgs @('--context', $context, 'exec', $syncName, 'ln', '-s', $target, $linkPath)
+    }
+}
+
 Remove-ExactContainer $syncName
 Remove-ExactContainer $ContainerName
 
@@ -86,10 +137,19 @@ try {
     Invoke-DockerChecked -DockerArgs @('--context', $context, 'exec', $syncName, 'bash', '-lc', 'mkdir -p /workspace/.bb10-build/wpewebkit /workspace/.bb10-build/wpe-gcc9 /workspace/.bb10-build/icu /workspace/.bb10-build/wpe-deps /workspace/.bb10-build/logs')
 
     Copy-DirectoryToContainer (Join-Path $ProjectPath 'tools') '/workspace'
-    Copy-DirectoryToContainer (Join-Path $ProjectPath $WebKitSourceRel) '/workspace/.bb10-build/wpewebkit'
-    Copy-DirectoryToContainer (Join-Path $ProjectPath $BuildRel) '/workspace/.bb10-build/wpe-gcc9'
-    Copy-DirectoryToContainer (Join-Path $ProjectPath $ICUPrefixRel) '/workspace/.bb10-build/icu'
-    Copy-DirectoryToContainer (Join-Path $ProjectPath $WPEDepsPrefixRel) '/workspace/.bb10-build/wpe-deps'
+    $webkitSourceHost = Join-Path $ProjectPath $WebKitSourceRel
+    $buildHost = Join-Path $ProjectPath $BuildRel
+    $icuHost = Join-Path $ProjectPath $ICUPrefixRel
+    $wpeDepsHost = Join-Path $ProjectPath $WPEDepsPrefixRel
+    Copy-DirectoryToContainer $webkitSourceHost '/workspace/.bb10-build/wpewebkit'
+    Copy-DirectoryToContainer $buildHost '/workspace/.bb10-build/wpe-gcc9'
+    Copy-DirectoryToContainer $icuHost '/workspace/.bb10-build/icu'
+    Copy-DirectoryToContainer $wpeDepsHost '/workspace/.bb10-build/wpe-deps'
+
+    Restore-DockerSymlinks $webkitSourceHost $webkitSourceContainer
+    Restore-DockerSymlinks $buildHost $buildContainer
+    Restore-DockerSymlinks $icuHost $icuPrefixContainer
+    Restore-DockerSymlinks $wpeDepsHost $wpeDepsPrefixContainer
 
     Invoke-DockerChecked -DockerArgs @('--context', $context, 'exec', $syncName, 'bash', '-lc', "test -x /workspace/tools/wpe/wpe-minimal-build-probe.sh; test -d '$webkitSourceContainer'; test -d '$buildContainer'; selected_count=`$(find /workspace/.bb10-build -mindepth 1 | wc -l); selected_kb=`$(du -sk /workspace/.bb10-build | awk '{print `$1}'); echo SYNC_SELECTED_COUNT:`${selected_count}; echo SYNC_SELECTED_KB:`${selected_kb}")
 }
