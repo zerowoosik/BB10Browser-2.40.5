@@ -76,8 +76,11 @@ function Get-DockerSymlinkTarget {
     $expectedLength = $null
     $bytes = New-Object System.Collections.Generic.List[byte]
     foreach ($line in $output) {
-        if ($null -eq $expectedLength -and $line -match '0x([0-9a-fA-F]+)') {
-            $expectedLength = [Convert]::ToInt32($matches[1], 16)
+        if ($line -match ':\s*0x([0-9a-fA-F]+)\s*$') {
+            $candidateLength = [Convert]::ToUInt32($matches[1], 16)
+            if ($candidateLength -gt 0 -and $candidateLength -lt 65536) {
+                $expectedLength = [int]$candidateLength
+            }
         }
         if ($line -match '^\s*[0-9a-fA-F]{4}:\s+(.+)$') {
             foreach ($part in ($matches[1] -split '\s+')) {
