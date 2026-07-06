@@ -49,6 +49,7 @@ cp -f "${shim_src}/span" "${shim_src}/tcb_span.hpp" "${webkit_source}/bb10-gcc9-
 echo "Expanding C++20 defaulted operator== sites for GCC 9.3..."
 WEBKIT_SOURCE_FOR_PY="${webkit_source}" python3 - <<'PY'
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -258,14 +259,6 @@ sites.append((
     "    }\n"
     "    bool operator!=(const IndexedContainerIterator& other) const { return !(*this == other); }\n\n"
     "private:",
-))
-sites.append((
-    "Source/WTF/wtf/ListHashSet.h",
-    "    // Comparison.\n"
-    "    bool operator==(const iterator& other) const { return m_iterator == other.m_iterator; }\n",
-    "    // Comparison.\n"
-    "    bool operator==(const iterator& other) const { return m_iterator == other.m_iterator; }\n"
-    "    bool operator!=(const iterator& other) const { return !(*this == other); }\n",
 ))
 sites.append((
     "Source/WTF/wtf/ListHashSet.h",
@@ -1219,6 +1212,28 @@ else:
         applied += 1
     else:
         failed.append("anchor drift: Source/JavaScriptCore/runtime/JSCJSValue.h: JSValue comparison block")
+
+list_hash_set_path = root / "Source/WTF/wtf/ListHashSet.h"
+list_hash_set_iter_anchor = (
+    "    // Comparison.\n"
+    "    bool operator==(const iterator& other) const { return m_iterator == other.m_iterator; }\n"
+)
+list_hash_set_iter_ne = "    bool operator!=(const iterator& other) const { return !(*this == other); }\n"
+if not list_hash_set_path.is_file():
+    failed.append("missing file: Source/WTF/wtf/ListHashSet.h")
+else:
+    text = list_hash_set_path.read_text()
+    pattern = re.compile(re.escape(list_hash_set_iter_anchor) + f"(?:{re.escape(list_hash_set_iter_ne)})*")
+    replacement = list_hash_set_iter_anchor + list_hash_set_iter_ne
+    new_text, count = pattern.subn(replacement, text, count=1)
+    if count:
+        if new_text == text:
+            skipped += 1
+        else:
+            list_hash_set_path.write_text(new_text)
+            applied += 1
+    else:
+        failed.append("anchor drift: Source/WTF/wtf/ListHashSet.h: ListHashSetIterator comparison block")
 
 for rel, old, new in sites:
     path = root / rel
