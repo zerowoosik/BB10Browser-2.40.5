@@ -195,6 +195,8 @@ elif old_pristine in text:
     if old_tail not in text:
         raise SystemExit(f"BACKPORT ANCHOR FAILURE: StackBounds function tail not found in {path}")
     text = text.replace(old_tail, new_tail, 1)
+elif 'auto qnxBounds = qnxStackBoundsFromProcfs(thread);' in text and 'return StackBounds { qnxBounds.origin, qnxBounds.bound };' in text:
+    pass
 else:
     raise SystemExit(f"BACKPORT ANCHOR FAILURE: StackBounds QNX/pristine function anchor not found in {path}")
 
