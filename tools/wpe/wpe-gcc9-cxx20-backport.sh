@@ -268,6 +268,38 @@ sites.append((
     "    bool operator!=(const iterator& other) const { return !(*this == other); }\n",
 ))
 sites.append((
+    "Source/WTF/wtf/ListHashSet.h",
+    "    // Comparison.\n"
+    "    bool operator==(const const_iterator& other) const\n"
+    "    {\n"
+    "        return m_position == other.m_position;\n"
+    "    }\n\n"
+    "private:",
+    "    // Comparison.\n"
+    "    bool operator==(const const_iterator& other) const\n"
+    "    {\n"
+    "        return m_position == other.m_position;\n"
+    "    }\n"
+    "    bool operator!=(const const_iterator& other) const { return !(*this == other); }\n\n"
+    "private:",
+))
+sites.append((
+    "Source/WTF/wtf/BitSet.h",
+    "    constexpr bool operator==(const iterator& other) const\n"
+    "    {\n"
+    "        return m_index == other.m_index;\n"
+    "    }\n"
+    "        \n"
+    "private:",
+    "    constexpr bool operator==(const iterator& other) const\n"
+    "    {\n"
+    "        return m_index == other.m_index;\n"
+    "    }\n"
+    "    constexpr bool operator!=(const iterator& other) const { return !(*this == other); }\n"
+    "        \n"
+    "private:",
+))
+sites.append((
     "Source/WTF/wtf/RefPtr.h",
     "    template<typename T1, typename U, typename V, typename X, typename Y, typename Z>\n"
     "    friend bool operator==(const RefPtr<T1, U, V>&, const RefPtr<X, Y, Z>&);\n"
@@ -422,6 +454,20 @@ sites.append((
     "    bool operator!=(const HeapFinalizerCallback& other) const { return !(*this == other); }\n"
     "    \n"
     "    explicit operator bool() const",
+))
+sites.append((
+    "Source/JavaScriptCore/heap/GCSegmentedArray.h",
+    "    bool operator==(const GCSegmentedArrayIterator& other) const\n"
+    "    {\n"
+    "        return m_currentSegment == other.m_currentSegment && m_currentOffset == other.m_currentOffset;\n"
+    "    }\n\n"
+    "    GCSegmentedArrayIterator& operator++()",
+    "    bool operator==(const GCSegmentedArrayIterator& other) const\n"
+    "    {\n"
+    "        return m_currentSegment == other.m_currentSegment && m_currentOffset == other.m_currentOffset;\n"
+    "    }\n"
+    "    bool operator!=(const GCSegmentedArrayIterator& other) const { return !(*this == other); }\n\n"
+    "    GCSegmentedArrayIterator& operator++()",
 ))
 sites.append((
     "Source/JavaScriptCore/heap/VisitRaceKey.h",
