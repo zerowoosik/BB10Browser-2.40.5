@@ -233,6 +233,18 @@ if [[ -f "${color_transfer_functions}" ]]; then
     echo "Patching ColorTransferFunctions.h pow() argument type for QNX GCC/libstdc++."
     perl -0pi.bak -e 's|return std::pow\(c, 1\.0 / gamma\) \* sign;|return static_cast<T>(std::pow(static_cast<double>(c), 1.0 / gamma) * sign);|g' "${color_transfer_functions}"
   fi
+  if grep -q 'clampTo<T>(std::pow(c, 1.0 / gamma), 0, 1)' "${color_transfer_functions}"; then
+    echo "Patching ColorTransferFunctions.h clampTo pow() argument type for QNX GCC/libstdc++."
+    perl -0pi.bak -e 's|clampTo<T>\(std::pow\(c, 1\.0 / gamma\), 0, 1\)|clampTo<T>(std::pow(static_cast<double>(c), 1.0 / gamma), 0, 1)|g' "${color_transfer_functions}"
+  fi
+fi
+
+color_normalization="${webkit_source}/Source/WebCore/platform/graphics/ColorNormalization.h"
+if [[ -f "${color_normalization}" ]]; then
+  if grep -q 'std::fmod(std::fmod(hue, 360.0) + 360.0, 360.0)' "${color_normalization}"; then
+    echo "Patching ColorNormalization.h fmod() hue type for QNX GCC/libstdc++."
+    perl -0pi.bak -e 's|std::fmod\(std::fmod\(hue, 360\.0\) \+ 360\.0, 360\.0\)|std::fmod(std::fmod(static_cast<double>(hue), 360.0) + 360.0, 360.0)|g' "${color_normalization}"
+  fi
 fi
 
 cd "${build_dir}"
