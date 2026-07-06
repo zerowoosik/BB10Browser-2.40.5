@@ -204,6 +204,18 @@ sites.append((
     "}",
 ))
 sites.append((
+    "Source/WTF/wtf/SmallSet.h",
+    "        T& operator*() { ASSERT(m_index < m_capacity); return static_cast<T&>(m_buffer[m_index]); }\n"
+    "        T operator*() const { ASSERT(m_index < m_capacity); return static_cast<T>(m_buffer[m_index]); }\n"
+    "        bool operator==(const iterator& other) const { ASSERT(m_buffer == other.m_buffer); return m_index == other.m_index; }\n\n"
+    "    private:",
+    "        T& operator*() { ASSERT(m_index < m_capacity); return static_cast<T&>(m_buffer[m_index]); }\n"
+    "        T operator*() const { ASSERT(m_index < m_capacity); return static_cast<T>(m_buffer[m_index]); }\n"
+    "        bool operator==(const iterator& other) const { ASSERT(m_buffer == other.m_buffer); return m_index == other.m_index; }\n"
+    "        bool operator!=(const iterator& other) const { return !(*this == other); }\n\n"
+    "    private:",
+))
+sites.append((
     "Source/WTF/wtf/text/StringView.h",
     "    bool operator==(const Iterator&) const;\n\n"
     "private:\n"
@@ -560,6 +572,48 @@ sites.append((
     "inline bool operator==(const JSCell* a, const JSValue b) { return JSValue(a) == b; }\n"
     "inline bool operator!=(const JSCell* a, const JSValue b) { return !(a == b); }\n\n"
     "bool isThisValueAltered(const PutPropertySlot&, JSObject* baseObject);",
+))
+sites.append((
+    "Source/JavaScriptCore/runtime/Identifier.h",
+    "    friend bool operator==(const Identifier&, const Identifier&);\n"
+    "    friend bool operator==(const Identifier&, const LChar*);\n"
+    "    friend bool operator==(const Identifier&, const char*);",
+    "    friend bool operator==(const Identifier&, const Identifier&);\n"
+    "    friend bool operator!=(const Identifier&, const Identifier&);\n"
+    "    friend bool operator==(const Identifier&, const LChar*);\n"
+    "    friend bool operator!=(const Identifier&, const LChar*);\n"
+    "    friend bool operator==(const Identifier&, const char*);\n"
+    "    friend bool operator!=(const Identifier&, const char*);",
+))
+sites.append((
+    "Source/JavaScriptCore/runtime/Identifier.h",
+    "inline bool operator==(const Identifier& a, const Identifier& b)\n"
+    "{\n"
+    "    return Identifier::equal(a, b);\n"
+    "}\n\n"
+    "inline bool operator==(const Identifier& a, const LChar* b)\n"
+    "{\n"
+    "    return Identifier::equal(a, b);\n"
+    "}\n\n"
+    "inline bool operator==(const Identifier& a, const char* b)\n"
+    "{\n"
+    "    return Identifier::equal(a, reinterpret_cast<const LChar*>(b));\n"
+    "}",
+    "inline bool operator==(const Identifier& a, const Identifier& b)\n"
+    "{\n"
+    "    return Identifier::equal(a, b);\n"
+    "}\n\n"
+    "inline bool operator!=(const Identifier& a, const Identifier& b) { return !(a == b); }\n\n"
+    "inline bool operator==(const Identifier& a, const LChar* b)\n"
+    "{\n"
+    "    return Identifier::equal(a, b);\n"
+    "}\n\n"
+    "inline bool operator!=(const Identifier& a, const LChar* b) { return !(a == b); }\n\n"
+    "inline bool operator==(const Identifier& a, const char* b)\n"
+    "{\n"
+    "    return Identifier::equal(a, reinterpret_cast<const LChar*>(b));\n"
+    "}\n\n"
+    "inline bool operator!=(const Identifier& a, const char* b) { return !(a == b); }",
 ))
 sites.append((
     "Source/JavaScriptCore/runtime/StructureID.h",
