@@ -483,6 +483,45 @@ sites.append((
     "    explicit operator bool() const { return *this != PrototypeKey(); }",
 ))
 sites.append((
+    "Source/JavaScriptCore/runtime/CacheableIdentifier.h",
+    "    bool operator==(const CacheableIdentifier&) const;\n"
+    "    bool operator==(const Identifier&) const;\n\n"
+    "    static inline bool isCacheableIdentifierCell(JSCell*);",
+    "    bool operator==(const CacheableIdentifier&) const;\n"
+    "    bool operator!=(const CacheableIdentifier&) const;\n"
+    "    bool operator==(const Identifier&) const;\n"
+    "    bool operator!=(const Identifier&) const;\n\n"
+    "    static inline bool isCacheableIdentifierCell(JSCell*);",
+))
+sites.append((
+    "Source/JavaScriptCore/runtime/CacheableIdentifierInlines.h",
+    "inline bool CacheableIdentifier::operator==(const CacheableIdentifier& other) const\n"
+    "{\n"
+    "    return uid() == other.uid();\n"
+    "}\n\n"
+    "inline bool CacheableIdentifier::operator==(const Identifier& other) const",
+    "inline bool CacheableIdentifier::operator==(const CacheableIdentifier& other) const\n"
+    "{\n"
+    "    return uid() == other.uid();\n"
+    "}\n\n"
+    "inline bool CacheableIdentifier::operator!=(const CacheableIdentifier& other) const { return !(*this == other); }\n\n"
+    "inline bool CacheableIdentifier::operator==(const Identifier& other) const",
+))
+sites.append((
+    "Source/JavaScriptCore/runtime/CacheableIdentifierInlines.h",
+    "inline bool CacheableIdentifier::operator==(const Identifier& other) const\n"
+    "{\n"
+    "    return uid() == other.impl();\n"
+    "}\n\n"
+    "} // namespace JSC",
+    "inline bool CacheableIdentifier::operator==(const Identifier& other) const\n"
+    "{\n"
+    "    return uid() == other.impl();\n"
+    "}\n\n"
+    "inline bool CacheableIdentifier::operator!=(const Identifier& other) const { return !(*this == other); }\n\n"
+    "} // namespace JSC",
+))
+sites.append((
     "Source/JavaScriptCore/profiler/ProfilerUID.h",
     "    bool operator==(const UID& other) const\n"
     "    {\n"
