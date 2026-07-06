@@ -622,8 +622,7 @@ sites.append((
     "inline bool operator==(const JSValue a, const JSCell* b) { return a == JSValue(b); }\n"
     "inline bool operator!=(const JSValue a, const JSCell* b) { return !(a == b); }\n"
     "inline bool operator==(const JSCell* a, const JSValue b) { return JSValue(a) == b; }\n"
-    "inline bool operator!=(const JSCell* a, const JSValue b) { return !(a == b); }\n"
-    "inline bool operator!=(const JSValue a, const JSValue b) { return !(a == b); }\n\n"
+    "inline bool operator!=(const JSCell* a, const JSValue b) { return !(a == b); }\n\n"
     "bool isThisValueAltered(const PutPropertySlot&, JSObject* baseObject);",
 ))
 sites.append((
