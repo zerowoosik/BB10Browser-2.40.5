@@ -241,6 +241,8 @@ compile_wpe_process_wrapper() {
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+/* QNX: <sys/resource.h> uses struct timeval but does not pull it in itself. */
+#include <sys/time.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
