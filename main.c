@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "0.1.3-naver-js"
+#define APP_VERSION "0.1.4-naver-guard"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -76,7 +76,7 @@
 #define BROWSER_LOAD_TIMEOUT_MS 120000
 #define BROWSER_DOM_PROBE_MAX 6
 #define BROWSER_MEM_GUARD_DEFAULT_MB 200
-#define BROWSER_WEBPROC_MEM_LIMIT_MB 384
+#define BROWSER_WEBPROC_MEM_LIMIT_MB 256
 #define BROWSER_MEM_GUARD_RETRIP_MS 10000
 
 #ifndef KEYCODE_RETURN
@@ -474,8 +474,11 @@ static void install_crash_signal_handlers(void)
     signal(SIGABRT, crash_signal_handler);
     signal(SIGBUS, crash_signal_handler);
     signal(SIGFPE, crash_signal_handler);
+    signal(SIGHUP, crash_signal_handler);
     signal(SIGILL, crash_signal_handler);
+    signal(SIGQUIT, crash_signal_handler);
     signal(SIGSEGV, crash_signal_handler);
+    signal(SIGTERM, crash_signal_handler);
     signal(SIGTRAP, crash_signal_handler);
 }
 
@@ -1007,10 +1010,14 @@ static void configure_wpe_child_environment(void)
     setenv("JSC_useRegExpJIT", "false", 1);
     setenv("JSC_useConcurrentJIT", "false", 1);
     setenv("JSC_useWebAssembly", "false", 1);
-    /* Size the JSC heap as if the machine only had 128MB of RAM so GC kicks in
+    /* Size the JSC heap as if the machine only had 64MB of RAM so GC kicks in
      * aggressively instead of letting the heap grow until the QNX kernel dies. */
-    setenv("JSC_forceRAMSize", "134217728", 1);
-    app_log("GATE8_JSC_RAM_CAP bytes=134217728");
+    setenv("JSC_forceRAMSize", "67108864", 1);
+    setenv("BB10_WPE_RLIMIT_AS_MB", "1280", 1);
+    setenv("BB10_WPE_RLIMIT_DATA_MB", "640", 1);
+    setenv("BB10_WPE_RLIMIT_FREEMEM_PERMILLE", "700", 1);
+    app_log("GATE8_JSC_RAM_CAP bytes=67108864");
+    app_log("GATE8_WPE_RLIMIT_ENV as_mb=1280 data_mb=640 freemem_permille=700");
     snprintf(wpe_window_group, sizeof(wpe_window_group), "%ld", (long)getpid());
     snprintf(wpe_web_x, sizeof(wpe_web_x), "%d", 0);
     snprintf(wpe_web_y, sizeof(wpe_web_y), "%d", BROWSER_TOOLBAR_HEIGHT);
@@ -3974,8 +3981,12 @@ int main(int argc, char *argv[])
 
             if (domain == screen_get_domain()) {
                 handle_screen_event(event, &g_state);
-            } else if (domain == navigator_get_domain() && code == NAVIGATOR_EXIT) {
-                g_state.exit_requested = true;
+            } else if (domain == navigator_get_domain()) {
+                app_log("NAVIGATOR_EVENT code=%d", code);
+                if (code == NAVIGATOR_EXIT) {
+                    app_log("NAVIGATOR_EXIT_RECEIVED");
+                    g_state.exit_requested = true;
+                }
             }
         }
 
