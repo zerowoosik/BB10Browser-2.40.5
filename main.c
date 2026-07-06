@@ -79,6 +79,9 @@
 #define BROWSER_MEM_GUARD_MIN_MB 650
 #define BROWSER_WEBPROC_MEM_LIMIT_MB 384
 #define BROWSER_MEM_GUARD_RETRIP_MS 10000
+#define BROWSER_READY_RENDER_INTERVAL_MS 250
+#define BROWSER_STARTUP_RENDER_INTERVAL_MS 33
+#define BROWSER_MAIN_LOOP_SLEEP_US 10000
 
 #ifndef KEYCODE_RETURN
 #define KEYCODE_RETURN 13
@@ -314,6 +317,7 @@ typedef struct {
     int browser_last_web_x;
     int browser_last_web_y;
     unsigned int browser_dom_probes;
+    long long last_render_ms;
     long long browser_last_dom_probe_ms;
     long long browser_last_heartbeat_ms;
     long long browser_last_memcheck_ms;
@@ -1617,6 +1621,7 @@ static bool browser_auto_remote_load_enabled(void)
 {
     char buffer[64];
     const char *source_path = NULL;
+    bool requested;
 
     if (!read_config_text(AUTO_REMOTE_FILE, SANDBOX_AUTO_REMOTE_FILE,
                 buffer, sizeof(buffer), &source_path)) {
@@ -1625,11 +1630,16 @@ static bool browser_auto_remote_load_enabled(void)
         return false;
     }
 
+    requested = browser_text_is_true(buffer);
     app_log("GATE6_REMOTE_AUTOSTART_CONFIG source=%s raw=%s enabled=%d",
             source_path ? source_path : "(unknown)",
             buffer,
-            browser_text_is_true(buffer) ? 1 : 0);
-    return browser_text_is_true(buffer);
+            requested ? 1 : 0);
+
+    if (requested) {
+        app_log("GATE8_REMOTE_AUTOSTART_HELD reason=device-reset-containment manual_key=N");
+    }
+    return false;
 }
 
 static bool browser_remote_dom_probe_enabled(void)
@@ -3458,6 +3468,36 @@ static void render_status(const app_state_t *state)
     bbutil_swap();
 }
 
+static bool render_status_due(app_state_t *state, long long now)
+{
+    long long interval;
+
+    if (!state) {
+        return false;
+    }
+
+    interval = state->browser_ready ?
+        BROWSER_READY_RENDER_INTERVAL_MS : BROWSER_STARTUP_RENDER_INTERVAL_MS;
+    if (state->last_render_ms <= 0 || now - state->last_render_ms >= interval) {
+        state->last_render_ms = now;
+        return true;
+    }
+
+    return false;
+}
+
+static void render_status_counted(app_state_t *state)
+{
+    if (!state) {
+        return;
+    }
+
+    query_surface_size(state);
+    render_status(state);
+    state->frames++;
+    state->last_render_ms = now_ms();
+}
+
 static const char *screen_event_type_name(int type)
 {
     switch (type) {
@@ -3562,6 +3602,9 @@ static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int 
     if (ch == 'l' || ch == 'L') {
         state->url_editing = true;
         set_browser_status(state, "Editing URL");
+    } else if (ch == 'n' || ch == 'N') {
+        app_log("GATE8_MANUAL_REMOTE_LOAD_KEY url=%s", state->browser_url);
+        browser_load_url(state, state->browser_url[0] ? state->browser_url : BROWSER_DEFAULT_URL);
     } else if (ch == 'r' || ch == 'R') {
         browser_reload(state);
     } else if (ch == 'b' || ch == 'B') {
@@ -3973,20 +4016,16 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
-    query_surface_size(&g_state);
-    render_status(&g_state);
-    g_state.frames++;
+    render_status_counted(&g_state);
     app_log("first frame rendered before jsc smoke");
 
     run_jsc_runtime_smoke(&g_state);
-    render_status(&g_state);
-    g_state.frames++;
+    render_status_counted(&g_state);
     app_log("post-jsc frame rendered");
 
     run_wpe_loader_smoke(&g_state);
     browser_start_gate5(&g_state);
-    render_status(&g_state);
-    g_state.frames++;
+    render_status_counted(&g_state);
     app_log("post-wpe frame rendered");
 
     while (!g_state.exit_requested) {
@@ -4022,9 +4061,10 @@ int main(int argc, char *argv[])
         browser_probe_dom_progress(&g_state);
         browser_check_load_timeout(&g_state);
         browser_check_memory_guard(&g_state);
-        query_surface_size(&g_state);
-        render_status(&g_state);
-        g_state.frames++;
+        if (render_status_due(&g_state, now_ms())) {
+            render_status_counted(&g_state);
+        }
+        usleep(BROWSER_MAIN_LOOP_SLEEP_US);
     }
 
     shutdown_native_shell();
