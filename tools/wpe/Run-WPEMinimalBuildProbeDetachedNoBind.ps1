@@ -62,7 +62,7 @@ function Copy-DirectoryToContainer {
         throw "required source path is missing: $Source"
     }
     Invoke-DockerChecked -DockerArgs @('--context', $context, 'exec', $syncName, 'bash', '-lc', "mkdir -p '$Destination'")
-    Invoke-DockerChecked -DockerArgs @('--context', $context, 'cp', $Source, "${syncName}:$Destination")
+    Invoke-DockerChecked -DockerArgs @('--context', $context, 'cp', '-L', $Source, "${syncName}:$Destination")
 }
 
 Remove-ExactContainer $syncName
