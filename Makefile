@@ -14,7 +14,11 @@ BAR_DEBUG := $(APP_NAME)-Device-Debug.bar
 BAR_RELEASE := $(APP_NAME)-Device-Release-unsigned.bar
 
 JSC_RUNTIME_LIB_SRC := .bb10-build\jsc-runtime\qnx-arm-jsc-smoke\lib
-JSC_PACKAGE_LIB_DIR := package\jsc-lib
+WPE_RUNTIME_LIB_SRC := .bb10-build\wpe-runtime\qnx-arm-wpe-smoke\lib
+WPE_RUNTIME_LIBEXEC_SRC := .bb10-build\wpe-runtime\qnx-arm-wpe-smoke\libexec
+WPE_BACKEND_LIB_SRC := .bb10-build\wpe-backend-bb10
+RUNTIME_PACKAGE_LIB_DIR := package\runtime-lib
+RUNTIME_PACKAGE_LIBEXEC_DIR := package\runtime-libexec
 
 SRCS := main.c bbutil.c
 COMMON_CFLAGS := -Vgcc_ntoarmv7le -Wall -Wextra \
@@ -30,7 +34,7 @@ COMMON_LDFLAGS := -L$(QNX_TARGET)/../target-override/armle-v7/lib \
 	-lbps -lscreen -lEGL -lGLESv2 -lfreetype -lpng -lm
 RELEASE_LDFLAGS := -Wl,-z,relro -Wl,-z,now -pie
 
-.PHONY: all debug release clean prepare-jsc-runtime package-debug package-dev package-release list-bar list-manifest
+.PHONY: all debug release clean prepare-jsc-runtime prepare-wpe-runtime package-debug package-dev package-wpe-smoke package-release list-bar list-manifest
 
 all: debug
 
@@ -47,19 +51,37 @@ clean:
 	@if exist "$(RELEASE_OUT)\$(APP_NAME)" del /Q "$(RELEASE_OUT)\$(APP_NAME)"
 	@if exist "$(BAR_DEBUG)" del /Q "$(BAR_DEBUG)"
 	@if exist "$(BAR_RELEASE)" del /Q "$(BAR_RELEASE)"
-	@if exist "$(JSC_PACKAGE_LIB_DIR)" rmdir /S /Q "$(JSC_PACKAGE_LIB_DIR)"
+	@if exist "$(RUNTIME_PACKAGE_LIB_DIR)" rmdir /S /Q "$(RUNTIME_PACKAGE_LIB_DIR)"
+	@if exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)" rmdir /S /Q "$(RUNTIME_PACKAGE_LIBEXEC_DIR)"
+	@if exist "package\jsc-lib" rmdir /S /Q "package\jsc-lib"
+	@if exist "package\wpe-lib" rmdir /S /Q "package\wpe-lib"
 
 prepare-jsc-runtime:
 	@if not exist "$(JSC_RUNTIME_LIB_SRC)" (echo Missing JSC runtime lib directory: $(JSC_RUNTIME_LIB_SRC) & exit /B 1)
 	@if not exist "package" mkdir "package"
-	@if exist "$(JSC_PACKAGE_LIB_DIR)" rmdir /S /Q "$(JSC_PACKAGE_LIB_DIR)"
-	@mkdir "$(JSC_PACKAGE_LIB_DIR)"
-	@copy /Y "$(JSC_RUNTIME_LIB_SRC)\*.so*" "$(JSC_PACKAGE_LIB_DIR)\"
+	@if exist "$(RUNTIME_PACKAGE_LIB_DIR)" rmdir /S /Q "$(RUNTIME_PACKAGE_LIB_DIR)"
+	@mkdir "$(RUNTIME_PACKAGE_LIB_DIR)"
+	@copy /Y "$(JSC_RUNTIME_LIB_SRC)\*.so*" "$(RUNTIME_PACKAGE_LIB_DIR)\"
+
+prepare-wpe-runtime: prepare-jsc-runtime
+	@if not exist "$(WPE_RUNTIME_LIB_SRC)" (echo Missing WPE runtime lib directory: $(WPE_RUNTIME_LIB_SRC) & exit /B 1)
+	@if not exist "$(WPE_BACKEND_LIB_SRC)\libWPEBackend-bb10.so" (echo Missing WPE backend library: $(WPE_BACKEND_LIB_SRC)\libWPEBackend-bb10.so & exit /B 1)
+	@copy /Y "$(WPE_RUNTIME_LIB_SRC)\*.so*" "$(RUNTIME_PACKAGE_LIB_DIR)\"
+	@if exist "$(WPE_RUNTIME_LIB_SRC)\*.dat" copy /Y "$(WPE_RUNTIME_LIB_SRC)\*.dat" "$(RUNTIME_PACKAGE_LIB_DIR)\"
+	@if exist "$(WPE_RUNTIME_LIB_SRC)\cacert.pem" copy /Y "$(WPE_RUNTIME_LIB_SRC)\cacert.pem" "$(RUNTIME_PACKAGE_LIB_DIR)\"
+	@if exist "$(WPE_RUNTIME_LIB_SRC)\gio" xcopy /E /I /Y "$(WPE_RUNTIME_LIB_SRC)\gio" "$(RUNTIME_PACKAGE_LIB_DIR)\gio\"
+	@copy /Y "$(WPE_BACKEND_LIB_SRC)\libWPEBackend-bb10.so" "$(RUNTIME_PACKAGE_LIB_DIR)\"
+	@if exist "$(WPE_RUNTIME_LIB_SRC)\wpe-webkit-1.0" xcopy /E /I /Y "$(WPE_RUNTIME_LIB_SRC)\wpe-webkit-1.0" "$(RUNTIME_PACKAGE_LIB_DIR)\wpe-webkit-1.0\"
+	@if exist "$(WPE_RUNTIME_LIBEXEC_SRC)" (if exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)" rmdir /S /Q "$(RUNTIME_PACKAGE_LIBEXEC_DIR)")
+	@if exist "$(WPE_RUNTIME_LIBEXEC_SRC)" xcopy /E /I /Y "$(WPE_RUNTIME_LIBEXEC_SRC)" "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\"
 
 package-dev: debug prepare-jsc-runtime
 	$(PACKAGER) -package $(BAR_DEBUG) -devMode -configuration Device-Debug bar-descriptor.xml
 
 package-debug: package-dev
+
+package-wpe-smoke: debug prepare-wpe-runtime
+	$(PACKAGER) -package $(BAR_DEBUG) -devMode -configuration Device-Debug bar-descriptor.xml
 
 package-release: release prepare-jsc-runtime
 	$(PACKAGER) -package $(BAR_RELEASE) -devMode -configuration Device-Release bar-descriptor.xml

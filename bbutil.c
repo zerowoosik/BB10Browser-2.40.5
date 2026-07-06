@@ -123,23 +123,24 @@ get_window_group_id()
 int
 bbutil_init_egl(screen_context_t ctx) {
     int usage;
-    int format = SCREEN_FORMAT_RGBX8888;
+    int format = SCREEN_FORMAT_RGBA8888;
     EGLint interval = 1;
     int rc, num_configs;
 
     EGLint attrib_list[]= { EGL_RED_SIZE,        8,
                             EGL_GREEN_SIZE,      8,
                             EGL_BLUE_SIZE,       8,
+                            EGL_ALPHA_SIZE,      8,
                             EGL_SURFACE_TYPE,    EGL_WINDOW_BIT,
                             EGL_RENDERABLE_TYPE, 0,
                             EGL_NONE};
 
 #ifdef USING_GL11
     usage = SCREEN_USAGE_OPENGL_ES1 | SCREEN_USAGE_ROTATION;
-    attrib_list[9] = EGL_OPENGL_ES_BIT;
+    attrib_list[11] = EGL_OPENGL_ES_BIT;
 #elif defined(USING_GL20)
     usage = SCREEN_USAGE_OPENGL_ES2 | SCREEN_USAGE_ROTATION;
-    attrib_list[9] = EGL_OPENGL_ES2_BIT;
+    attrib_list[11] = EGL_OPENGL_ES2_BIT;
     EGLint attributes[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
 #else
     fprintf(stderr, "bbutil should be compiled with either USING_GL11 or USING_GL20 -D flags\n");
@@ -315,6 +316,11 @@ bbutil_swap() {
     if (rc != EGL_TRUE) {
         bbutil_egl_perror("eglSwapBuffers");
     }
+}
+
+screen_window_t
+bbutil_screen_window(void) {
+    return screen_win;
 }
 
 /* Finds the next power of 2 */

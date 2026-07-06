@@ -51,6 +51,11 @@ void bbutil_terminate();
 void bbutil_swap();
 
 /**
+ * Returns the default bbutil screen window.
+ */
+screen_window_t bbutil_screen_window(void);
+
+/**
  * Loads the font from the specified font file.
  * NOTE: should be called after a successful return from bbutil_init() or bbutil_init_egl() call
  * @param font_file string indicating the absolute path of the font file

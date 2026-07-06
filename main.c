@@ -18,23 +18,79 @@
 
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <locale.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "0.1.0"
+#define APP_VERSION "0.1.3-naver-js"
 #define JSC_STATUS_LEN 192
+#define WPE_STATUS_LEN 256
+#define BROWSER_URL_LEN 384
+#define BROWSER_STATUS_LEN 256
+#define BROWSER_TITLE_LEN 160
 #define LOG_DIR "/accounts/1000/shared/misc/BB10browser"
 #define DEBUG_LOG_FILE LOG_DIR "/debug.log"
 #define TOUCH_LOG_FILE LOG_DIR "/touch.log"
+#define START_URL_FILE LOG_DIR "/start-url.txt"
+#define MODE_FILE LOG_DIR "/mode.txt"
+#define UA_FILE LOG_DIR "/ua.txt"
+#define AUTO_REMOTE_FILE LOG_DIR "/auto-remote.txt"
+#define DOM_PROBE_FILE LOG_DIR "/dom-probe.txt"
+#define ALLOW_HEAVY_JS_FILE LOG_DIR "/allow-heavy-js.txt"
+#define MEM_GUARD_FILE LOG_DIR "/mem-guard.txt"
+#define SANDBOX_START_URL_FILE "data/start-url.txt"
+#define SANDBOX_MODE_FILE "data/mode.txt"
+#define SANDBOX_UA_FILE "data/ua.txt"
+#define SANDBOX_AUTO_REMOTE_FILE "data/auto-remote.txt"
+#define SANDBOX_DOM_PROBE_FILE "data/dom-probe.txt"
+#define SANDBOX_ALLOW_HEAVY_JS_FILE "data/allow-heavy-js.txt"
+#define SANDBOX_MEM_GUARD_FILE "data/mem-guard.txt"
+#define SHARED_CA_CERT_FILE LOG_DIR "/cacert.pem"
+#define SANDBOX_LOG_DIR "data/logs"
+#define SANDBOX_DEBUG_LOG_FILE SANDBOX_LOG_DIR "/debug.log"
+#define CWD_LOG_DIR "logs"
+#define CWD_DEBUG_LOG_FILE CWD_LOG_DIR "/debug.log"
+#define BROWSER_DEFAULT_URL "https://m.naver.com/"
+#define BROWSER_REMOTE_TEST_URL "https://m.naver.com/"
+#define BROWSER_NAVER_FALLBACK_URL "https://www.naver.com/"
+#define BROWSER_MOBILE_UA "Mozilla/5.0 (Linux; Android 10; K; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+#define BROWSER_LEGACY_BB10_UA "Mozilla/5.0 (BB10; Touch) AppleWebKit/537.10+ (KHTML, like Gecko) Version/10.3.3.3216 Mobile Safari/537.10+"
+#define BROWSER_UA_LEN 512
+#define BROWSER_TOOLBAR_HEIGHT 80
+#define BROWSER_DEFAULT_VIEW_WIDTH 720
+#define BROWSER_DEFAULT_VIEW_HEIGHT 640
+#define BROWSER_LOAD_TIMEOUT_MS 120000
+#define BROWSER_DOM_PROBE_MAX 6
+#define BROWSER_MEM_GUARD_DEFAULT_MB 200
+#define BROWSER_WEBPROC_MEM_LIMIT_MB 384
+#define BROWSER_MEM_GUARD_RETRIP_MS 10000
+
+#ifndef KEYCODE_RETURN
+#define KEYCODE_RETURN 13
+#endif
+#ifndef KEYCODE_BACKSPACE
+#define KEYCODE_BACKSPACE 8
+#endif
+#ifndef KEYCODE_ESCAPE
+#define KEYCODE_ESCAPE 27
+#endif
+#ifndef KEYCODE_MENU_ESCAPE
+#define KEYCODE_MENU_ESCAPE 27
+#endif
 
 typedef void *JSClassRef;
 typedef void *JSGlobalContextRef;
@@ -51,6 +107,148 @@ typedef void (*JSStringReleaseFn)(JSStringRef string);
 typedef JSValueRef (*JSEvaluateScriptFn)(JSContextRef ctx, JSStringRef script, JSObjectRef thisObject,
         JSStringRef sourceURL, int startingLineNumber, JSValueRef *exception);
 typedef JSStringRef (*JSValueToStringCopyFn)(JSContextRef ctx, JSValueRef value, JSValueRef *exception);
+typedef bool (*WPELoaderInitFn)(const char *impl_library_name);
+typedef const char *(*WPELoaderGetLoadedImplementationLibraryNameFn)(void);
+typedef int (*WPERendererHostCreateClientFn)(void);
+typedef void *(*WPERendererBackendEGLCreateFn)(int host_fd);
+typedef void (*WPERendererBackendEGLDestroyFn)(void *backend);
+typedef EGLNativeDisplayType (*WPERendererBackendEGLGetNativeDisplayFn)(void *backend);
+typedef void *(*WPERendererBackendEGLTargetCreateFn)(int host_fd);
+typedef void (*WPERendererBackendEGLTargetDestroyFn)(void *target);
+typedef void (*WPERendererBackendEGLTargetInitializeFn)(void *target, void *backend, uint32_t width, uint32_t height);
+typedef EGLNativeWindowType (*WPERendererBackendEGLTargetGetNativeWindowFn)(void *target);
+struct wpe_view_backend;
+struct wpe_view_backend_interface;
+struct wpe_input_pointer_event;
+struct wpe_input_axis_event;
+struct wpe_input_touch_event;
+typedef void *(*WPEViewBackendCreateWithBackendInterfaceFn)(const struct wpe_view_backend_interface *interface, void *data);
+typedef void (*WPEViewBackendDestroyFn)(void *backend);
+typedef void (*WPEViewBackendDispatchSetSizeFn)(void *backend, uint32_t width, uint32_t height);
+typedef void (*WPEViewBackendAddActivityStateFn)(void *backend, uint32_t flags);
+typedef void (*WPEViewBackendDispatchPointerEventFn)(void *backend, struct wpe_input_pointer_event *event);
+typedef void (*WPEViewBackendDispatchAxisEventFn)(void *backend, struct wpe_input_axis_event *event);
+typedef void (*WPEViewBackendDispatchTouchEventFn)(void *backend, struct wpe_input_touch_event *event);
+typedef void *(*WebKitWebViewBackendNewFn)(void *wpe_backend, void *notify, void *data);
+typedef void *(*WebKitWebContextNewFn)(void);
+typedef void (*WebKitWebContextSetTLSErrorsPolicyFn)(void *context, int policy);
+typedef void *(*WebKitWebViewNewWithContextFn)(void *backend, void *context);
+typedef void (*WebKitWebViewLoadHTMLFn)(void *view, const char *content, const char *base_uri);
+typedef void (*WebKitWebViewLoadURIFn)(void *view, const char *uri);
+typedef const char *(*WebKitWebViewGetTitleFn)(void *view);
+typedef void (*WebKitWebViewReloadFn)(void *view);
+typedef void (*WebKitWebViewGoBackFn)(void *view);
+typedef void (*WebKitWebViewGoForwardFn)(void *view);
+typedef int (*WebKitWebViewCanGoBackFn)(void *view);
+typedef int (*WebKitWebViewCanGoForwardFn)(void *view);
+typedef void *(*WebKitWebViewGetSettingsFn)(void *view);
+typedef void (*WebKitSettingsSetUserAgentFn)(void *settings, const char *user_agent);
+typedef void (*WebKitSettingsSetBoolFn)(void *settings, int enabled);
+typedef void (*WebKitWebContextSetCacheModelFn)(void *context, int cache_model);
+typedef void (*WebKitWebViewTerminateWebProcessFn)(void *view);
+typedef void *(*WebKitMemoryPressureSettingsNewFn)(void);
+typedef void (*WebKitMemoryPressureSettingsSetMemoryLimitFn)(void *settings, unsigned int memory_limit_mb);
+typedef unsigned long (*WebKitWebContextGetTypeFn)(void);
+typedef void *(*GObjectNewFn)(unsigned long object_type, const char *first_property_name, ...);
+typedef void (*GAsyncReadyCallbackCompatFn)(void *source_object, void *result, void *user_data);
+typedef void (*WebKitWebViewRunJavascriptFn)(void *view, const char *script, void *cancellable,
+        GAsyncReadyCallbackCompatFn callback, void *user_data);
+typedef void *(*WebKitWebViewRunJavascriptFinishFn)(void *view, void *result, void **error);
+typedef void *(*WebKitJavascriptResultGetJSValueFn)(void *javascript_result);
+typedef void (*WebKitJavascriptResultUnrefFn)(void *javascript_result);
+typedef char *(*JSCValueToStringFn)(void *value);
+typedef int (*GMainContextIterationFn)(void *context, int may_block);
+typedef unsigned long (*GSignalConnectDataFn)(void *instance, const char *detailed_signal,
+        void *c_handler, void *data, void *destroy_data, int connect_flags);
+typedef void (*GFreeFn)(void *mem);
+
+typedef struct {
+    unsigned int domain;
+    int code;
+    char *message;
+} g_error_compat_t;
+
+typedef int (*GetEntropyFn)(void *buffer, size_t length);
+typedef ssize_t (*GetRandomFn)(void *buffer, size_t length, unsigned int flags);
+typedef void (*Arc4RandomBufFn)(void *buffer, size_t length);
+
+struct wpe_view_backend_interface {
+    void *(*create)(void *data, struct wpe_view_backend *backend);
+    void (*destroy)(void *data);
+    void (*initialize)(void *data);
+    int (*get_renderer_host_fd)(void *data);
+    void (*_wpe_reserved0)(void);
+    void (*_wpe_reserved1)(void);
+    void (*_wpe_reserved2)(void);
+    void (*_wpe_reserved3)(void);
+};
+
+enum {
+    WPE_VIEW_ACTIVITY_STATE_VISIBLE = 1u << 0,
+    WPE_VIEW_ACTIVITY_STATE_FOCUSED = 1u << 1,
+    WPE_VIEW_ACTIVITY_STATE_IN_WINDOW = 1u << 2
+};
+
+enum wpe_input_pointer_modifier {
+    WPE_INPUT_POINTER_MODIFIER_BUTTON1 = 1u << 20
+};
+
+enum wpe_input_pointer_event_type {
+    WPE_INPUT_POINTER_EVENT_TYPE_NULL = 0,
+    WPE_INPUT_POINTER_EVENT_TYPE_MOTION,
+    WPE_INPUT_POINTER_EVENT_TYPE_BUTTON
+};
+
+struct wpe_input_pointer_event {
+    enum wpe_input_pointer_event_type type;
+    uint32_t time;
+    int x;
+    int y;
+    uint32_t button;
+    uint32_t state;
+    uint32_t modifiers;
+};
+
+enum wpe_input_axis_event_type {
+    WPE_INPUT_AXIS_EVENT_TYPE_NULL = 0,
+    WPE_INPUT_AXIS_EVENT_TYPE_MOTION,
+    WPE_INPUT_AXIS_EVENT_TYPE_MOTION_SMOOTH,
+    WPE_INPUT_AXIS_EVENT_TYPE_MASK_2D = 1u << 16
+};
+
+struct wpe_input_axis_event {
+    enum wpe_input_axis_event_type type;
+    uint32_t time;
+    int x;
+    int y;
+    uint32_t axis;
+    int32_t value;
+    uint32_t modifiers;
+};
+
+enum wpe_input_touch_event_type {
+    WPE_INPUT_TOUCH_EVENT_TYPE_NULL = 0,
+    WPE_INPUT_TOUCH_EVENT_TYPE_DOWN,
+    WPE_INPUT_TOUCH_EVENT_TYPE_MOTION,
+    WPE_INPUT_TOUCH_EVENT_TYPE_UP
+};
+
+struct wpe_input_touch_event_raw {
+    enum wpe_input_touch_event_type type;
+    uint32_t time;
+    int id;
+    int32_t x;
+    int32_t y;
+};
+
+struct wpe_input_touch_event {
+    const struct wpe_input_touch_event_raw *touchpoints;
+    uint64_t touchpoints_length;
+    enum wpe_input_touch_event_type type;
+    int32_t id;
+    uint32_t time;
+    uint32_t modifiers;
+};
 
 typedef struct {
     JSGlobalContextCreateFn global_context_create;
@@ -70,6 +268,12 @@ typedef enum {
     PORT_GATE_PRODUCT
 } port_gate_t;
 
+typedef enum {
+    BROWSER_MODE_FULL_JS = 0,
+    BROWSER_MODE_COMPAT_JS,
+    BROWSER_MODE_SAFE_JS_OFF
+} browser_mode_t;
+
 typedef struct {
     int touches;
     int moves;
@@ -87,7 +291,40 @@ typedef struct {
     bool exit_requested;
     bool jsc_smoke_ok;
     bool jsc_smoke_ran;
+    bool wpe_smoke_ok;
+    bool wpe_smoke_ran;
     char jsc_status[JSC_STATUS_LEN];
+    char wpe_status[WPE_STATUS_LEN];
+    bool browser_ready;
+    bool url_editing;
+    int browser_profile;
+    int browser_view_width;
+    int browser_view_height;
+    unsigned int browser_loads;
+    long long browser_load_started_ms;
+    bool browser_load_in_progress;
+    bool browser_load_timed_out;
+    bool browser_naver_fallback_attempted;
+    bool browser_auto_safe_attempted;
+    bool browser_mode_configured;
+    bool browser_ua_configured;
+    bool browser_touch_active;
+    bool browser_load_committed;
+    int browser_last_web_x;
+    int browser_last_web_y;
+    unsigned int browser_dom_probes;
+    long long browser_last_dom_probe_ms;
+    long long browser_last_heartbeat_ms;
+    long long browser_last_memcheck_ms;
+    long long browser_last_memlog_ms;
+    long long browser_last_mem_guard_trip_ms;
+    int browser_mem_guard_mb;
+    browser_mode_t browser_mode;
+    char browser_ua[BROWSER_UA_LEN];
+    char browser_url[BROWSER_URL_LEN];
+    char browser_committed_url[BROWSER_URL_LEN];
+    char browser_status[BROWSER_STATUS_LEN];
+    char browser_title[BROWSER_TITLE_LEN];
     char last_event[32];
     port_gate_t gate;
 } app_state_t;
@@ -96,7 +333,150 @@ static screen_context_t g_screen_context;
 static font_t *g_font;
 static app_state_t g_state;
 static FILE *g_debug_log;
+static FILE *g_sandbox_debug_log;
 static FILE *g_touch_log;
+static void *g_wpe_library_handle;
+static void *g_wpe_core_handle;
+static void *g_glib_handle;
+static void *g_gobject_handle;
+static GSignalConnectDataFn g_signal_connect_data_fn;
+static void *g_wpe_view_backend;
+static void *g_webkit_view_backend;
+static void *g_webkit_context;
+static void *g_webkit_view;
+static GMainContextIterationFn g_main_context_iteration_fn;
+static WPEViewBackendDispatchSetSizeFn g_wpe_view_backend_dispatch_set_size_fn;
+static WPEViewBackendDispatchPointerEventFn g_wpe_view_backend_dispatch_pointer_event_fn;
+static WPEViewBackendDispatchAxisEventFn g_wpe_view_backend_dispatch_axis_event_fn;
+static WPEViewBackendDispatchTouchEventFn g_wpe_view_backend_dispatch_touch_event_fn;
+static WebKitWebViewLoadHTMLFn g_webkit_web_view_load_html_fn;
+static WebKitWebViewLoadURIFn g_webkit_web_view_load_uri_fn;
+static WebKitWebViewGetTitleFn g_webkit_web_view_get_title_fn;
+static WebKitWebViewReloadFn g_webkit_web_view_reload_fn;
+static WebKitWebViewGoBackFn g_webkit_web_view_go_back_fn;
+static WebKitWebViewGoForwardFn g_webkit_web_view_go_forward_fn;
+static WebKitWebViewCanGoBackFn g_webkit_web_view_can_go_back_fn;
+static WebKitWebViewCanGoForwardFn g_webkit_web_view_can_go_forward_fn;
+static WebKitWebViewGetSettingsFn g_webkit_web_view_get_settings_fn;
+static WebKitSettingsSetUserAgentFn g_webkit_settings_set_user_agent_fn;
+static WebKitSettingsSetBoolFn g_webkit_settings_set_enable_javascript_fn;
+static WebKitSettingsSetBoolFn g_webkit_settings_set_javascript_can_open_windows_automatically_fn;
+static WebKitSettingsSetBoolFn g_webkit_settings_set_enable_webgl_fn;
+static WebKitSettingsSetBoolFn g_webkit_settings_set_enable_webaudio_fn;
+static WebKitSettingsSetBoolFn g_webkit_settings_set_enable_media_stream_fn;
+static WebKitSettingsSetBoolFn g_webkit_settings_set_enable_mediasource_fn;
+static WebKitSettingsSetBoolFn g_webkit_settings_set_enable_accelerated_2d_canvas_fn;
+static WebKitSettingsSetBoolFn g_webkit_settings_set_enable_html5_database_fn;
+static WebKitSettingsSetBoolFn g_webkit_settings_set_enable_html5_local_storage_fn;
+static WebKitSettingsSetBoolFn g_webkit_settings_set_enable_offline_web_application_cache_fn;
+static WebKitSettingsSetBoolFn g_webkit_settings_set_enable_page_cache_fn;
+static WebKitSettingsSetBoolFn g_webkit_settings_set_enable_developer_extras_fn;
+static WebKitSettingsSetBoolFn g_webkit_settings_set_enable_write_console_messages_to_stdout_fn;
+static WebKitWebContextSetCacheModelFn g_webkit_web_context_set_cache_model_fn;
+static WebKitWebViewTerminateWebProcessFn g_webkit_web_view_terminate_web_process_fn;
+static WebKitWebViewRunJavascriptFn g_webkit_web_view_run_javascript_fn;
+static WebKitWebViewRunJavascriptFinishFn g_webkit_web_view_run_javascript_finish_fn;
+static WebKitJavascriptResultGetJSValueFn g_webkit_javascript_result_get_js_value_fn;
+static WebKitJavascriptResultUnrefFn g_webkit_javascript_result_unref_fn;
+static JSCValueToStringFn g_jsc_value_to_string_fn;
+static GFreeFn g_g_free_fn;
+static bool g_browser_dom_probe_pending;
+static char g_browser_dom_probe_reason[64];
+static WPERendererHostCreateClientFn g_wpe_renderer_host_create_client_fn;
+static WPERendererBackendEGLCreateFn g_wpe_renderer_backend_egl_create_fn;
+static WPERendererBackendEGLDestroyFn g_wpe_renderer_backend_egl_destroy_fn;
+static WPERendererBackendEGLGetNativeDisplayFn g_wpe_renderer_backend_egl_get_native_display_fn;
+static WPERendererBackendEGLTargetCreateFn g_wpe_renderer_backend_egl_target_create_fn;
+static WPERendererBackendEGLTargetDestroyFn g_wpe_renderer_backend_egl_target_destroy_fn;
+static WPERendererBackendEGLTargetInitializeFn g_wpe_renderer_backend_egl_target_initialize_fn;
+static WPERendererBackendEGLTargetGetNativeWindowFn g_wpe_renderer_backend_egl_target_get_native_window_fn;
+static void *g_wpe_renderer_backend;
+static void *g_wpe_renderer_target;
+
+typedef struct {
+    int renderer_fd;
+    uint32_t width;
+    uint32_t height;
+} wpe_html_smoke_state_t;
+
+static wpe_html_smoke_state_t g_wpe_html_smoke = {
+    -1,
+    0,
+    0
+};
+
+static long long now_ms(void);
+static void pump_glib_main_context(const char *reason, unsigned passes);
+
+static void append_crash_signal_to_path(const char *path, int signal_number)
+{
+    char line[128];
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0666);
+    if (fd >= 0) {
+        int length = snprintf(line, sizeof(line),
+                "[%lld] APP CRASH_SIGNAL signal=%d\n", now_ms(), signal_number);
+        if (length > 0) {
+            write(fd, line, (size_t)length);
+        }
+        close(fd);
+    }
+}
+
+static void copy_shared_debug_tail_to_path(const char *path)
+{
+    char buffer[1024];
+    const char header[] = "\n--- shared debug tail follows ---\n";
+    int in_fd = open(DEBUG_LOG_FILE, O_RDONLY);
+    int out_fd = -1;
+    off_t end = 0;
+    off_t start = 0;
+    ssize_t bytes_read = 0;
+
+    if (in_fd < 0) {
+        return;
+    }
+
+    out_fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0666);
+    if (out_fd < 0) {
+        close(in_fd);
+        return;
+    }
+
+    end = lseek(in_fd, 0, SEEK_END);
+    if (end > 65536) {
+        start = end - 65536;
+    }
+    if (end >= 0 && lseek(in_fd, start, SEEK_SET) >= 0) {
+        write(out_fd, header, sizeof(header) - 1);
+        while ((bytes_read = read(in_fd, buffer, sizeof(buffer))) > 0) {
+            write(out_fd, buffer, (size_t)bytes_read);
+        }
+    }
+
+    close(out_fd);
+    close(in_fd);
+}
+
+static void crash_signal_handler(int signal_number)
+{
+    append_crash_signal_to_path(DEBUG_LOG_FILE, signal_number);
+    append_crash_signal_to_path(SANDBOX_DEBUG_LOG_FILE, signal_number);
+    append_crash_signal_to_path(CWD_DEBUG_LOG_FILE, signal_number);
+    copy_shared_debug_tail_to_path(SANDBOX_DEBUG_LOG_FILE);
+    copy_shared_debug_tail_to_path(CWD_DEBUG_LOG_FILE);
+
+    _exit(128 + signal_number);
+}
+
+static void install_crash_signal_handlers(void)
+{
+    signal(SIGABRT, crash_signal_handler);
+    signal(SIGBUS, crash_signal_handler);
+    signal(SIGFPE, crash_signal_handler);
+    signal(SIGILL, crash_signal_handler);
+    signal(SIGSEGV, crash_signal_handler);
+    signal(SIGTRAP, crash_signal_handler);
+}
 
 static long long now_ms(void)
 {
@@ -118,6 +498,137 @@ static int mkdir_if_needed(const char *path)
     return -1;
 }
 
+static int copy_file_contents(const char *source_path, const char *dest_path)
+{
+    char buffer[4096];
+    int in_fd;
+    int out_fd;
+    ssize_t bytes_read;
+
+    in_fd = open(source_path, O_RDONLY);
+    if (in_fd < 0) {
+        return -1;
+    }
+
+    out_fd = open(dest_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (out_fd < 0) {
+        int saved_errno = errno;
+        close(in_fd);
+        errno = saved_errno;
+        return -1;
+    }
+
+    while ((bytes_read = read(in_fd, buffer, sizeof(buffer))) > 0) {
+        ssize_t written = 0;
+        while (written < bytes_read) {
+            ssize_t rc = write(out_fd, buffer + written, (size_t)(bytes_read - written));
+            if (rc < 0) {
+                int saved_errno = errno;
+                close(out_fd);
+                close(in_fd);
+                errno = saved_errno;
+                return -1;
+            }
+            written += rc;
+        }
+    }
+
+    if (bytes_read < 0) {
+        int saved_errno = errno;
+        close(out_fd);
+        close(in_fd);
+        errno = saved_errno;
+        return -1;
+    }
+
+    close(out_fd);
+    close(in_fd);
+    return 0;
+}
+
+static void trim_ascii_text(char *text)
+{
+    char *start = text;
+    char *end;
+
+    if (!text) {
+        return;
+    }
+
+    while (*start == ' ' || *start == '\t' || *start == '\r' || *start == '\n') {
+        start++;
+    }
+
+    if (start != text) {
+        memmove(text, start, strlen(start) + 1);
+    }
+
+    end = text + strlen(text);
+    while (end > text && (end[-1] == ' ' || end[-1] == '\t' ||
+                end[-1] == '\r' || end[-1] == '\n')) {
+        end--;
+    }
+    *end = '\0';
+}
+
+static bool read_text_file_trimmed(const char *path, char *output, size_t output_size)
+{
+    ssize_t bytes_read;
+    int fd;
+
+    if (!path || !output || output_size == 0) {
+        return false;
+    }
+
+    output[0] = '\0';
+    fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        return false;
+    }
+
+    bytes_read = read(fd, output, output_size - 1);
+    close(fd);
+    if (bytes_read <= 0) {
+        output[0] = '\0';
+        return false;
+    }
+
+    output[bytes_read] = '\0';
+    trim_ascii_text(output);
+    return output[0] != '\0';
+}
+
+static bool read_config_text(const char *shared_path,
+        const char *sandbox_path,
+        char *output,
+        size_t output_size,
+        const char **source_path)
+{
+    int shared_errno;
+
+    if (source_path) {
+        *source_path = NULL;
+    }
+
+    if (read_text_file_trimmed(shared_path, output, output_size)) {
+        if (source_path) {
+            *source_path = shared_path;
+        }
+        return true;
+    }
+
+    shared_errno = errno;
+    if (read_text_file_trimmed(sandbox_path, output, output_size)) {
+        if (source_path) {
+            *source_path = sandbox_path;
+        }
+        return true;
+    }
+
+    errno = shared_errno;
+    return false;
+}
+
 static void log_line(FILE *file, const char *tag, const char *format, va_list args)
 {
     if (!file) {
@@ -128,20 +639,42 @@ static void log_line(FILE *file, const char *tag, const char *format, va_list ar
     vfprintf(file, format, args);
     fputc('\n', file);
     fflush(file);
+    /* A hard device reset drops filesystem page cache; fsync so the last
+     * lines before a reboot survive on flash. */
+    fsync(fileno(file));
+}
+
+/* On QNX, stat("/proc") reports system free memory in st_size. */
+static long long device_free_memory_mb(void)
+{
+    struct stat st;
+
+    if (stat("/proc", &st) != 0) {
+        return -1;
+    }
+
+    return (long long)st.st_size / (1024LL * 1024LL);
 }
 
 static void app_log(const char *format, ...)
 {
     va_list args;
+    va_list shared_args;
+    va_list sandbox_args;
     va_list stderr_args;
 
     va_start(args, format);
+    va_copy(shared_args, args);
+    va_copy(sandbox_args, args);
     va_copy(stderr_args, args);
-    log_line(g_debug_log, "APP", format, args);
+    log_line(g_debug_log, "APP", format, shared_args);
+    log_line(g_sandbox_debug_log, "APP", format, sandbox_args);
     fprintf(stderr, "APP: ");
     vfprintf(stderr, format, stderr_args);
     fputc('\n', stderr);
     va_end(stderr_args);
+    va_end(sandbox_args);
+    va_end(shared_args);
     va_end(args);
 }
 
@@ -153,12 +686,34 @@ static void touch_log(const char *format, ...)
     va_end(args);
 }
 
+static void reset_wpe_child_logs(void)
+{
+    static const char *const paths[] = {
+        SANDBOX_LOG_DIR "/wpe-child-0-9.stdout.log",
+        SANDBOX_LOG_DIR "/wpe-child-0-9.stderr.log",
+        SANDBOX_LOG_DIR "/wpe-child-1-12.stdout.log",
+        SANDBOX_LOG_DIR "/wpe-child-1-12.stderr.log",
+        NULL
+    };
+    const char *const *path;
+
+    for (path = paths; *path; ++path) {
+        if (unlink(*path) == 0) {
+            app_log("wpe child log reset path=%s", *path);
+        } else if (errno != ENOENT) {
+            app_log("wpe child log reset failed path=%s errno=%d", *path, errno);
+        }
+    }
+}
+
 static void open_app_logs(void)
 {
+    char cwd[512];
+    const char *home = getenv("HOME");
+
     mkdir_if_needed("/accounts/1000/shared/misc");
     if (mkdir_if_needed(LOG_DIR) != 0) {
         fprintf(stderr, "APP: failed to create log dir %s: %s\n", LOG_DIR, strerror(errno));
-        return;
     }
 
     g_debug_log = fopen(DEBUG_LOG_FILE, "a");
@@ -168,6 +723,20 @@ static void open_app_logs(void)
         setvbuf(g_debug_log, NULL, _IOLBF, 0);
     }
 
+    mkdir_if_needed("data");
+    mkdir_if_needed(SANDBOX_LOG_DIR);
+    g_sandbox_debug_log = fopen(SANDBOX_DEBUG_LOG_FILE, "w");
+    if (!g_sandbox_debug_log) {
+        fprintf(stderr, "APP: failed to open %s: %s\n", SANDBOX_DEBUG_LOG_FILE, strerror(errno));
+        mkdir_if_needed(CWD_LOG_DIR);
+        g_sandbox_debug_log = fopen(CWD_DEBUG_LOG_FILE, "w");
+    }
+    if (!g_sandbox_debug_log) {
+        fprintf(stderr, "APP: failed to open %s: %s\n", CWD_DEBUG_LOG_FILE, strerror(errno));
+    } else {
+        setvbuf(g_sandbox_debug_log, NULL, _IOLBF, 0);
+    }
+
     g_touch_log = fopen(TOUCH_LOG_FILE, "a");
     if (!g_touch_log) {
         fprintf(stderr, "APP: failed to open %s: %s\n", TOUCH_LOG_FILE, strerror(errno));
@@ -175,7 +744,357 @@ static void open_app_logs(void)
         setvbuf(g_touch_log, NULL, _IOLBF, 0);
     }
 
-    app_log("log opened app=%s version=%s dir=%s", APP_NAME, APP_VERSION, LOG_DIR);
+    if (!getcwd(cwd, sizeof(cwd))) {
+        snprintf(cwd, sizeof(cwd), "unknown:%s", strerror(errno));
+    }
+    app_log("log opened app=%s version=%s shared_dir=%s sandbox_log=%s cwd_log=%s cwd=%s home=%s",
+            APP_NAME, APP_VERSION, LOG_DIR, SANDBOX_DEBUG_LOG_FILE,
+            CWD_DEBUG_LOG_FILE, cwd, home ? home : "unset");
+}
+
+static void log_path_probe(const char *label, const char *path)
+{
+    struct stat st;
+    int stat_rc;
+    int stat_errno;
+    int access_rc;
+    int access_errno;
+
+    errno = 0;
+    memset(&st, 0, sizeof(st));
+    stat_rc = stat(path, &st);
+    stat_errno = errno;
+
+    errno = 0;
+    access_rc = access(path, X_OK);
+    access_errno = errno;
+
+    app_log("path probe %s path=%s stat=%d errno=%d mode=%lo size=%lld access_x=%d errno=%d",
+            label,
+            path,
+            stat_rc,
+            stat_errno,
+            (unsigned long)st.st_mode,
+            (long long)st.st_size,
+            access_rc,
+            access_errno);
+}
+
+static unsigned int byte_checksum(const unsigned char *buffer, size_t size)
+{
+    unsigned int checksum = 0;
+    size_t i;
+
+    for (i = 0; i < size; ++i) {
+        checksum = (checksum * 33u) ^ buffer[i];
+    }
+
+    return checksum;
+}
+
+static void probe_random_device_path(const char *path)
+{
+    unsigned char buffer[32];
+    int fd;
+    ssize_t bytes_read;
+    int saved_errno;
+
+    log_path_probe(path, path);
+
+    memset(buffer, 0, sizeof(buffer));
+    errno = 0;
+    fd = open(path, O_RDONLY | O_NONBLOCK);
+    saved_errno = errno;
+    if (fd < 0) {
+        app_log("rng probe open path=%s fd=%d errno=%d", path, fd, saved_errno);
+        return;
+    }
+
+    errno = 0;
+    bytes_read = read(fd, buffer, sizeof(buffer));
+    saved_errno = errno;
+    app_log("rng probe read path=%s fd=%d rc=%d errno=%d checksum=%08x",
+            path,
+            fd,
+            (int)bytes_read,
+            saved_errno,
+            bytes_read > 0 ? byte_checksum(buffer, (size_t)bytes_read) : 0u);
+    close(fd);
+}
+
+static void probe_random_api(void)
+{
+    unsigned char buffer[32];
+    GetEntropyFn getentropy_fn;
+    GetRandomFn getrandom_fn;
+    Arc4RandomBufFn arc4random_buf_fn;
+    int rc;
+    int saved_errno;
+
+    app_log("rng probe start");
+    probe_random_device_path("/dev/urandom");
+    probe_random_device_path("/dev/random");
+    probe_random_device_path("/dev/srandom");
+
+    memset(buffer, 0, sizeof(buffer));
+    getentropy_fn = (GetEntropyFn)dlsym(RTLD_DEFAULT, "getentropy");
+    if (getentropy_fn) {
+        errno = 0;
+        rc = getentropy_fn(buffer, sizeof(buffer));
+        saved_errno = errno;
+        app_log("rng probe getentropy symbol=%p rc=%d errno=%d checksum=%08x",
+                (void *)getentropy_fn,
+                rc,
+                saved_errno,
+                rc == 0 ? byte_checksum(buffer, sizeof(buffer)) : 0u);
+    } else {
+        app_log("rng probe getentropy symbol missing");
+    }
+
+    memset(buffer, 0, sizeof(buffer));
+    getrandom_fn = (GetRandomFn)dlsym(RTLD_DEFAULT, "getrandom");
+    if (getrandom_fn) {
+        errno = 0;
+        rc = (int)getrandom_fn(buffer, sizeof(buffer), 0);
+        saved_errno = errno;
+        app_log("rng probe getrandom symbol=%p rc=%d errno=%d checksum=%08x",
+                (void *)getrandom_fn,
+                rc,
+                saved_errno,
+                rc > 0 ? byte_checksum(buffer, (size_t)rc) : 0u);
+    } else {
+        app_log("rng probe getrandom symbol missing");
+    }
+
+    memset(buffer, 0, sizeof(buffer));
+    arc4random_buf_fn = (Arc4RandomBufFn)dlsym(RTLD_DEFAULT, "arc4random_buf");
+    if (arc4random_buf_fn) {
+        arc4random_buf_fn(buffer, sizeof(buffer));
+        app_log("rng probe arc4random_buf symbol=%p checksum=%08x",
+                (void *)arc4random_buf_fn,
+                byte_checksum(buffer, sizeof(buffer)));
+    } else {
+        app_log("rng probe arc4random_buf symbol missing");
+    }
+    app_log("rng probe end");
+}
+
+static void ensure_runtime_symlink(const char *link_path, const char *target_path)
+{
+    int rc;
+    int saved_errno;
+
+    errno = 0;
+    rc = unlink(link_path);
+    saved_errno = errno;
+    if (rc != 0 && saved_errno == EISDIR) {
+        errno = 0;
+        rc = rmdir(link_path);
+        saved_errno = errno;
+    }
+
+    errno = 0;
+    rc = symlink(target_path, link_path);
+    saved_errno = errno;
+    if (rc == 0 || saved_errno == EEXIST) {
+        app_log("runtime symlink link=%s target=%s rc=%d errno=%d", link_path, target_path, rc, saved_errno);
+    } else {
+        app_log("runtime symlink failed link=%s target=%s rc=%d errno=%d", link_path, target_path, rc, saved_errno);
+    }
+    log_path_probe(link_path, link_path);
+}
+
+static const char *package_name_from_home(const char *home)
+{
+    static char package_name[256];
+    const char *slash;
+    size_t length;
+
+    if (!home || !home[0]) {
+        return NULL;
+    }
+
+    length = strlen(home);
+    if (length > 5 && strcmp(home + length - 5, "/data") == 0) {
+        const char *end = home + length - 5;
+        const char *start = end;
+
+        while (start > home && start[-1] != '/') {
+            start--;
+        }
+
+        if (end > start) {
+            size_t package_length = (size_t)(end - start);
+            if (package_length >= sizeof(package_name)) {
+                package_length = sizeof(package_name) - 1;
+            }
+            memcpy(package_name, start, package_length);
+            package_name[package_length] = '\0';
+            return package_name;
+        }
+    }
+
+    slash = strrchr(home, '/');
+    if (!slash || !slash[1]) {
+        return home;
+    }
+
+    return slash + 1;
+}
+
+static void configure_wpe_child_environment(void)
+{
+    const char *home = getenv("HOME");
+    const char *package_name = package_name_from_home(home);
+    const char *old_library_path = getenv("LD_LIBRARY_PATH");
+    char native_dir[512];
+    char lib_dir[640];
+    char exec_dir[640];
+    char web_process[768];
+    char network_process[768];
+    char library_path[1200];
+    char gio_modules_dir[768];
+    char ca_cert_file[768];
+    char shared_ca_cert_file[768];
+    char wpe_lib_runtime_dir[768];
+    char wpe_libexec_runtime_dir[768];
+    char injected_bundle[900];
+    char dbus_session_address[900];
+    char dbus_system_address[900];
+    char xdg_cache_home[768];
+    char fontconfig_cache_dir[900];
+    char wpe_window_group[64];
+    char wpe_web_x[16];
+    char wpe_web_y[16];
+    char wpe_web_width[16];
+    char wpe_web_height[16];
+    const char *active_locale;
+    int tmp_mkdir_rc;
+    int tmp_mkdir_errno;
+
+    if (!package_name) {
+        app_log("wpe env skipped: HOME unset");
+        return;
+    }
+
+    snprintf(native_dir, sizeof(native_dir), "/apps/%s/native", package_name);
+    snprintf(lib_dir, sizeof(lib_dir), "%s/lib", native_dir);
+    snprintf(exec_dir, sizeof(exec_dir), "%s/libexec/wpe-webkit-1.0", native_dir);
+    snprintf(gio_modules_dir, sizeof(gio_modules_dir), "%s/gio/modules", lib_dir);
+    snprintf(ca_cert_file, sizeof(ca_cert_file), "%s/cacert.pem", lib_dir);
+    snprintf(shared_ca_cert_file, sizeof(shared_ca_cert_file), "%s", SHARED_CA_CERT_FILE);
+    snprintf(web_process, sizeof(web_process), "%s/WPEWebProcess", exec_dir);
+    snprintf(network_process, sizeof(network_process), "%s/WPENetworkProcess", exec_dir);
+    snprintf(wpe_lib_runtime_dir, sizeof(wpe_lib_runtime_dir), "%s/wpe-webkit-1.0", lib_dir);
+    snprintf(wpe_libexec_runtime_dir, sizeof(wpe_libexec_runtime_dir), "%s/libexec/wpe-webkit-1.0", native_dir);
+    snprintf(injected_bundle, sizeof(injected_bundle), "%s/injected-bundle/libWPEInjectedBundle.so", wpe_lib_runtime_dir);
+
+    if (old_library_path && old_library_path[0]) {
+        snprintf(library_path, sizeof(library_path), "%s:%s", lib_dir, old_library_path);
+    } else {
+        snprintf(library_path, sizeof(library_path), "%s", lib_dir);
+    }
+
+    setenv("LD_LIBRARY_PATH", library_path, 1);
+    setenv("WEBKIT_EXEC_PATH", exec_dir, 1);
+    setenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1", 0);
+    setenv("JSC_useJIT", "false", 1);
+    setenv("JSC_useBaselineJIT", "false", 1);
+    setenv("JSC_useDFGJIT", "false", 1);
+    setenv("JSC_useFTLJIT", "false", 1);
+    setenv("JSC_useOMGJIT", "false", 1);
+    setenv("JSC_useRegExpJIT", "false", 1);
+    setenv("JSC_useConcurrentJIT", "false", 1);
+    setenv("JSC_useWebAssembly", "false", 1);
+    snprintf(wpe_window_group, sizeof(wpe_window_group), "%ld", (long)getpid());
+    snprintf(wpe_web_x, sizeof(wpe_web_x), "%d", 0);
+    snprintf(wpe_web_y, sizeof(wpe_web_y), "%d", BROWSER_TOOLBAR_HEIGHT);
+    snprintf(wpe_web_width, sizeof(wpe_web_width), "%d", BROWSER_DEFAULT_VIEW_WIDTH);
+    snprintf(wpe_web_height, sizeof(wpe_web_height), "%d", BROWSER_DEFAULT_VIEW_HEIGHT);
+    setenv("BB10_WPE_WINDOW_GROUP", wpe_window_group, 1);
+    setenv("BB10_WPE_WEB_X", wpe_web_x, 1);
+    setenv("BB10_WPE_WEB_Y", wpe_web_y, 1);
+    setenv("BB10_WPE_WEB_WIDTH", wpe_web_width, 1);
+    setenv("BB10_WPE_WEB_HEIGHT", wpe_web_height, 1);
+    setenv("LANG", "en_US.UTF-8", 1);
+    setenv("LC_ALL", "en_US.UTF-8", 1);
+    setenv("LC_CTYPE", "en_US.UTF-8", 1);
+    setenv("CHARSET", "UTF-8", 1);
+    setenv("G_FILENAME_ENCODING", "UTF-8", 1);
+    active_locale = setlocale(LC_ALL, "");
+    if (!active_locale) {
+        setenv("LANG", "C.UTF-8", 1);
+        setenv("LC_ALL", "C.UTF-8", 1);
+        setenv("LC_CTYPE", "C.UTF-8", 1);
+        active_locale = setlocale(LC_ALL, "");
+    }
+    if (!active_locale) {
+        setenv("LANG", "UTF-8", 1);
+        setenv("LC_ALL", "UTF-8", 1);
+        setenv("LC_CTYPE", "UTF-8", 1);
+        active_locale = setlocale(LC_ALL, "");
+    }
+    snprintf(dbus_session_address, sizeof(dbus_session_address), "unix:path=%s/data/no-dbus-session", home ? home : ".");
+    snprintf(dbus_system_address, sizeof(dbus_system_address), "unix:path=%s/data/no-dbus-system", home ? home : ".");
+    snprintf(xdg_cache_home, sizeof(xdg_cache_home), "%s/data/cache", home ? home : ".");
+    snprintf(fontconfig_cache_dir, sizeof(fontconfig_cache_dir), "%s/fontconfig", xdg_cache_home);
+    mkdir_if_needed(xdg_cache_home);
+    mkdir_if_needed(fontconfig_cache_dir);
+
+    setenv("GIO_USE_VFS", "local", 1);
+    setenv("GIO_USE_TLS", "gnutls", 1);
+    setenv("GIO_EXTRA_MODULES", gio_modules_dir, 1);
+    setenv("GIO_MODULE_DIR", gio_modules_dir, 1);
+    setenv("XDG_CACHE_HOME", xdg_cache_home, 1);
+    setenv("FONTCONFIG_CACHE_PATH", fontconfig_cache_dir, 1);
+    setenv("FC_CACHEDIR", fontconfig_cache_dir, 1);
+    errno = 0;
+    if (copy_file_contents(ca_cert_file, shared_ca_cert_file) == 0) {
+        app_log("ca bundle staged source=%s dest=%s", ca_cert_file, shared_ca_cert_file);
+    } else {
+        app_log("ca bundle stage failed source=%s dest=%s errno=%d", ca_cert_file, shared_ca_cert_file, errno);
+    }
+    setenv("SSL_CERT_FILE", shared_ca_cert_file, 1);
+    setenv("G_TLS_CA_FILE", shared_ca_cert_file, 1);
+    setenv("GSETTINGS_BACKEND", "memory", 1);
+    setenv("DBUS_SESSION_BUS_ADDRESS", dbus_session_address, 1);
+    setenv("DBUS_SYSTEM_BUS_ADDRESS", dbus_system_address, 1);
+    app_log("GATE6_VISUAL_ENV group=%s position=%s,%s size=%sx%s",
+            wpe_window_group, wpe_web_x, wpe_web_y, wpe_web_width, wpe_web_height);
+
+    errno = 0;
+    tmp_mkdir_rc = mkdir_if_needed("/tmp");
+    tmp_mkdir_errno = errno;
+    app_log("runtime tmp mkdir rc=%d errno=%d", tmp_mkdir_rc, tmp_mkdir_errno);
+    ensure_runtime_symlink("data/wpe-lib", wpe_lib_runtime_dir);
+    ensure_runtime_symlink("data/wpe-webkit-1.0", wpe_libexec_runtime_dir);
+    ensure_runtime_symlink("/tmp/wpe-lib", wpe_lib_runtime_dir);
+    ensure_runtime_symlink("/tmp/wpe-webkit-1.0", wpe_libexec_runtime_dir);
+
+    app_log("wpe env package=%s native=%s exec=%s old_ld=%s new_ld=%s locale=%s lang=%s lc_all=%s charset=%s gio_vfs=%s gio_tls=%s gio_modules=%s ssl_cert=%s cache=%s fontconfig_cache=%s dbus_session=%s",
+            package_name,
+            native_dir,
+            exec_dir,
+            old_library_path ? old_library_path : "unset",
+            getenv("LD_LIBRARY_PATH") ? getenv("LD_LIBRARY_PATH") : "unset",
+            active_locale ? active_locale : "unset",
+            getenv("LANG") ? getenv("LANG") : "unset",
+            getenv("LC_ALL") ? getenv("LC_ALL") : "unset",
+            getenv("CHARSET") ? getenv("CHARSET") : "unset",
+            getenv("GIO_USE_VFS") ? getenv("GIO_USE_VFS") : "unset",
+            getenv("GIO_USE_TLS") ? getenv("GIO_USE_TLS") : "unset",
+            getenv("GIO_EXTRA_MODULES") ? getenv("GIO_EXTRA_MODULES") : "unset",
+            getenv("SSL_CERT_FILE") ? getenv("SSL_CERT_FILE") : "unset",
+            getenv("XDG_CACHE_HOME") ? getenv("XDG_CACHE_HOME") : "unset",
+            getenv("FONTCONFIG_CACHE_PATH") ? getenv("FONTCONFIG_CACHE_PATH") : "unset",
+            getenv("DBUS_SESSION_BUS_ADDRESS") ? getenv("DBUS_SESSION_BUS_ADDRESS") : "unset");
+    log_path_probe("native", native_dir);
+    log_path_probe("lib", lib_dir);
+    log_path_probe("webprocess", web_process);
+    log_path_probe("networkprocess", network_process);
+    log_path_probe("injected-bundle", injected_bundle);
+    log_path_probe("shared-ca", shared_ca_cert_file);
+    probe_random_api();
 }
 
 static void close_app_logs(void)
@@ -185,6 +1104,11 @@ static void close_app_logs(void)
     if (g_touch_log) {
         fclose(g_touch_log);
         g_touch_log = NULL;
+    }
+
+    if (g_sandbox_debug_log) {
+        fclose(g_sandbox_debug_log);
+        g_sandbox_debug_log = NULL;
     }
 
     if (g_debug_log) {
@@ -201,11 +1125,11 @@ static const char *gate_name(port_gate_t gate)
     case PORT_GATE_JSC:
         return "Gate 2: JavaScriptCore runtime smoke";
     case PORT_GATE_WPE:
-        return "Gate 3 next: WebCore/WPE minimal";
+        return "Gate 3: WPE/WebKit loader smoke";
     case PORT_GATE_NETWORK:
-        return "Gate 4 next: HTTPS/TLS checks";
+        return "Gate 4: HTTPS/TLS smoke";
     case PORT_GATE_PRODUCT:
-        return "Gate 5 next: single-tab shell";
+        return "Gate 5: single-tab shell";
     default:
         return "Unknown";
     }
@@ -224,6 +1148,632 @@ static void set_jsc_status(app_state_t *state, bool ok, const char *format, ...)
     state->jsc_smoke_ran = true;
     app_log("JSC_SMOKE_%s: %s", ok ? "OK" : "FAIL", state->jsc_status);
     fprintf(stderr, "JSC_SMOKE_%s: %s\n", ok ? "OK" : "FAIL", state->jsc_status);
+}
+
+static void set_wpe_status(app_state_t *state, bool ok, const char *format, ...)
+{
+    va_list args;
+
+    state->wpe_smoke_ok = ok;
+
+    va_start(args, format);
+    vsnprintf(state->wpe_status, sizeof(state->wpe_status), format, args);
+    va_end(args);
+
+    state->wpe_smoke_ran = true;
+    app_log("WPE_LOAD_%s: %s", ok ? "OK" : "FAIL", state->wpe_status);
+    fprintf(stderr, "WPE_LOAD_%s: %s\n", ok ? "OK" : "FAIL", state->wpe_status);
+}
+
+static void set_browser_status(app_state_t *state, const char *format, ...)
+{
+    va_list args;
+
+    va_start(args, format);
+    vsnprintf(state->browser_status, sizeof(state->browser_status), format, args);
+    va_end(args);
+
+    app_log("BROWSER_STATUS: %s", state->browser_status);
+}
+
+static int browser_profile_size(int profile)
+{
+    switch (profile) {
+    case 1:
+        return 540;
+    case 2:
+        return 420;
+    case 0:
+    default:
+        return 720;
+    }
+}
+
+static int browser_profile_height(int profile)
+{
+    if (profile == 0) {
+        return BROWSER_DEFAULT_VIEW_HEIGHT;
+    }
+
+    return browser_profile_size(profile);
+}
+
+static const char *browser_mode_name(browser_mode_t mode)
+{
+    switch (mode) {
+    case BROWSER_MODE_FULL_JS:
+        return "full-js";
+    case BROWSER_MODE_COMPAT_JS:
+        return "compat-js";
+    case BROWSER_MODE_SAFE_JS_OFF:
+        return "safe-js-off";
+    default:
+        return "unknown";
+    }
+}
+
+static browser_mode_t browser_parse_mode(const char *text)
+{
+    if (!text || !text[0]) {
+        return BROWSER_MODE_COMPAT_JS;
+    }
+
+    if (strcasecmp(text, "full") == 0 || strcasecmp(text, "full-js") == 0 ||
+            strcasecmp(text, "js") == 0 || strcasecmp(text, "on") == 0) {
+        return BROWSER_MODE_FULL_JS;
+    }
+    if (strcasecmp(text, "safe") == 0 || strcasecmp(text, "safe-js-off") == 0 ||
+            strcasecmp(text, "js-off") == 0 || strcasecmp(text, "off") == 0) {
+        return BROWSER_MODE_SAFE_JS_OFF;
+    }
+
+    return BROWSER_MODE_COMPAT_JS;
+}
+
+static void browser_load_config(app_state_t *state)
+{
+    char buffer[BROWSER_UA_LEN];
+    const char *source_path = NULL;
+
+    state->browser_mode = BROWSER_MODE_COMPAT_JS;
+    state->browser_mode_configured = false;
+    state->browser_ua_configured = false;
+    snprintf(state->browser_ua, sizeof(state->browser_ua), "%s", BROWSER_MOBILE_UA);
+
+    if (read_config_text(MODE_FILE, SANDBOX_MODE_FILE, buffer, sizeof(buffer), &source_path)) {
+        state->browser_mode = browser_parse_mode(buffer);
+        state->browser_mode_configured = true;
+        app_log("GATE5_MODE_CONFIG source=%s raw=%s mode=%s",
+                source_path ? source_path : "(unknown)",
+                buffer,
+                browser_mode_name(state->browser_mode));
+    } else {
+        app_log("GATE5_MODE_CONFIG source=default mode=%s missing=%s,%s errno=%d",
+                browser_mode_name(state->browser_mode), MODE_FILE, SANDBOX_MODE_FILE, errno);
+    }
+
+    if (read_config_text(UA_FILE, SANDBOX_UA_FILE, buffer, sizeof(buffer), &source_path)) {
+        if (strcasecmp(buffer, "bb10") == 0 || strcasecmp(buffer, "legacy-bb10") == 0) {
+            snprintf(state->browser_ua, sizeof(state->browser_ua), "%s", BROWSER_LEGACY_BB10_UA);
+        } else if (strcasecmp(buffer, "android") == 0 || strcasecmp(buffer, "default") == 0) {
+            snprintf(state->browser_ua, sizeof(state->browser_ua), "%s", BROWSER_MOBILE_UA);
+        } else {
+            snprintf(state->browser_ua, sizeof(state->browser_ua), "%s", buffer);
+        }
+        state->browser_ua_configured = true;
+        app_log("GATE5_UA_CONFIG source=%s raw=%s effective=%s",
+                source_path ? source_path : "(unknown)",
+                buffer,
+                state->browser_ua);
+    } else {
+        app_log("GATE5_UA_CONFIG source=default effective=%s missing=%s,%s errno=%d",
+                state->browser_ua, UA_FILE, SANDBOX_UA_FILE, errno);
+    }
+
+    state->browser_mem_guard_mb = BROWSER_MEM_GUARD_DEFAULT_MB;
+    if (read_config_text(MEM_GUARD_FILE, SANDBOX_MEM_GUARD_FILE, buffer, sizeof(buffer), &source_path)) {
+        char *end = NULL;
+        long parsed = strtol(buffer, &end, 10);
+
+        if (end != buffer && parsed >= 0 && parsed <= 2048) {
+            state->browser_mem_guard_mb = (int)parsed;
+        }
+        app_log("GATE7_MEM_GUARD_CONFIG source=%s raw=%s guard_mb=%d",
+                source_path ? source_path : "(unknown)",
+                buffer,
+                state->browser_mem_guard_mb);
+    } else {
+        app_log("GATE7_MEM_GUARD_CONFIG source=default guard_mb=%d missing=%s,%s errno=%d",
+                state->browser_mem_guard_mb, MEM_GUARD_FILE, SANDBOX_MEM_GUARD_FILE, errno);
+    }
+}
+
+static void browser_set_bool_setting(void *settings,
+        WebKitSettingsSetBoolFn setter,
+        const char *name,
+        int enabled)
+{
+    if (!setter) {
+        app_log("GATE5_SETTING_UNAVAILABLE name=%s requested=%d", name, enabled);
+        return;
+    }
+
+    setter(settings, enabled);
+    app_log("GATE5_SETTING name=%s enabled=%d", name, enabled);
+}
+
+static void browser_apply_profile(app_state_t *state, int profile)
+{
+    int width = browser_profile_size(profile);
+    int height = browser_profile_height(profile);
+
+    if (profile < 0 || profile > 2) {
+        profile = 0;
+        width = browser_profile_size(profile);
+        height = browser_profile_height(profile);
+    }
+
+    state->browser_profile = profile;
+    state->browser_view_width = width;
+    state->browser_view_height = height;
+
+    if (g_wpe_view_backend && g_wpe_view_backend_dispatch_set_size_fn) {
+        g_wpe_view_backend_dispatch_set_size_fn(g_wpe_view_backend,
+                (uint32_t)state->browser_view_width,
+                (uint32_t)state->browser_view_height);
+        app_log("GATE5_PROFILE_APPLIED profile=%d size=%dx%d",
+                profile, state->browser_view_width, state->browser_view_height);
+    } else {
+        app_log("GATE5_PROFILE_DEFERRED profile=%d size=%dx%d backend=%p dispatch=%p",
+                profile,
+                state->browser_view_width,
+                state->browser_view_height,
+                g_wpe_view_backend,
+                (void *)g_wpe_view_backend_dispatch_set_size_fn);
+    }
+}
+
+static void browser_apply_mobile_user_agent(void)
+{
+    void *settings = NULL;
+    int javascript_enabled;
+    int trim_heavy_features;
+    const char *user_agent = g_state.browser_ua[0] ? g_state.browser_ua : BROWSER_MOBILE_UA;
+
+    if (!g_webkit_view || !g_webkit_web_view_get_settings_fn) {
+        app_log("GATE5_SETTINGS_DEFERRED view=%p get_settings=%p set_user_agent=%p set_js=%p",
+                g_webkit_view,
+                (void *)g_webkit_web_view_get_settings_fn,
+                (void *)g_webkit_settings_set_user_agent_fn,
+                (void *)g_webkit_settings_set_enable_javascript_fn);
+        return;
+    }
+
+    settings = g_webkit_web_view_get_settings_fn(g_webkit_view);
+    if (!settings) {
+        app_log("GATE5_SETTINGS_FAIL webkit_web_view_get_settings returned NULL");
+        return;
+    }
+
+    if (g_webkit_settings_set_user_agent_fn) {
+        g_webkit_settings_set_user_agent_fn(settings, user_agent);
+        app_log("GATE5_UA_OK mode=%s user_agent=%s",
+                browser_mode_name(g_state.browser_mode), user_agent);
+    } else {
+        app_log("GATE5_UA_UNAVAILABLE");
+    }
+
+    javascript_enabled = g_state.browser_mode != BROWSER_MODE_SAFE_JS_OFF;
+    trim_heavy_features = g_state.browser_mode != BROWSER_MODE_FULL_JS;
+
+    browser_set_bool_setting(settings, g_webkit_settings_set_enable_javascript_fn,
+            "enable-javascript", javascript_enabled);
+    browser_set_bool_setting(settings,
+            g_webkit_settings_set_javascript_can_open_windows_automatically_fn,
+            "javascript-can-open-windows-automatically", 0);
+    browser_set_bool_setting(settings, g_webkit_settings_set_enable_developer_extras_fn,
+            "enable-developer-extras", 0);
+    browser_set_bool_setting(settings,
+            g_webkit_settings_set_enable_write_console_messages_to_stdout_fn,
+            "enable-write-console-messages-to-stdout", 1);
+
+    if (trim_heavy_features) {
+        browser_set_bool_setting(settings, g_webkit_settings_set_enable_webgl_fn,
+                "enable-webgl", 0);
+        browser_set_bool_setting(settings, g_webkit_settings_set_enable_webaudio_fn,
+                "enable-webaudio", 0);
+        browser_set_bool_setting(settings, g_webkit_settings_set_enable_media_stream_fn,
+                "enable-media-stream", 0);
+        browser_set_bool_setting(settings, g_webkit_settings_set_enable_mediasource_fn,
+                "enable-mediasource", 0);
+        browser_set_bool_setting(settings, g_webkit_settings_set_enable_accelerated_2d_canvas_fn,
+                "enable-accelerated-2d-canvas", 0);
+        browser_set_bool_setting(settings, g_webkit_settings_set_enable_html5_database_fn,
+                "enable-html5-database", 0);
+        browser_set_bool_setting(settings, g_webkit_settings_set_enable_offline_web_application_cache_fn,
+                "enable-offline-web-application-cache", 0);
+        browser_set_bool_setting(settings, g_webkit_settings_set_enable_page_cache_fn,
+                "enable-page-cache", 0);
+        if (g_state.browser_mode == BROWSER_MODE_SAFE_JS_OFF) {
+            browser_set_bool_setting(settings, g_webkit_settings_set_enable_html5_local_storage_fn,
+                    "enable-html5-local-storage", 0);
+        }
+    }
+
+    app_log("GATE5_SETTINGS_APPLIED mode=%s javascript=%d heavy_features=%s ua=%s",
+            browser_mode_name(g_state.browser_mode),
+            javascript_enabled,
+            trim_heavy_features ? "trimmed" : "full",
+            user_agent);
+}
+
+static bool ascii_contains_case_insensitive(const char *text, const char *needle)
+{
+    size_t needle_length;
+
+    if (!text || !needle || !needle[0]) {
+        return false;
+    }
+
+    needle_length = strlen(needle);
+    while (*text) {
+        if (strncasecmp(text, needle, needle_length) == 0) {
+            return true;
+        }
+        text++;
+    }
+
+    return false;
+}
+
+static bool browser_url_prefers_safe_mode(const char *url)
+{
+    (void)url;
+    return false;
+}
+
+static bool browser_url_prefers_legacy_ua(const char *url)
+{
+    (void)url;
+    return false;
+}
+
+static bool browser_heavy_js_allowed(void);
+
+static void browser_apply_site_mode_for_url(app_state_t *state, const char *url)
+{
+    browser_mode_t desired_mode;
+    bool force_safe_mode;
+    bool site_ua_changed = false;
+
+    if (!state) {
+        return;
+    }
+
+    if (browser_url_prefers_legacy_ua(url) && !state->browser_ua_configured) {
+        snprintf(state->browser_ua, sizeof(state->browser_ua), "%s",
+                BROWSER_LEGACY_BB10_UA);
+        site_ua_changed = true;
+        app_log("GATE6_SITE_UA url=%s ua=legacy-bb10 reason=known-heavy-site",
+                url && url[0] ? url : "(empty)");
+    }
+
+    force_safe_mode = browser_url_prefers_safe_mode(url) &&
+        !browser_heavy_js_allowed();
+    if (!force_safe_mode && state->browser_mode_configured) {
+        if (site_ua_changed) {
+            browser_apply_mobile_user_agent();
+        }
+        return;
+    }
+
+    desired_mode = force_safe_mode ?
+        BROWSER_MODE_SAFE_JS_OFF : BROWSER_MODE_COMPAT_JS;
+    if (state->browser_mode == desired_mode) {
+        app_log("GATE6_SITE_MODE_KEEP url=%s mode=%s reason=%s",
+                url && url[0] ? url : "(empty)",
+                browser_mode_name(state->browser_mode),
+                force_safe_mode ? "known-heavy-site-reboot-guard" :
+                "auto-js-compatible");
+        if (site_ua_changed) {
+            browser_apply_mobile_user_agent();
+        }
+        return;
+    }
+
+    state->browser_mode = desired_mode;
+    state->browser_auto_safe_attempted = false;
+    app_log("GATE5_SITE_MODE url=%s mode=%s reason=%s",
+            url && url[0] ? url : "(empty)",
+            browser_mode_name(state->browser_mode),
+            force_safe_mode ? "known-heavy-site-reboot-guard" :
+            desired_mode == BROWSER_MODE_SAFE_JS_OFF ?
+            "explicit-safe-domain" : "auto-js-compatible");
+    browser_apply_mobile_user_agent();
+}
+
+static void browser_normalize_url(const char *input, char *output, size_t output_size)
+{
+    const char *start = input;
+    const char *end;
+    size_t length;
+
+    if (!output || output_size == 0) {
+        return;
+    }
+    output[0] = '\0';
+
+    if (!input) {
+        snprintf(output, output_size, "%s", BROWSER_DEFAULT_URL);
+        return;
+    }
+
+    while (*start == ' ' || *start == '\t' || *start == '\r' || *start == '\n') {
+        start++;
+    }
+
+    end = start + strlen(start);
+    while (end > start && (end[-1] == ' ' || end[-1] == '\t' ||
+                end[-1] == '\r' || end[-1] == '\n')) {
+        end--;
+    }
+
+    length = (size_t)(end - start);
+    if (length == 0) {
+        snprintf(output, output_size, "%s", BROWSER_DEFAULT_URL);
+        return;
+    }
+
+    if (length + 1 >= output_size) {
+        length = output_size - 1;
+    }
+
+    if (strstr(start, "://") || strncmp(start, "about:", 6) == 0 ||
+            strncmp(start, "file:", 5) == 0) {
+        memcpy(output, start, length);
+        output[length] = '\0';
+    } else {
+        snprintf(output, output_size, "https://%.*s", (int)length, start);
+    }
+}
+
+static void browser_start_url(char *output, size_t output_size)
+{
+    char raw[BROWSER_URL_LEN];
+    const char *source_path = NULL;
+
+    if (!output || output_size == 0) {
+        return;
+    }
+
+    output[0] = '\0';
+    raw[0] = '\0';
+
+    if (read_config_text(START_URL_FILE, SANDBOX_START_URL_FILE, raw, sizeof(raw), &source_path)) {
+        browser_normalize_url(raw, output, output_size);
+        app_log("BROWSER_START_URL source=%s raw=%s normalized=%s",
+                source_path ? source_path : "(unknown)", raw, output);
+        return;
+    }
+
+    app_log("BROWSER_START_URL_DEFAULT missing=%s,%s errno=%d",
+            START_URL_FILE, SANDBOX_START_URL_FILE, errno);
+    browser_normalize_url(BROWSER_DEFAULT_URL, output, output_size);
+    app_log("BROWSER_START_URL source=default normalized=%s", output);
+}
+
+static bool browser_text_is_true(const char *text)
+{
+    return text && (strcasecmp(text, "1") == 0 ||
+            strcasecmp(text, "true") == 0 ||
+            strcasecmp(text, "yes") == 0 ||
+            strcasecmp(text, "on") == 0 ||
+            strcasecmp(text, "auto") == 0);
+}
+
+static bool browser_heavy_js_allowed(void)
+{
+    char buffer[64];
+    const char *source_path = NULL;
+
+    if (!read_config_text(ALLOW_HEAVY_JS_FILE, SANDBOX_ALLOW_HEAVY_JS_FILE,
+                buffer, sizeof(buffer), &source_path)) {
+        return false;
+    }
+
+    app_log("GATE6_HEAVY_JS_CONFIG source=%s raw=%s enabled=%d",
+            source_path ? source_path : "(unknown)",
+            buffer,
+            browser_text_is_true(buffer) ? 1 : 0);
+    return browser_text_is_true(buffer);
+}
+
+static bool browser_url_is_remote(const char *url)
+{
+    return url && (strncasecmp(url, "http://", 7) == 0 ||
+            strncasecmp(url, "https://", 8) == 0);
+}
+
+static bool browser_auto_remote_load_enabled(void)
+{
+    char buffer[64];
+    const char *source_path = NULL;
+
+    if (!read_config_text(AUTO_REMOTE_FILE, SANDBOX_AUTO_REMOTE_FILE,
+                buffer, sizeof(buffer), &source_path)) {
+        app_log("GATE6_REMOTE_AUTOSTART_CONFIG source=default enabled=0 missing=%s,%s errno=%d",
+                AUTO_REMOTE_FILE, SANDBOX_AUTO_REMOTE_FILE, errno);
+        return false;
+    }
+
+    app_log("GATE6_REMOTE_AUTOSTART_CONFIG source=%s raw=%s enabled=%d",
+            source_path ? source_path : "(unknown)",
+            buffer,
+            browser_text_is_true(buffer) ? 1 : 0);
+    return browser_text_is_true(buffer);
+}
+
+static bool browser_remote_dom_probe_enabled(void)
+{
+    char buffer[64];
+    const char *source_path = NULL;
+
+    if (!read_config_text(DOM_PROBE_FILE, SANDBOX_DOM_PROBE_FILE,
+                buffer, sizeof(buffer), &source_path)) {
+        return false;
+    }
+
+    app_log("GATE6_DOM_PROBE_CONFIG source=%s raw=%s enabled=%d",
+            source_path ? source_path : "(unknown)",
+            buffer,
+            browser_text_is_true(buffer) ? 1 : 0);
+    return browser_text_is_true(buffer);
+}
+
+static void browser_load_url(app_state_t *state, const char *input)
+{
+    char normalized[BROWSER_URL_LEN];
+
+    browser_normalize_url(input, normalized, sizeof(normalized));
+    browser_apply_site_mode_for_url(state, normalized);
+    snprintf(state->browser_url, sizeof(state->browser_url), "%s", normalized);
+    snprintf(state->browser_committed_url, sizeof(state->browser_committed_url), "%s", normalized);
+    snprintf(state->browser_title, sizeof(state->browser_title), "Loading");
+    state->browser_auto_safe_attempted = false;
+
+    if (!state->browser_ready || !g_webkit_view || !g_webkit_web_view_load_uri_fn) {
+        set_browser_status(state, "Load deferred: view not ready");
+        app_log("GATE5_LOAD_DEFERRED ready=%d view=%p load_uri=%p url=%s",
+                state->browser_ready ? 1 : 0,
+                g_webkit_view,
+                (void *)g_webkit_web_view_load_uri_fn,
+                normalized);
+        return;
+    }
+
+    state->browser_loads++;
+    state->browser_load_started_ms = now_ms();
+    state->browser_load_in_progress = true;
+    state->browser_load_timed_out = false;
+    state->browser_load_committed = false;
+    state->browser_dom_probes = 0;
+    state->browser_last_dom_probe_ms = 0;
+    set_browser_status(state, "Loading %s", normalized);
+    app_log("GATE5_LOAD_URL url=%s load_count=%u", normalized, state->browser_loads);
+    g_webkit_web_view_load_uri_fn(g_webkit_view, normalized);
+}
+
+static void browser_reload(app_state_t *state)
+{
+    if (g_webkit_view && g_webkit_web_view_reload_fn) {
+        set_browser_status(state, "Reload");
+        app_log("GATE5_RELOAD");
+        g_webkit_web_view_reload_fn(g_webkit_view);
+    } else {
+        set_browser_status(state, "Reload unavailable");
+        app_log("GATE5_RELOAD_UNAVAILABLE view=%p reload=%p",
+                g_webkit_view, (void *)g_webkit_web_view_reload_fn);
+    }
+}
+
+static void browser_go_back(app_state_t *state)
+{
+    if (g_webkit_view && g_webkit_web_view_go_back_fn &&
+            (!g_webkit_web_view_can_go_back_fn || g_webkit_web_view_can_go_back_fn(g_webkit_view))) {
+        set_browser_status(state, "Back");
+        app_log("GATE5_BACK");
+        g_webkit_web_view_go_back_fn(g_webkit_view);
+    } else {
+        set_browser_status(state, "Back unavailable");
+        app_log("GATE5_BACK_UNAVAILABLE view=%p back=%p can_back=%p",
+                g_webkit_view,
+                (void *)g_webkit_web_view_go_back_fn,
+                (void *)g_webkit_web_view_can_go_back_fn);
+    }
+}
+
+static void browser_go_forward(app_state_t *state)
+{
+    if (g_webkit_view && g_webkit_web_view_go_forward_fn &&
+            (!g_webkit_web_view_can_go_forward_fn || g_webkit_web_view_can_go_forward_fn(g_webkit_view))) {
+        set_browser_status(state, "Forward");
+        app_log("GATE5_FORWARD");
+        g_webkit_web_view_go_forward_fn(g_webkit_view);
+    } else {
+        set_browser_status(state, "Forward unavailable");
+        app_log("GATE5_FORWARD_UNAVAILABLE view=%p forward=%p can_forward=%p",
+                g_webkit_view,
+                (void *)g_webkit_web_view_go_forward_fn,
+                (void *)g_webkit_web_view_can_go_forward_fn);
+    }
+}
+
+static void browser_pump_briefly(const char *reason, unsigned loops)
+{
+    unsigned i;
+
+    for (i = 0; i < loops; ++i) {
+        pump_glib_main_context(reason, 2);
+        usleep(10000);
+    }
+}
+
+static void browser_run_gate5_product_smoke(app_state_t *state)
+{
+    const char *target_url = state->browser_committed_url[0] ?
+        state->browser_committed_url : BROWSER_DEFAULT_URL;
+
+    app_log("GATE5_PRODUCT_LOAD_START");
+
+    if (browser_url_is_remote(target_url) && !browser_auto_remote_load_enabled()) {
+        snprintf(state->browser_url, sizeof(state->browser_url), "%s", target_url);
+        snprintf(state->browser_title, sizeof(state->browser_title), "Remote paused");
+        set_browser_status(state, "Remote autoload paused");
+        app_log("GATE6_REMOTE_AUTOSTART_BLOCKED url=%s reason=device-reboot-guard enable_with=%s",
+                target_url,
+                SANDBOX_AUTO_REMOTE_FILE);
+        return;
+    }
+
+    browser_load_url(state, target_url);
+    browser_pump_briefly("gate5-load-url", 20);
+
+    app_log("GATE5_PRODUCT_LOAD_QUEUED url=%s profile=%dx%d loads=%u timeout_ms=%d",
+            state->browser_committed_url,
+            state->browser_view_width,
+            state->browser_view_height,
+            state->browser_loads,
+            BROWSER_LOAD_TIMEOUT_MS);
+}
+
+static void browser_start_gate5(app_state_t *state)
+{
+    if (!state->wpe_smoke_ok || !g_webkit_view || !g_webkit_web_view_load_uri_fn) {
+        app_log("GATE5_NOT_READY wpe_ok=%d view=%p load_uri=%p",
+                state->wpe_smoke_ok ? 1 : 0,
+                g_webkit_view,
+                (void *)g_webkit_web_view_load_uri_fn);
+        return;
+    }
+
+    state->gate = PORT_GATE_PRODUCT;
+    state->browser_ready = true;
+    state->url_editing = false;
+    state->browser_naver_fallback_attempted = false;
+    state->browser_auto_safe_attempted = false;
+    browser_load_config(state);
+    browser_start_url(state->browser_committed_url, sizeof(state->browser_committed_url));
+    browser_apply_site_mode_for_url(state, state->browser_committed_url);
+    snprintf(state->browser_url, sizeof(state->browser_url), "%s", state->browser_committed_url);
+    snprintf(state->browser_title, sizeof(state->browser_title), "Loading");
+    browser_apply_profile(state, 0);
+    browser_apply_mobile_user_agent();
+    set_browser_status(state, "Ready");
+    app_log("GATE5_READY url=%s profile=%dx%d cache_model=web-browser-compat-or-default",
+            state->browser_committed_url,
+            state->browser_view_width,
+            state->browser_view_height);
+    browser_run_gate5_product_smoke(state);
 }
 
 static bool resolve_jsc_symbol(void *handle, const char *name, void **out, char *error, size_t error_size)
@@ -279,6 +1829,1150 @@ static void copy_js_string(const jsc_api_t *api, JSStringRef string, char *buffe
     buffer[0] = '\0';
     api->string_get_utf8(string, buffer, buffer_size);
     buffer[buffer_size - 1] = '\0';
+}
+
+static void *bb10_wpe_view_backend_create(void *data, struct wpe_view_backend *backend)
+{
+    (void)backend;
+    return data;
+}
+
+static void bb10_wpe_view_backend_destroy(void *data)
+{
+    (void)data;
+}
+
+static void bb10_wpe_view_backend_initialize(void *data)
+{
+    wpe_html_smoke_state_t *smoke = (wpe_html_smoke_state_t *)data;
+    app_log("wpe html backend initialize data=%p fd=%d size=%ux%u",
+            data,
+            smoke ? smoke->renderer_fd : -1,
+            smoke ? smoke->width : 0,
+            smoke ? smoke->height : 0);
+}
+
+static int bb10_wpe_view_backend_get_renderer_host_fd(void *data)
+{
+    wpe_html_smoke_state_t *smoke = (wpe_html_smoke_state_t *)data;
+    int fd = -1;
+
+    if (smoke && smoke->renderer_fd >= 0) {
+        app_log("wpe html backend get_renderer_host_fd existing fd=%d", smoke->renderer_fd);
+        return smoke->renderer_fd;
+    }
+
+    if (g_wpe_renderer_host_create_client_fn) {
+        fd = g_wpe_renderer_host_create_client_fn();
+        app_log("wpe html backend get_renderer_host_fd created fd=%d", fd);
+        if (smoke) {
+            smoke->renderer_fd = fd;
+        }
+        if (fd >= 0 &&
+                g_wpe_renderer_backend_egl_create_fn &&
+                g_wpe_renderer_backend_egl_target_create_fn &&
+                g_wpe_renderer_backend_egl_target_initialize_fn &&
+                !g_wpe_renderer_backend &&
+                !g_wpe_renderer_target) {
+            g_wpe_renderer_backend = g_wpe_renderer_backend_egl_create_fn(fd);
+            g_wpe_renderer_target = g_wpe_renderer_backend_egl_target_create_fn(fd);
+            app_log("wpe html renderer objects backend=%p target=%p",
+                    g_wpe_renderer_backend, g_wpe_renderer_target);
+            if (g_wpe_renderer_backend && g_wpe_renderer_target) {
+                g_wpe_renderer_backend_egl_target_initialize_fn(g_wpe_renderer_target,
+                        g_wpe_renderer_backend,
+                        smoke ? smoke->width : 0,
+                        smoke ? smoke->height : 0);
+                app_log("wpe html renderer initialized display=%p window=%p",
+                        g_wpe_renderer_backend_egl_get_native_display_fn ?
+                            (void *)g_wpe_renderer_backend_egl_get_native_display_fn(g_wpe_renderer_backend) : NULL,
+                        g_wpe_renderer_backend_egl_target_get_native_window_fn ?
+                            (void *)g_wpe_renderer_backend_egl_target_get_native_window_fn(g_wpe_renderer_target) : NULL);
+            }
+        }
+        return fd;
+    }
+
+    fd = smoke ? smoke->renderer_fd : -1;
+    app_log("wpe html backend get_renderer_host_fd fallback fd=%d", fd);
+    return fd;
+}
+
+static struct wpe_view_backend_interface g_bb10_wpe_view_backend_interface = {
+    bb10_wpe_view_backend_create,
+    bb10_wpe_view_backend_destroy,
+    bb10_wpe_view_backend_initialize,
+    bb10_wpe_view_backend_get_renderer_host_fd,
+    0,
+    0,
+    0,
+    0
+};
+
+static void ensure_glib_iteration_symbol(void)
+{
+    char error[256];
+
+    if (g_main_context_iteration_fn && g_g_free_fn) {
+        return;
+    }
+
+    if (!g_glib_handle) {
+        g_glib_handle = dlopen("libglib-2.0.so.0", RTLD_NOW | RTLD_GLOBAL);
+        if (!g_glib_handle) {
+            app_log("glib dlopen failed error=%s", dlerror());
+            return;
+        }
+    }
+
+    if (!g_main_context_iteration_fn) {
+        if (!resolve_jsc_symbol(g_glib_handle, "g_main_context_iteration",
+                    (void **)&g_main_context_iteration_fn, error, sizeof(error))) {
+            app_log("glib symbol failed %s", error);
+            return;
+        }
+        app_log("glib symbol ok g_main_context_iteration=%p", (void *)g_main_context_iteration_fn);
+    }
+
+    if (!g_g_free_fn) {
+        if (resolve_jsc_symbol(g_glib_handle, "g_free",
+                    (void **)&g_g_free_fn, error, sizeof(error))) {
+            app_log("glib symbol ok g_free=%p", (void *)g_g_free_fn);
+        } else {
+            app_log("glib optional symbol missing %s", error);
+        }
+    }
+}
+
+static void pump_glib_main_context(const char *reason, unsigned passes)
+{
+    unsigned i;
+    unsigned pumped = 0;
+
+    if (!g_main_context_iteration_fn) {
+        return;
+    }
+
+    for (i = 0; i < passes; i++) {
+        unsigned guard = 0;
+        while (g_main_context_iteration_fn(NULL, 0)) {
+            pumped++;
+            guard++;
+            if (guard >= 64) {
+                break;
+            }
+        }
+    }
+
+    if (pumped > 0) {
+        app_log("glib main context pumped reason=%s passes=%u events=%u",
+                reason ? reason : "unknown", passes, pumped);
+    }
+}
+
+static bool browser_refresh_title(app_state_t *state)
+{
+    const char *title = NULL;
+
+    if (!state || !g_webkit_view || !g_webkit_web_view_get_title_fn) {
+        return false;
+    }
+
+    title = g_webkit_web_view_get_title_fn(g_webkit_view);
+    if (!title || !title[0] || strcmp(title, state->browser_title) == 0) {
+        return false;
+    }
+
+    snprintf(state->browser_title, sizeof(state->browser_title), "%s", title);
+    app_log("GATE5_TITLE_CHANGED title=%s", state->browser_title);
+    return true;
+}
+
+static void browser_dom_probe_finished_cb(void *source_object, void *result, void *user_data)
+{
+    const char *reason = (const char *)user_data;
+    g_error_compat_t *error = NULL;
+    void *javascript_result = NULL;
+    void *value = NULL;
+    char *text = NULL;
+
+    g_browser_dom_probe_pending = false;
+    if (!reason) {
+        reason = "unknown";
+    }
+
+    if (!g_webkit_web_view_run_javascript_finish_fn ||
+            !g_webkit_javascript_result_get_js_value_fn ||
+            !g_jsc_value_to_string_fn) {
+        app_log("GATE6_DOM_DIAG_UNAVAILABLE reason=%s finish=%p get_value=%p to_string=%p",
+                reason,
+                (void *)g_webkit_web_view_run_javascript_finish_fn,
+                (void *)g_webkit_javascript_result_get_js_value_fn,
+                (void *)g_jsc_value_to_string_fn);
+        return;
+    }
+
+    javascript_result = g_webkit_web_view_run_javascript_finish_fn(
+            source_object, result, (void **)&error);
+    if (!javascript_result) {
+        app_log("GATE6_DOM_DIAG_FAIL reason=%s error_domain=%u error_code=%d message=%s",
+                reason,
+                error ? error->domain : 0,
+                error ? error->code : 0,
+                (error && error->message) ? error->message : "(null)");
+        return;
+    }
+
+    value = g_webkit_javascript_result_get_js_value_fn(javascript_result);
+    if (value) {
+        text = g_jsc_value_to_string_fn(value);
+    }
+
+    app_log("GATE6_DOM_DIAG_OK reason=%s value=%s",
+            reason,
+            text && text[0] ? text : "(empty)");
+
+    if (text && g_g_free_fn) {
+        g_g_free_fn(text);
+    }
+    if (g_webkit_javascript_result_unref_fn) {
+        g_webkit_javascript_result_unref_fn(javascript_result);
+    }
+}
+
+static void browser_probe_dom(const char *reason)
+{
+    static const char *script =
+        "(function(){"
+        "var body=document.body;"
+        "var text=body?(body.innerText||body.textContent||''):'';"
+        "var html=document.documentElement?document.documentElement.outerHTML:'';"
+        "var preview=text.replace(/\\s+/g,' ').slice(0,160);"
+        "var htmlPreview=html.replace(/\\s+/g,' ').slice(0,900);"
+        "return JSON.stringify({"
+        "ready:document.readyState,"
+        "url:location.href,"
+        "title:document.title,"
+        "viewport:(window.innerWidth||0)+'x'+(window.innerHeight||0),"
+        "scrollHeight:document.documentElement?document.documentElement.scrollHeight:0,"
+        "bodyTextLength:text.length,"
+        "bodyChildren:body?body.children.length:-1,"
+        "scripts:document.scripts?document.scripts.length:-1,"
+        "images:document.images?document.images.length:-1,"
+        "links:document.links?document.links.length:-1,"
+        "stylesheets:document.styleSheets?document.styleSheets.length:-1,"
+        "performanceEntries:(window.performance&&performance.getEntriesByType)?performance.getEntriesByType('resource').length:-1,"
+        "htmlLength:html.length,"
+        "preview:preview,"
+        "htmlPreview:htmlPreview"
+        "});"
+        "})();";
+
+    if (!reason) {
+        reason = "unknown";
+    }
+
+    if (g_state.browser_mode == BROWSER_MODE_SAFE_JS_OFF) {
+        app_log("GATE6_DOM_DIAG_SKIPPED reason=%s mode=%s",
+                reason,
+                browser_mode_name(g_state.browser_mode));
+        return;
+    }
+
+    if (browser_url_is_remote(g_state.browser_committed_url) &&
+            !browser_remote_dom_probe_enabled()) {
+        app_log("GATE6_DOM_DIAG_REMOTE_SKIPPED reason=%s url=%s enable_with=%s",
+                reason,
+                g_state.browser_committed_url[0] ?
+                g_state.browser_committed_url : "(unknown)",
+                SANDBOX_DOM_PROBE_FILE);
+        return;
+    }
+
+    if (!g_webkit_view || !g_webkit_web_view_run_javascript_fn) {
+        app_log("GATE6_DOM_DIAG_UNAVAILABLE reason=%s view=%p run_javascript=%p",
+                reason,
+                g_webkit_view,
+                (void *)g_webkit_web_view_run_javascript_fn);
+        return;
+    }
+
+    if (g_browser_dom_probe_pending) {
+        app_log("GATE6_DOM_DIAG_SKIPPED reason=%s pending=1", reason);
+        return;
+    }
+
+    snprintf(g_browser_dom_probe_reason, sizeof(g_browser_dom_probe_reason), "%s", reason);
+    g_browser_dom_probe_pending = true;
+    app_log("GATE6_DOM_DIAG_START reason=%s mode=%s url=%s title=%s",
+            g_browser_dom_probe_reason,
+            browser_mode_name(g_state.browser_mode),
+            g_state.browser_committed_url[0] ? g_state.browser_committed_url : "(unknown)",
+            g_state.browser_title[0] ? g_state.browser_title : "(null)");
+    g_webkit_web_view_run_javascript_fn(g_webkit_view,
+            script,
+            NULL,
+            browser_dom_probe_finished_cb,
+            g_browser_dom_probe_reason);
+}
+
+static void browser_probe_dom_progress(app_state_t *state)
+{
+    long long elapsed;
+    long long next_probe_ms;
+    char reason[64];
+
+    if (!state || !state->browser_ready || !state->browser_load_in_progress ||
+            !state->browser_load_committed ||
+            state->browser_mode == BROWSER_MODE_SAFE_JS_OFF ||
+            state->browser_load_started_ms <= 0 ||
+            state->browser_dom_probes >= BROWSER_DOM_PROBE_MAX) {
+        return;
+    }
+
+    elapsed = now_ms() - state->browser_load_started_ms;
+    switch (state->browser_dom_probes) {
+    case 0:
+        next_probe_ms = 5000;
+        break;
+    case 1:
+        next_probe_ms = 15000;
+        break;
+    case 2:
+        next_probe_ms = 30000;
+        break;
+    case 3:
+        next_probe_ms = 60000;
+        break;
+    default:
+        next_probe_ms = 120000;
+        break;
+    }
+
+    if (elapsed < next_probe_ms) {
+        return;
+    }
+    if (g_browser_dom_probe_pending) {
+        app_log("GATE6_DOM_PROGRESS_WAIT pending=1 elapsed_ms=%lld probes=%u",
+                elapsed, state->browser_dom_probes);
+        return;
+    }
+    if (state->browser_last_dom_probe_ms > 0 &&
+            now_ms() - state->browser_last_dom_probe_ms < 2500) {
+        return;
+    }
+
+    state->browser_dom_probes++;
+    state->browser_last_dom_probe_ms = now_ms();
+    snprintf(reason, sizeof(reason), "progress-%u-%lldms",
+            state->browser_dom_probes, elapsed);
+    browser_probe_dom(reason);
+}
+
+static void browser_log_loading_heartbeat(app_state_t *state)
+{
+    long long now;
+    long long elapsed;
+
+    if (!state || !state->browser_ready || !state->browser_load_in_progress ||
+            state->browser_load_started_ms <= 0) {
+        return;
+    }
+
+    now = now_ms();
+    if (state->browser_last_heartbeat_ms > 0 &&
+            now - state->browser_last_heartbeat_ms < 5000) {
+        return;
+    }
+
+    state->browser_last_heartbeat_ms = now;
+    elapsed = now - state->browser_load_started_ms;
+    app_log("GATE6_LOADING_HEARTBEAT elapsed_ms=%lld committed=%d timed_out=%d probes=%u title=%s mode=%s freemem_mb=%lld",
+            elapsed,
+            state->browser_load_committed ? 1 : 0,
+            state->browser_load_timed_out ? 1 : 0,
+            state->browser_dom_probes,
+            state->browser_title[0] ? state->browser_title : "(null)",
+            browser_mode_name(state->browser_mode),
+            device_free_memory_mb());
+}
+
+static void webkit_load_changed_cb(void *web_view, int load_event, void *user_data)
+{
+    (void)user_data;
+    app_log("webkit load-changed view=%p event=%d", web_view, load_event);
+
+    if (g_state.browser_ready && web_view == g_webkit_view) {
+        browser_refresh_title(&g_state);
+        if (load_event == 0) {
+            g_state.browser_load_in_progress = true;
+            g_state.browser_load_timed_out = false;
+            g_state.browser_load_committed = false;
+            g_state.browser_dom_probes = 0;
+            g_state.browser_last_dom_probe_ms = 0;
+            g_state.browser_last_heartbeat_ms = 0;
+            if (g_state.browser_load_started_ms <= 0) {
+                g_state.browser_load_started_ms = now_ms();
+            }
+            set_browser_status(&g_state, "Started %s",
+                    g_state.browser_committed_url[0] ? g_state.browser_committed_url : "(unknown)");
+        } else if (load_event == 2) {
+            g_state.browser_load_committed = true;
+            set_browser_status(&g_state, "Committed");
+            browser_probe_dom("committed");
+        } else if (load_event == 3) {
+            g_state.browser_load_in_progress = false;
+            g_state.browser_load_timed_out = false;
+            g_state.browser_load_committed = true;
+            set_browser_status(&g_state, "Loaded %s",
+                    g_state.browser_title[0] ? g_state.browser_title : "(untitled)");
+            app_log("GATE5_LOAD_FINISHED title=%s url=%s",
+                    g_state.browser_title[0] ? g_state.browser_title : "(untitled)",
+                    g_state.browser_committed_url[0] ? g_state.browser_committed_url : "(unknown)");
+            browser_probe_dom("load-finished");
+        }
+    }
+}
+
+static int webkit_load_failed_cb(void *web_view,
+        int load_event,
+        const char *failing_uri,
+        g_error_compat_t *error,
+        void *user_data)
+{
+    (void)user_data;
+    app_log("webkit load-failed view=%p event=%d uri=%s error_domain=%u error_code=%d message=%s",
+            web_view,
+            load_event,
+            failing_uri ? failing_uri : "(null)",
+            error ? error->domain : 0,
+            error ? error->code : 0,
+            (error && error->message) ? error->message : "(null)");
+    if (g_state.browser_ready && web_view == g_webkit_view) {
+        g_state.browser_load_in_progress = false;
+        set_browser_status(&g_state, "Load failed: %s",
+                (error && error->message) ? error->message : "unknown");
+        app_log("GATE5_LOAD_FAILED uri=%s message=%s",
+                failing_uri ? failing_uri : "(null)",
+                (error && error->message) ? error->message : "(null)");
+    }
+    return 0;
+}
+
+static int webkit_load_failed_with_tls_errors_cb(void *web_view,
+        const char *failing_uri,
+        void *certificate,
+        unsigned int tls_errors,
+        void *user_data)
+{
+    (void)user_data;
+    app_log("webkit load-failed-with-tls-errors view=%p uri=%s certificate=%p tls_errors=0x%x returning_ignore=1",
+            web_view,
+            failing_uri ? failing_uri : "(null)",
+            certificate,
+            tls_errors);
+    if (g_state.browser_ready && web_view == g_webkit_view) {
+        set_browser_status(&g_state, "TLS warning ignored: 0x%x", tls_errors);
+        app_log("GATE5_TLS_WARNING uri=%s tls_errors=0x%x",
+                failing_uri ? failing_uri : "(null)", tls_errors);
+    }
+    return 1;
+}
+
+static void browser_show_timeout_page(app_state_t *state)
+{
+    static const char *html =
+        "<!doctype html>"
+        "<meta charset='utf-8'>"
+        "<title>BB10Browser Load Timeout</title>"
+        "<style>"
+        "html,body{margin:0;background:white;color:#111;font:26px sans-serif;}"
+        "main{padding:32px;}"
+        "h1{font-size:36px;margin:0 0 18px;color:#b00020;}"
+        "p{margin:12px 0;line-height:1.35;}"
+        "</style>"
+        "<main>"
+        "<h1>Page load timed out</h1>"
+        "<p>The WebKit view is visible, but the remote page did not finish loading.</p>"
+        "<p>Press R to retry, or edit the URL from the toolbar.</p>"
+        "</main>";
+
+    if (!g_webkit_view || !g_webkit_web_view_load_html_fn) {
+        return;
+    }
+
+    g_webkit_web_view_load_html_fn(g_webkit_view, html, "about:blank");
+    snprintf(state->browser_title, sizeof(state->browser_title), "BB10Browser Load Timeout");
+    app_log("GATE5_TIMEOUT_PAGE_SHOWN");
+}
+
+static void browser_check_load_timeout(app_state_t *state)
+{
+    long long elapsed;
+
+    if (!state->browser_ready || !state->browser_load_in_progress ||
+            state->browser_load_timed_out || state->browser_load_started_ms <= 0) {
+        return;
+    }
+
+    elapsed = now_ms() - state->browser_load_started_ms;
+    if (elapsed < BROWSER_LOAD_TIMEOUT_MS) {
+        return;
+    }
+
+    state->browser_load_timed_out = true;
+    set_browser_status(state, "Still loading after %ds: %s",
+            BROWSER_LOAD_TIMEOUT_MS / 1000,
+            state->browser_committed_url[0] ? state->browser_committed_url : "(unknown)");
+    app_log("GATE6_LOAD_TIMEOUT_NONDESTRUCTIVE elapsed_ms=%lld url=%s title=%s committed=%d mode=%s",
+            elapsed,
+            state->browser_committed_url[0] ? state->browser_committed_url : "(unknown)",
+            state->browser_title[0] ? state->browser_title : "(null)",
+            state->browser_load_committed ? 1 : 0,
+            browser_mode_name(state->browser_mode));
+    browser_probe_dom("timeout-nondestructive");
+}
+
+static void browser_recover_after_web_process_death(const char *cause)
+{
+    app_state_t *state = &g_state;
+    const char *url = state->browser_committed_url[0] ?
+        state->browser_committed_url : BROWSER_DEFAULT_URL;
+
+    state->browser_load_in_progress = false;
+
+    set_browser_status(state, "WebProcess died (%s)", cause);
+    app_log("WEB_PROCESS_DEAD_FINAL cause=%s url=%s mode=%s freemem_mb=%lld",
+            cause, url, browser_mode_name(state->browser_mode),
+            device_free_memory_mb());
+    if (g_webkit_view && g_webkit_web_view_load_html_fn) {
+        g_webkit_web_view_load_html_fn(g_webkit_view,
+                "<!doctype html><meta charset='utf-8'>"
+                "<title>BB10Browser WebProcess Crash</title>"
+                "<body style='font:26px sans-serif;padding:32px;'>"
+                "<h1 style='color:#b00020;'>Web process crashed</h1>"
+                "<p>JavaScript stayed enabled. "
+                "Press R to retry, or J to change the JavaScript mode manually.</p>",
+                "about:blank");
+    }
+}
+
+static void webkit_web_process_terminated_cb(void *web_view, int reason, void *user_data)
+{
+    const char *reason_name = reason == 0 ? "crashed" :
+        reason == 1 ? "exceeded-memory-limit" :
+        reason == 2 ? "terminated-by-api" : "unknown";
+
+    (void)user_data;
+    app_log("GATE7_WEB_PROCESS_TERMINATED view=%p reason=%d name=%s freemem_mb=%lld",
+            web_view, reason, reason_name, device_free_memory_mb());
+
+    if (g_state.browser_ready && web_view == g_webkit_view) {
+        browser_recover_after_web_process_death(reason_name);
+    }
+}
+
+static void browser_check_memory_guard(app_state_t *state)
+{
+    long long now;
+    long long free_mb;
+    long long log_interval_ms;
+
+    if (!state || !state->browser_ready || state->browser_mem_guard_mb <= 0) {
+        return;
+    }
+
+    now = now_ms();
+    if (state->browser_last_memcheck_ms > 0 &&
+            now - state->browser_last_memcheck_ms < 500) {
+        return;
+    }
+    state->browser_last_memcheck_ms = now;
+
+    free_mb = device_free_memory_mb();
+    if (free_mb < 0) {
+        return;
+    }
+
+    log_interval_ms = state->browser_load_in_progress ? 2000 : 10000;
+    if (state->browser_last_memlog_ms <= 0 ||
+            now - state->browser_last_memlog_ms >= log_interval_ms) {
+        state->browser_last_memlog_ms = now;
+        app_log("GATE7_MEM_WATCH freemem_mb=%lld guard_mb=%d mode=%s loading=%d url=%s",
+                free_mb,
+                state->browser_mem_guard_mb,
+                browser_mode_name(state->browser_mode),
+                state->browser_load_in_progress ? 1 : 0,
+                state->browser_committed_url[0] ? state->browser_committed_url : "(none)");
+    }
+
+    if (free_mb >= state->browser_mem_guard_mb) {
+        return;
+    }
+
+    if (state->browser_last_mem_guard_trip_ms > 0 &&
+            now - state->browser_last_mem_guard_trip_ms < BROWSER_MEM_GUARD_RETRIP_MS) {
+        return;
+    }
+    state->browser_last_mem_guard_trip_ms = now;
+
+    app_log("GATE7_MEM_GUARD_TRIP freemem_mb=%lld guard_mb=%d mode=%s url=%s",
+            free_mb,
+            state->browser_mem_guard_mb,
+            browser_mode_name(state->browser_mode),
+            state->browser_committed_url[0] ? state->browser_committed_url : "(none)");
+
+    if (g_webkit_view && g_webkit_web_view_terminate_web_process_fn) {
+        /* The web-process-terminated callback performs the safe-mode reload. */
+        g_webkit_web_view_terminate_web_process_fn(g_webkit_view);
+        app_log("GATE7_WEB_PROCESS_TERMINATE_REQUESTED");
+    } else {
+        browser_recover_after_web_process_death("memory-guard");
+    }
+}
+
+static void connect_webkit_load_diagnostics(void *view)
+{
+    char error[256];
+
+    if (!view) {
+        return;
+    }
+
+    if (!g_signal_connect_data_fn) {
+        g_gobject_handle = dlopen("libgobject-2.0.so.0", RTLD_NOW | RTLD_GLOBAL);
+        if (!g_gobject_handle) {
+            app_log("gobject dlopen failed error=%s", dlerror());
+            return;
+        }
+
+        if (!resolve_jsc_symbol(g_gobject_handle, "g_signal_connect_data",
+                    (void **)&g_signal_connect_data_fn, error, sizeof(error))) {
+            app_log("gobject symbol failed %s", error);
+            return;
+        }
+        app_log("gobject symbol ok g_signal_connect_data=%p",
+                (void *)g_signal_connect_data_fn);
+    }
+
+    g_signal_connect_data_fn(view,
+            "load-changed",
+            (void *)webkit_load_changed_cb,
+            NULL,
+            NULL,
+            0);
+    g_signal_connect_data_fn(view,
+            "load-failed",
+            (void *)webkit_load_failed_cb,
+            NULL,
+            NULL,
+            0);
+    g_signal_connect_data_fn(view,
+            "load-failed-with-tls-errors",
+            (void *)webkit_load_failed_with_tls_errors_cb,
+            NULL,
+            NULL,
+            0);
+    g_signal_connect_data_fn(view,
+            "web-process-terminated",
+            (void *)webkit_web_process_terminated_cb,
+            NULL,
+            NULL,
+            0);
+    app_log("webkit load diagnostics connected view=%p", view);
+}
+
+static bool wait_for_webkit_title_contains(WebKitWebViewGetTitleFn get_title_fn,
+        void *view,
+        const char *needle,
+        const char *reason,
+        unsigned max_wait_passes,
+        char *out_title,
+        size_t out_title_size,
+        unsigned *out_wait_pass)
+{
+    const char *title = NULL;
+    unsigned wait_pass = 0;
+    bool matched = false;
+
+    if (out_title && out_title_size > 0) {
+        out_title[0] = '\0';
+    }
+
+    for (wait_pass = 0; wait_pass < max_wait_passes; wait_pass++) {
+        pump_glib_main_context(reason, 4);
+        title = get_title_fn(view);
+        if (title && out_title && out_title_size > 0) {
+            snprintf(out_title, out_title_size, "%s", title);
+        }
+        if (title && strstr(title, needle)) {
+            matched = true;
+            break;
+        }
+        usleep(10000);
+    }
+
+    if (out_wait_pass) {
+        *out_wait_pass = wait_pass;
+    }
+
+    app_log("wpe title wait reason=%s wait_pass=%u matched=%d needle=%s title=%s",
+            reason ? reason : "unknown",
+            wait_pass,
+            matched ? 1 : 0,
+            needle ? needle : "(null)",
+            title ? title : "(null)");
+
+    return matched;
+}
+
+static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, void *wpe_handle,
+        WPERendererHostCreateClientFn wpe_renderer_host_create_client_fn,
+        WPERendererBackendEGLCreateFn wpe_renderer_backend_egl_create_fn,
+        WPERendererBackendEGLDestroyFn wpe_renderer_backend_egl_destroy_fn,
+        WPERendererBackendEGLGetNativeDisplayFn wpe_renderer_backend_egl_get_native_display_fn,
+        WPERendererBackendEGLTargetCreateFn wpe_renderer_backend_egl_target_create_fn,
+        WPERendererBackendEGLTargetDestroyFn wpe_renderer_backend_egl_target_destroy_fn,
+        WPERendererBackendEGLTargetInitializeFn wpe_renderer_backend_egl_target_initialize_fn,
+        WPERendererBackendEGLTargetGetNativeWindowFn wpe_renderer_backend_egl_target_get_native_window_fn)
+{
+    static const char *html =
+        "<!doctype html>"
+        "<meta charset='utf-8'>"
+        "<title>BB10Browser Loading</title>"
+        "<style>"
+        "html,body{margin:0;background:white;color:#111;font:26px sans-serif;}"
+        "main{padding:32px;}"
+        "h1{font-size:36px;margin:0 0 16px;color:#111;}"
+        "p{margin:12px 0;line-height:1.35;}"
+        "</style>"
+        "<main>"
+        "<h1>Loading site...</h1>"
+        "<p>The browser view is ready and the requested URL is being loaded.</p>"
+        "</main>";
+    WPEViewBackendCreateWithBackendInterfaceFn wpe_view_backend_create_with_backend_interface_fn = NULL;
+    WPEViewBackendDestroyFn wpe_view_backend_destroy_fn = NULL;
+    WPEViewBackendDispatchSetSizeFn wpe_view_backend_dispatch_set_size_fn = NULL;
+    WPEViewBackendAddActivityStateFn wpe_view_backend_add_activity_state_fn = NULL;
+    WPEViewBackendDispatchPointerEventFn wpe_view_backend_dispatch_pointer_event_fn = NULL;
+    WPEViewBackendDispatchAxisEventFn wpe_view_backend_dispatch_axis_event_fn = NULL;
+    WPEViewBackendDispatchTouchEventFn wpe_view_backend_dispatch_touch_event_fn = NULL;
+    WebKitWebViewBackendNewFn webkit_web_view_backend_new_fn = NULL;
+    WebKitWebContextNewFn webkit_web_context_new_fn = NULL;
+    WebKitWebContextNewFn webkit_web_context_new_ephemeral_fn = NULL;
+    WebKitWebContextSetTLSErrorsPolicyFn webkit_web_context_set_tls_errors_policy_fn = NULL;
+    WebKitWebViewNewWithContextFn webkit_web_view_new_with_context_fn = NULL;
+    WebKitWebViewLoadHTMLFn webkit_web_view_load_html_fn = NULL;
+    WebKitWebViewLoadURIFn webkit_web_view_load_uri_fn = NULL;
+    WebKitWebViewGetTitleFn webkit_web_view_get_title_fn = NULL;
+    char local_title[128];
+    char reset_title[128];
+    char http_title[128];
+    char https_title[128];
+    char error[256];
+    unsigned wait_pass = 0;
+    uint32_t activity_state = WPE_VIEW_ACTIVITY_STATE_VISIBLE |
+        WPE_VIEW_ACTIVITY_STATE_FOCUSED |
+        WPE_VIEW_ACTIVITY_STATE_IN_WINDOW;
+
+    app_log("wpe local html smoke start");
+
+#define LOAD_LOCAL_WPE_SYMBOL(field, fn_type, exported_name) \
+    do { \
+        void *symbol = NULL; \
+        if (!resolve_jsc_symbol(wpe_handle, exported_name, &symbol, error, sizeof(error))) { \
+            set_wpe_status(state, false, "WPE_HTML_FAIL %s", error); \
+            return false; \
+        } \
+        field = (fn_type)symbol; \
+        app_log("libwpe symbol ok %s=%p", exported_name, symbol); \
+    } while (0)
+
+#define LOAD_LOCAL_WEBKIT_SYMBOL(field, fn_type, exported_name) \
+    do { \
+        void *symbol = NULL; \
+        if (!resolve_jsc_symbol(webkit_handle, exported_name, &symbol, error, sizeof(error))) { \
+            set_wpe_status(state, false, "WPE_HTML_FAIL %s", error); \
+            return false; \
+        } \
+        field = (fn_type)symbol; \
+        app_log("webkit symbol ok %s=%p", exported_name, symbol); \
+    } while (0)
+
+    LOAD_LOCAL_WPE_SYMBOL(wpe_view_backend_create_with_backend_interface_fn,
+            WPEViewBackendCreateWithBackendInterfaceFn,
+            "wpe_view_backend_create_with_backend_interface");
+    LOAD_LOCAL_WPE_SYMBOL(wpe_view_backend_destroy_fn,
+            WPEViewBackendDestroyFn,
+            "wpe_view_backend_destroy");
+    LOAD_LOCAL_WPE_SYMBOL(wpe_view_backend_dispatch_set_size_fn,
+            WPEViewBackendDispatchSetSizeFn,
+            "wpe_view_backend_dispatch_set_size");
+    LOAD_LOCAL_WPE_SYMBOL(wpe_view_backend_add_activity_state_fn,
+            WPEViewBackendAddActivityStateFn,
+            "wpe_view_backend_add_activity_state");
+    LOAD_LOCAL_WPE_SYMBOL(wpe_view_backend_dispatch_pointer_event_fn,
+            WPEViewBackendDispatchPointerEventFn,
+            "wpe_view_backend_dispatch_pointer_event");
+    LOAD_LOCAL_WPE_SYMBOL(wpe_view_backend_dispatch_axis_event_fn,
+            WPEViewBackendDispatchAxisEventFn,
+            "wpe_view_backend_dispatch_axis_event");
+    LOAD_LOCAL_WPE_SYMBOL(wpe_view_backend_dispatch_touch_event_fn,
+            WPEViewBackendDispatchTouchEventFn,
+            "wpe_view_backend_dispatch_touch_event");
+
+    LOAD_LOCAL_WEBKIT_SYMBOL(webkit_web_view_backend_new_fn,
+            WebKitWebViewBackendNewFn,
+            "webkit_web_view_backend_new");
+    LOAD_LOCAL_WEBKIT_SYMBOL(webkit_web_context_new_fn,
+            WebKitWebContextNewFn,
+            "webkit_web_context_new");
+    if (resolve_jsc_symbol(webkit_handle, "webkit_web_context_new_ephemeral",
+                (void **)&webkit_web_context_new_ephemeral_fn, error, sizeof(error))) {
+        app_log("webkit symbol ok webkit_web_context_new_ephemeral=%p",
+                (void *)webkit_web_context_new_ephemeral_fn);
+    } else {
+        app_log("webkit optional symbol missing %s", error);
+    }
+    if (resolve_jsc_symbol(webkit_handle, "webkit_web_context_set_tls_errors_policy",
+                (void **)&webkit_web_context_set_tls_errors_policy_fn, error, sizeof(error))) {
+        app_log("webkit symbol ok webkit_web_context_set_tls_errors_policy=%p",
+                (void *)webkit_web_context_set_tls_errors_policy_fn);
+    } else {
+        app_log("webkit optional symbol missing %s", error);
+    }
+    LOAD_LOCAL_WEBKIT_SYMBOL(webkit_web_view_new_with_context_fn,
+            WebKitWebViewNewWithContextFn,
+            "webkit_web_view_new_with_context");
+    LOAD_LOCAL_WEBKIT_SYMBOL(webkit_web_view_load_html_fn,
+            WebKitWebViewLoadHTMLFn,
+            "webkit_web_view_load_html");
+    LOAD_LOCAL_WEBKIT_SYMBOL(webkit_web_view_load_uri_fn,
+            WebKitWebViewLoadURIFn,
+            "webkit_web_view_load_uri");
+    LOAD_LOCAL_WEBKIT_SYMBOL(webkit_web_view_get_title_fn,
+            WebKitWebViewGetTitleFn,
+            "webkit_web_view_get_title");
+
+#undef LOAD_LOCAL_WEBKIT_SYMBOL
+#undef LOAD_LOCAL_WPE_SYMBOL
+
+    g_wpe_view_backend_dispatch_set_size_fn = wpe_view_backend_dispatch_set_size_fn;
+    g_wpe_view_backend_dispatch_pointer_event_fn = wpe_view_backend_dispatch_pointer_event_fn;
+    g_wpe_view_backend_dispatch_axis_event_fn = wpe_view_backend_dispatch_axis_event_fn;
+    g_wpe_view_backend_dispatch_touch_event_fn = wpe_view_backend_dispatch_touch_event_fn;
+    g_webkit_web_view_load_html_fn = webkit_web_view_load_html_fn;
+    g_webkit_web_view_load_uri_fn = webkit_web_view_load_uri_fn;
+    g_webkit_web_view_get_title_fn = webkit_web_view_get_title_fn;
+
+#define LOAD_OPTIONAL_WEBKIT_SYMBOL(field, fn_type, exported_name) \
+    do { \
+        void *symbol = NULL; \
+        if (resolve_jsc_symbol(webkit_handle, exported_name, &symbol, error, sizeof(error))) { \
+            field = (fn_type)symbol; \
+            app_log("webkit optional symbol ok %s=%p", exported_name, symbol); \
+        } else { \
+            field = NULL; \
+            app_log("webkit optional symbol missing %s", error); \
+        } \
+    } while (0)
+
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_reload_fn,
+            WebKitWebViewReloadFn,
+            "webkit_web_view_reload");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_go_back_fn,
+            WebKitWebViewGoBackFn,
+            "webkit_web_view_go_back");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_go_forward_fn,
+            WebKitWebViewGoForwardFn,
+            "webkit_web_view_go_forward");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_can_go_back_fn,
+            WebKitWebViewCanGoBackFn,
+            "webkit_web_view_can_go_back");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_can_go_forward_fn,
+            WebKitWebViewCanGoForwardFn,
+            "webkit_web_view_can_go_forward");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_get_settings_fn,
+            WebKitWebViewGetSettingsFn,
+            "webkit_web_view_get_settings");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_settings_set_user_agent_fn,
+            WebKitSettingsSetUserAgentFn,
+            "webkit_settings_set_user_agent");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_settings_set_enable_javascript_fn,
+            WebKitSettingsSetBoolFn,
+            "webkit_settings_set_enable_javascript");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_settings_set_javascript_can_open_windows_automatically_fn,
+            WebKitSettingsSetBoolFn,
+            "webkit_settings_set_javascript_can_open_windows_automatically");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_settings_set_enable_webgl_fn,
+            WebKitSettingsSetBoolFn,
+            "webkit_settings_set_enable_webgl");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_settings_set_enable_webaudio_fn,
+            WebKitSettingsSetBoolFn,
+            "webkit_settings_set_enable_webaudio");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_settings_set_enable_media_stream_fn,
+            WebKitSettingsSetBoolFn,
+            "webkit_settings_set_enable_media_stream");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_settings_set_enable_mediasource_fn,
+            WebKitSettingsSetBoolFn,
+            "webkit_settings_set_enable_mediasource");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_settings_set_enable_accelerated_2d_canvas_fn,
+            WebKitSettingsSetBoolFn,
+            "webkit_settings_set_enable_accelerated_2d_canvas");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_settings_set_enable_html5_database_fn,
+            WebKitSettingsSetBoolFn,
+            "webkit_settings_set_enable_html5_database");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_settings_set_enable_html5_local_storage_fn,
+            WebKitSettingsSetBoolFn,
+            "webkit_settings_set_enable_html5_local_storage");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_settings_set_enable_offline_web_application_cache_fn,
+            WebKitSettingsSetBoolFn,
+            "webkit_settings_set_enable_offline_web_application_cache");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_settings_set_enable_page_cache_fn,
+            WebKitSettingsSetBoolFn,
+            "webkit_settings_set_enable_page_cache");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_settings_set_enable_developer_extras_fn,
+            WebKitSettingsSetBoolFn,
+            "webkit_settings_set_enable_developer_extras");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_settings_set_enable_write_console_messages_to_stdout_fn,
+            WebKitSettingsSetBoolFn,
+            "webkit_settings_set_enable_write_console_messages_to_stdout");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_context_set_cache_model_fn,
+            WebKitWebContextSetCacheModelFn,
+            "webkit_web_context_set_cache_model");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_terminate_web_process_fn,
+            WebKitWebViewTerminateWebProcessFn,
+            "webkit_web_view_terminate_web_process");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_run_javascript_fn,
+            WebKitWebViewRunJavascriptFn,
+            "webkit_web_view_run_javascript");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_run_javascript_finish_fn,
+            WebKitWebViewRunJavascriptFinishFn,
+            "webkit_web_view_run_javascript_finish");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_javascript_result_get_js_value_fn,
+            WebKitJavascriptResultGetJSValueFn,
+            "webkit_javascript_result_get_js_value");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_javascript_result_unref_fn,
+            WebKitJavascriptResultUnrefFn,
+            "webkit_javascript_result_unref");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_jsc_value_to_string_fn,
+            JSCValueToStringFn,
+            "jsc_value_to_string");
+
+#undef LOAD_OPTIONAL_WEBKIT_SYMBOL
+
+    ensure_glib_iteration_symbol();
+    g_wpe_renderer_host_create_client_fn = wpe_renderer_host_create_client_fn;
+    g_wpe_renderer_backend_egl_create_fn = wpe_renderer_backend_egl_create_fn;
+    g_wpe_renderer_backend_egl_destroy_fn = wpe_renderer_backend_egl_destroy_fn;
+    g_wpe_renderer_backend_egl_get_native_display_fn = wpe_renderer_backend_egl_get_native_display_fn;
+    g_wpe_renderer_backend_egl_target_create_fn = wpe_renderer_backend_egl_target_create_fn;
+    g_wpe_renderer_backend_egl_target_destroy_fn = wpe_renderer_backend_egl_target_destroy_fn;
+    g_wpe_renderer_backend_egl_target_initialize_fn = wpe_renderer_backend_egl_target_initialize_fn;
+    g_wpe_renderer_backend_egl_target_get_native_window_fn = wpe_renderer_backend_egl_target_get_native_window_fn;
+
+    state->browser_profile = 0;
+    state->browser_view_width = browser_profile_size(0);
+    state->browser_view_height = browser_profile_height(0);
+    g_wpe_html_smoke.renderer_fd = -1;
+    g_wpe_html_smoke.width = (uint32_t)state->browser_view_width;
+    g_wpe_html_smoke.height = (uint32_t)state->browser_view_height;
+    app_log("wpe html renderer host client deferred");
+
+    g_wpe_view_backend = wpe_view_backend_create_with_backend_interface_fn(
+            &g_bb10_wpe_view_backend_interface, &g_wpe_html_smoke);
+    if (!g_wpe_view_backend) {
+        close(g_wpe_html_smoke.renderer_fd);
+        g_wpe_html_smoke.renderer_fd = -1;
+        set_wpe_status(state, false, "WPE_HTML_FAIL wpe_view_backend_create returned NULL");
+        return false;
+    }
+    app_log("wpe html view backend=%p", g_wpe_view_backend);
+
+    wpe_view_backend_dispatch_set_size_fn(g_wpe_view_backend,
+            (uint32_t)state->browser_view_width,
+            (uint32_t)state->browser_view_height);
+    wpe_view_backend_add_activity_state_fn(g_wpe_view_backend, activity_state);
+    app_log("wpe html activity set flags=%u", activity_state);
+
+    g_webkit_view_backend = webkit_web_view_backend_new_fn(g_wpe_view_backend, NULL, NULL);
+    if (!g_webkit_view_backend) {
+        wpe_view_backend_destroy_fn(g_wpe_view_backend);
+        g_wpe_view_backend = NULL;
+        close(g_wpe_html_smoke.renderer_fd);
+        g_wpe_html_smoke.renderer_fd = -1;
+        set_wpe_status(state, false, "WPE_HTML_FAIL webkit_web_view_backend_new returned NULL");
+        return false;
+    }
+    app_log("wpe html webkit backend=%p", g_webkit_view_backend);
+
+    app_log("wpe html context create call mode=default optional_ephemeral=%p",
+            (void *)webkit_web_context_new_ephemeral_fn);
+    {
+        /* Cap the WebProcess so a heavy page kills only the web process
+         * instead of exhausting system memory and rebooting the device. */
+        WebKitMemoryPressureSettingsNewFn mps_new_fn = NULL;
+        WebKitMemoryPressureSettingsSetMemoryLimitFn mps_set_limit_fn = NULL;
+        WebKitWebContextGetTypeFn context_get_type_fn = NULL;
+        GObjectNewFn gobject_new_fn = NULL;
+
+        if (!g_gobject_handle) {
+            g_gobject_handle = dlopen("libgobject-2.0.so.0", RTLD_NOW | RTLD_GLOBAL);
+        }
+        if (resolve_jsc_symbol(webkit_handle, "webkit_memory_pressure_settings_new",
+                    (void **)&mps_new_fn, error, sizeof(error)) &&
+                resolve_jsc_symbol(webkit_handle, "webkit_memory_pressure_settings_set_memory_limit",
+                    (void **)&mps_set_limit_fn, error, sizeof(error)) &&
+                resolve_jsc_symbol(webkit_handle, "webkit_web_context_get_type",
+                    (void **)&context_get_type_fn, error, sizeof(error)) &&
+                g_gobject_handle &&
+                resolve_jsc_symbol(g_gobject_handle, "g_object_new",
+                    (void **)&gobject_new_fn, error, sizeof(error))) {
+            void *pressure_settings = mps_new_fn();
+
+            if (pressure_settings) {
+                mps_set_limit_fn(pressure_settings, BROWSER_WEBPROC_MEM_LIMIT_MB);
+                g_webkit_context = gobject_new_fn(context_get_type_fn(),
+                        "memory-pressure-settings", pressure_settings, NULL);
+                app_log("GATE7_MEMPRESSURE_CONTEXT limit_mb=%d context=%p",
+                        BROWSER_WEBPROC_MEM_LIMIT_MB, g_webkit_context);
+            } else {
+                app_log("GATE7_MEMPRESSURE_UNAVAILABLE reason=settings-new-null");
+            }
+        } else {
+            app_log("GATE7_MEMPRESSURE_UNAVAILABLE reason=%s", error);
+        }
+    }
+    if (!g_webkit_context) {
+        g_webkit_context = webkit_web_context_new_fn();
+    }
+    if (!g_webkit_context) {
+        set_wpe_status(state, false, "WPE_HTML_FAIL webkit_web_context_new returned NULL");
+        return false;
+    }
+    app_log("wpe html context=%p", g_webkit_context);
+    if (g_webkit_web_context_set_cache_model_fn) {
+        g_webkit_web_context_set_cache_model_fn(g_webkit_context, 1);
+        app_log("GATE6_CACHE_MODEL_SET model=1 web-browser-compat");
+    } else {
+        app_log("GATE5_CACHE_MODEL_UNAVAILABLE");
+    }
+    if (webkit_web_context_set_tls_errors_policy_fn) {
+        webkit_web_context_set_tls_errors_policy_fn(g_webkit_context, 0);
+        app_log("wpe html tls errors policy set to ignore value=0");
+    }
+
+    app_log("wpe html view create call backend=%p context=%p", g_webkit_view_backend, g_webkit_context);
+    g_webkit_view = webkit_web_view_new_with_context_fn(g_webkit_view_backend, g_webkit_context);
+    if (!g_webkit_view) {
+        set_wpe_status(state, false, "WPE_HTML_FAIL webkit_web_view_new_with_context returned NULL");
+        return false;
+    }
+    app_log("wpe html view=%p", g_webkit_view);
+    browser_apply_mobile_user_agent();
+    connect_webkit_load_diagnostics(g_webkit_view);
+
+    webkit_web_view_load_html_fn(g_webkit_view, html, "about:blank");
+    app_log("wpe startup placeholder load_html called");
+
+    if (wait_for_webkit_title_contains(webkit_web_view_get_title_fn,
+                g_webkit_view,
+                "BB10Browser Loading",
+                "startup-placeholder",
+                120,
+                local_title,
+                sizeof(local_title),
+                &wait_pass)) {
+        app_log("GATE6_STARTUP_PLACEHOLDER_LOADED wait_pass=%u title=%s viewport=%dx%d",
+                wait_pass,
+                local_title[0] ? local_title : "(null)",
+                state->browser_view_width,
+                state->browser_view_height);
+    } else {
+        app_log("GATE6_STARTUP_PLACEHOLDER_PENDING wait_pass=%u title=%s viewport=%dx%d",
+                wait_pass,
+                local_title[0] ? local_title : "(null)",
+                state->browser_view_width,
+                state->browser_view_height);
+    }
+    browser_pump_briefly("gate6-startup-placeholder", 2);
+
+    state->gate = PORT_GATE_WPE;
+    set_wpe_status(state, true, "WPE_HTML_OK view=%p renderer_fd=%d",
+            g_webkit_view, g_wpe_html_smoke.renderer_fd);
+    app_log("WPE_HTML_OK view=%p context=%p renderer_fd=%d",
+            g_webkit_view, g_webkit_context, g_wpe_html_smoke.renderer_fd);
+
+    state->gate = PORT_GATE_NETWORK;
+    set_wpe_status(state, true, "WPE_NETWORK_SKIPPED product startup");
+    app_log("WPE_NETWORK_SKIPPED product_startup=1");
+    return true;
+
+    webkit_web_view_load_html_fn(g_webkit_view,
+            "<!doctype html><meta charset='utf-8'><title>BB10 WPE RESET HTTP</title>",
+            "about:blank");
+    wait_for_webkit_title_contains(webkit_web_view_get_title_fn,
+            g_webkit_view,
+            "BB10 WPE RESET HTTP",
+            "pre-http-reset",
+            300,
+            reset_title,
+            sizeof(reset_title),
+            &wait_pass);
+
+    app_log("WPE_HTTP_START uri=http://example.com/");
+    webkit_web_view_load_uri_fn(g_webkit_view, "http://example.com/");
+    if (!wait_for_webkit_title_contains(webkit_web_view_get_title_fn,
+                g_webkit_view,
+                "Example Domain",
+                "post-load-http",
+                1800,
+                http_title,
+                sizeof(http_title),
+                &wait_pass)) {
+        set_wpe_status(state, false, "WPE_HTTP_FAIL title=%s",
+                http_title[0] ? http_title : "(null)");
+        copy_shared_debug_tail_to_path(SANDBOX_DEBUG_LOG_FILE);
+        copy_shared_debug_tail_to_path(CWD_DEBUG_LOG_FILE);
+        return false;
+    }
+    app_log("WPE_HTTP_OK wait_pass=%u title=%s", wait_pass, http_title);
+
+    webkit_web_view_load_html_fn(g_webkit_view,
+            "<!doctype html><meta charset='utf-8'><title>BB10 WPE RESET HTTPS</title>",
+            "about:blank");
+    wait_for_webkit_title_contains(webkit_web_view_get_title_fn,
+            g_webkit_view,
+            "BB10 WPE RESET HTTPS",
+            "pre-https-reset",
+            300,
+            reset_title,
+            sizeof(reset_title),
+            &wait_pass);
+
+    app_log("WPE_HTTPS_START uri=https://example.com/");
+    webkit_web_view_load_uri_fn(g_webkit_view, "https://example.com/");
+    if (!wait_for_webkit_title_contains(webkit_web_view_get_title_fn,
+                g_webkit_view,
+                "Example Domain",
+                "post-load-https",
+                2400,
+                https_title,
+                sizeof(https_title),
+                &wait_pass)) {
+        set_wpe_status(state, false, "WPE_HTTPS_FAIL title=%s",
+                https_title[0] ? https_title : "(null)");
+        copy_shared_debug_tail_to_path(SANDBOX_DEBUG_LOG_FILE);
+        copy_shared_debug_tail_to_path(CWD_DEBUG_LOG_FILE);
+        return false;
+    }
+
+    app_log("WPE_HTTPS_OK wait_pass=%u title=%s", wait_pass, https_title);
+    set_wpe_status(state, true, "WPE_NETWORK_OK http_title=%s https_title=%s",
+            http_title[0] ? http_title : "(null)",
+            https_title[0] ? https_title : "(null)");
+    app_log("WPE_NETWORK_OK http_title=%s https_title=%s", http_title, https_title);
+    return true;
 }
 
 static void run_jsc_runtime_smoke(app_state_t *state)
@@ -397,6 +3091,201 @@ static void run_jsc_runtime_smoke(app_state_t *state)
     app_log("jsc smoke end ok=%d", state->jsc_smoke_ok ? 1 : 0);
 }
 
+static void run_wpe_loader_smoke(app_state_t *state)
+{
+    static const char *library_candidates[] = {
+        "libWPEWebKit-1.0.so.3",
+        "lib/libWPEWebKit-1.0.so.3",
+        "app/native/lib/libWPEWebKit-1.0.so.3"
+    };
+    static const char *wpe_core_candidates[] = {
+        "libwpe-1.0.so.1",
+        "lib/libwpe-1.0.so.1",
+        "app/native/lib/libwpe-1.0.so.1"
+    };
+    static const char *required_symbols[] = {
+        "webkit_web_context_new",
+        "webkit_web_view_new",
+        "webkit_web_view_new_with_context",
+        "webkit_form_submission_step_get_type"
+    };
+
+    void *handle = NULL;
+    void *core_handle = NULL;
+    void *backend = NULL;
+    void *target = NULL;
+    const char *last_error = NULL;
+    const char *loaded_backend = NULL;
+    char error[256];
+    int renderer_fd = -1;
+    size_t i;
+    WPELoaderInitFn wpe_loader_init_fn = NULL;
+    WPELoaderGetLoadedImplementationLibraryNameFn wpe_loader_get_loaded_fn = NULL;
+    WPERendererHostCreateClientFn wpe_renderer_host_create_client_fn = NULL;
+    WPERendererBackendEGLCreateFn wpe_renderer_backend_egl_create_fn = NULL;
+    WPERendererBackendEGLDestroyFn wpe_renderer_backend_egl_destroy_fn = NULL;
+    WPERendererBackendEGLGetNativeDisplayFn wpe_renderer_backend_egl_get_native_display_fn = NULL;
+    WPERendererBackendEGLTargetCreateFn wpe_renderer_backend_egl_target_create_fn = NULL;
+    WPERendererBackendEGLTargetDestroyFn wpe_renderer_backend_egl_target_destroy_fn = NULL;
+    WPERendererBackendEGLTargetInitializeFn wpe_renderer_backend_egl_target_initialize_fn = NULL;
+    WPERendererBackendEGLTargetGetNativeWindowFn wpe_renderer_backend_egl_target_get_native_window_fn = NULL;
+
+    app_log("wpe load smoke start");
+    set_wpe_status(state, false, "starting");
+
+    for (i = 0; i < sizeof(library_candidates) / sizeof(library_candidates[0]); i++) {
+        app_log("wpe dlopen candidate=%s", library_candidates[i]);
+        handle = dlopen(library_candidates[i], RTLD_NOW | RTLD_GLOBAL);
+        if (handle) {
+            app_log("wpe dlopen ok candidate=%s", library_candidates[i]);
+            break;
+        }
+
+        last_error = dlerror();
+        app_log("wpe dlopen failed candidate=%s error=%s",
+                library_candidates[i], last_error ? last_error : "unknown");
+    }
+
+    if (!handle) {
+        set_wpe_status(state, false, "dlopen failed: %s", last_error ? last_error : "unknown");
+        return;
+    }
+
+    for (i = 0; i < sizeof(required_symbols) / sizeof(required_symbols[0]); i++) {
+        void *symbol = NULL;
+
+        if (!resolve_jsc_symbol(handle, required_symbols[i], &symbol, error, sizeof(error))) {
+            set_wpe_status(state, false, "%s", error);
+            dlclose(handle);
+            return;
+        }
+
+        app_log("wpe symbol ok %s=%p", required_symbols[i], symbol);
+    }
+
+    for (i = 0; i < sizeof(wpe_core_candidates) / sizeof(wpe_core_candidates[0]); i++) {
+        app_log("libwpe dlopen candidate=%s", wpe_core_candidates[i]);
+        core_handle = dlopen(wpe_core_candidates[i], RTLD_NOW | RTLD_GLOBAL);
+        if (core_handle) {
+            app_log("libwpe dlopen ok candidate=%s", wpe_core_candidates[i]);
+            break;
+        }
+
+        last_error = dlerror();
+        app_log("libwpe dlopen failed candidate=%s error=%s",
+                wpe_core_candidates[i], last_error ? last_error : "unknown");
+    }
+
+    if (!core_handle) {
+        set_wpe_status(state, false, "libwpe dlopen failed: %s", last_error ? last_error : "unknown");
+        dlclose(handle);
+        return;
+    }
+
+#define LOAD_WPE_SYMBOL(field, fn_type, exported_name) \
+    do { \
+        void *symbol = NULL; \
+        if (!resolve_jsc_symbol(core_handle, exported_name, &symbol, error, sizeof(error))) { \
+            set_wpe_status(state, false, "%s", error); \
+            dlclose(core_handle); \
+            dlclose(handle); \
+            return; \
+        } \
+        field = (fn_type)symbol; \
+        app_log("libwpe symbol ok %s=%p", exported_name, symbol); \
+    } while (0)
+
+    LOAD_WPE_SYMBOL(wpe_loader_init_fn, WPELoaderInitFn, "wpe_loader_init");
+    LOAD_WPE_SYMBOL(wpe_loader_get_loaded_fn, WPELoaderGetLoadedImplementationLibraryNameFn,
+            "wpe_loader_get_loaded_implementation_library_name");
+    LOAD_WPE_SYMBOL(wpe_renderer_host_create_client_fn, WPERendererHostCreateClientFn,
+            "wpe_renderer_host_create_client");
+    LOAD_WPE_SYMBOL(wpe_renderer_backend_egl_create_fn, WPERendererBackendEGLCreateFn,
+            "wpe_renderer_backend_egl_create");
+    LOAD_WPE_SYMBOL(wpe_renderer_backend_egl_destroy_fn, WPERendererBackendEGLDestroyFn,
+            "wpe_renderer_backend_egl_destroy");
+    LOAD_WPE_SYMBOL(wpe_renderer_backend_egl_get_native_display_fn, WPERendererBackendEGLGetNativeDisplayFn,
+            "wpe_renderer_backend_egl_get_native_display");
+    LOAD_WPE_SYMBOL(wpe_renderer_backend_egl_target_create_fn, WPERendererBackendEGLTargetCreateFn,
+            "wpe_renderer_backend_egl_target_create");
+    LOAD_WPE_SYMBOL(wpe_renderer_backend_egl_target_destroy_fn, WPERendererBackendEGLTargetDestroyFn,
+            "wpe_renderer_backend_egl_target_destroy");
+    LOAD_WPE_SYMBOL(wpe_renderer_backend_egl_target_initialize_fn, WPERendererBackendEGLTargetInitializeFn,
+            "wpe_renderer_backend_egl_target_initialize");
+    LOAD_WPE_SYMBOL(wpe_renderer_backend_egl_target_get_native_window_fn, WPERendererBackendEGLTargetGetNativeWindowFn,
+            "wpe_renderer_backend_egl_target_get_native_window");
+
+#undef LOAD_WPE_SYMBOL
+
+    if (!wpe_loader_init_fn("libWPEBackend-bb10.so")) {
+        set_wpe_status(state, false, "wpe_loader_init(libWPEBackend-bb10.so) failed");
+        dlclose(core_handle);
+        dlclose(handle);
+        return;
+    }
+
+    loaded_backend = wpe_loader_get_loaded_fn();
+    app_log("wpe loader initialized backend=%s", loaded_backend ? loaded_backend : "unknown");
+
+    renderer_fd = wpe_renderer_host_create_client_fn();
+    if (renderer_fd < 0) {
+        set_wpe_status(state, false, "wpe_renderer_host_create_client failed");
+        dlclose(core_handle);
+        dlclose(handle);
+        return;
+    }
+    app_log("wpe renderer host client fd=%d", renderer_fd);
+
+    backend = wpe_renderer_backend_egl_create_fn(renderer_fd);
+    target = wpe_renderer_backend_egl_target_create_fn(renderer_fd);
+    if (!backend || !target) {
+        set_wpe_status(state, false, "backend object create failed backend=%p target=%p", backend, target);
+        if (target) {
+            wpe_renderer_backend_egl_target_destroy_fn(target);
+        }
+        if (backend) {
+            wpe_renderer_backend_egl_destroy_fn(backend);
+        }
+        close(renderer_fd);
+        dlclose(core_handle);
+        dlclose(handle);
+        return;
+    }
+
+    wpe_renderer_backend_egl_target_initialize_fn(target, backend,
+            (uint32_t)BROWSER_DEFAULT_VIEW_WIDTH,
+            (uint32_t)BROWSER_DEFAULT_VIEW_HEIGHT);
+    app_log("wpe backend egl display=%p window=%p",
+            (void *)wpe_renderer_backend_egl_get_native_display_fn(backend),
+            (void *)wpe_renderer_backend_egl_target_get_native_window_fn(target));
+
+    wpe_renderer_backend_egl_target_destroy_fn(target);
+    wpe_renderer_backend_egl_destroy_fn(backend);
+    close(renderer_fd);
+
+    set_wpe_status(state, true, "WPE_LOAD_OK symbols=%u backend=%s fd=%d",
+            (unsigned)(sizeof(required_symbols) / sizeof(required_symbols[0])),
+            loaded_backend ? loaded_backend : "unknown", renderer_fd);
+    g_wpe_library_handle = handle;
+    g_wpe_core_handle = core_handle;
+    app_log("wpe dlopen handle retained=%p", g_wpe_library_handle);
+    app_log("libwpe dlopen handle retained=%p", g_wpe_core_handle);
+
+    if (state->wpe_smoke_ok) {
+        run_wpe_local_html_smoke(state, handle, core_handle,
+                wpe_renderer_host_create_client_fn,
+                wpe_renderer_backend_egl_create_fn,
+                wpe_renderer_backend_egl_destroy_fn,
+                wpe_renderer_backend_egl_get_native_display_fn,
+                wpe_renderer_backend_egl_target_create_fn,
+                wpe_renderer_backend_egl_target_destroy_fn,
+                wpe_renderer_backend_egl_target_initialize_fn,
+                wpe_renderer_backend_egl_target_get_native_window_fn);
+    }
+
+    app_log("wpe load smoke end ok=%d", state->wpe_smoke_ok ? 1 : 0);
+}
+
 static void query_surface_size(app_state_t *state)
 {
     EGLint width = 0;
@@ -409,6 +3298,30 @@ static void query_surface_size(app_state_t *state)
     state->screen_height = height;
 }
 
+static void configure_native_overlay_window(void)
+{
+    screen_window_t window = bbutil_screen_window();
+    int zorder = 1;
+    int visible = 1;
+
+    if (!window) {
+        app_log("GATE6_NATIVE_OVERLAY no bbutil window");
+        return;
+    }
+
+    if (screen_set_window_property_iv(window, SCREEN_PROPERTY_ZORDER, &zorder) != 0) {
+        app_log("GATE6_NATIVE_OVERLAY_ZORDER_FAIL errno=%d %s", errno, strerror(errno));
+    } else {
+        app_log("GATE6_NATIVE_OVERLAY_ZORDER zorder=%d", zorder);
+    }
+
+    if (screen_set_window_property_iv(window, SCREEN_PROPERTY_VISIBLE, &visible) != 0) {
+        app_log("GATE6_NATIVE_OVERLAY_VISIBLE_FAIL errno=%d %s", errno, strerror(errno));
+    } else {
+        app_log("GATE6_NATIVE_OVERLAY_VISIBLE visible=%d", visible);
+    }
+}
+
 static void draw_line(const char *text, int x, int y, float r, float g, float b)
 {
     if (g_font) {
@@ -418,41 +3331,79 @@ static void draw_line(const char *text, int x, int y, float r, float g, float b)
 
 static void render_status(const app_state_t *state)
 {
-    char line[160];
+    char line[256];
 
     glViewport(0, 0, state->screen_width, state->screen_height);
-    glClearColor(0.055f, 0.07f, 0.09f, 1.0f);
+
+    if (state->browser_ready) {
+        int toolbar_y = state->screen_height - BROWSER_TOOLBAR_HEIGHT;
+
+        if (toolbar_y < 0) {
+            toolbar_y = 0;
+        }
+
+        glDisable(GL_SCISSOR_TEST);
+        glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(0, toolbar_y, state->screen_width, BROWSER_TOOLBAR_HEIGHT);
+        glClearColor(0.03f, 0.04f, 0.05f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glDisable(GL_SCISSOR_TEST);
+
+        snprintf(line, sizeof(line), "%s %s P%dx%d %s",
+                state->url_editing ? "EDIT" : "BB10Browser",
+                browser_mode_name(state->browser_mode),
+                state->browser_view_width,
+                state->browser_view_height,
+                state->browser_status[0] ? state->browser_status : "Ready");
+        draw_line(line, 12, state->screen_height - 26, 0.62f, 0.92f, 1.0f);
+
+        snprintf(line, sizeof(line), "[B] [F] [R] %s%s",
+                state->url_editing ? ">" : "",
+                state->browser_url[0] ? state->browser_url : BROWSER_DEFAULT_URL);
+        draw_line(line, 12, state->screen_height - 62, 0.94f, 0.98f, 1.0f);
+
+        bbutil_swap();
+        return;
+    }
+
+    glClearColor(0.055f, 0.07f, 0.09f, state->browser_ready ? 0.72f : 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
 
     draw_line(APP_NAME " " APP_VERSION, 28, state->screen_height - 52, 0.55f, 0.9f, 1.0f);
-    draw_line("Core Native + Screen + EGL + GLES2", 28, state->screen_height - 92, 0.92f, 0.94f, 0.96f);
-    draw_line("WPE/JSC first gate: keep native shell small and measurable.", 28, state->screen_height - 132, 0.78f, 0.84f, 0.9f);
+    draw_line("Core Native + WPE WebKit", 28, state->screen_height - 92, 0.92f, 0.94f, 0.96f);
 
     snprintf(line, sizeof(line), "Gate: %s%s", gate_name(state->gate),
             state->jsc_smoke_ok ? " passed" : "");
-    draw_line(line, 28, state->screen_height - 196, 0.75f, 1.0f, 0.68f);
+    draw_line(line, 28, state->screen_height - 140, 0.75f, 1.0f, 0.68f);
 
     snprintf(line, sizeof(line), "JSC: %s", state->jsc_status[0] ? state->jsc_status : "not run");
-    draw_line(line, 28, state->screen_height - 236,
+    draw_line(line, 28, state->screen_height - 190,
             state->jsc_smoke_ok ? 0.6f : 1.0f,
             state->jsc_smoke_ok ? 1.0f : 0.55f,
             state->jsc_smoke_ok ? 0.72f : 0.45f);
 
+    snprintf(line, sizeof(line), "WPE: %s", state->wpe_status[0] ? state->wpe_status : "not run");
+    draw_line(line, 28, state->screen_height - 230,
+            state->wpe_smoke_ok ? 0.6f : 1.0f,
+            state->wpe_smoke_ok ? 1.0f : 0.55f,
+            state->wpe_smoke_ok ? 0.72f : 0.45f);
+
     snprintf(line, sizeof(line), "Surface: %dx%d", state->screen_width, state->screen_height);
-    draw_line(line, 28, state->screen_height - 276, 0.86f, 0.89f, 0.92f);
+    draw_line(line, 28, state->screen_height - 270, 0.86f, 0.89f, 0.92f);
 
     snprintf(line, sizeof(line), "Touch: %d down / %d move / %d up, raw=%d,%d gl-y=%d",
             state->touches, state->moves, state->releases,
             state->last_x, state->last_y, state->last_gl_y);
-    draw_line(line, 28, state->screen_height - 316, 0.86f, 0.89f, 0.92f);
+    draw_line(line, 28, state->screen_height - 310, 0.86f, 0.89f, 0.92f);
 
     snprintf(line, sizeof(line), "Last: %s id=%d type=%d pressure=%d, keys=%d, frame=%lu",
             state->last_event[0] ? state->last_event : "none",
             state->last_touch_id, state->last_touch_type, state->last_pressure,
             state->keys, state->frames);
-    draw_line(line, 28, state->screen_height - 356, 0.86f, 0.89f, 0.92f);
-
-    draw_line("Touch logging only. Gate state stays fixed for JSC regression checks.", 28, 80, 0.68f, 0.74f, 0.8f);
+    draw_line(line, 28, state->screen_height - 350, 0.86f, 0.89f, 0.92f);
 
     bbutil_swap();
 }
@@ -475,6 +3426,286 @@ static const char *screen_event_type_name(int type)
     }
 }
 
+static bool is_enter_key(int sym, int cap)
+{
+    return sym == '\r' || sym == '\n' || cap == '\r' || cap == '\n' ||
+        sym == KEYCODE_RETURN || cap == KEYCODE_RETURN;
+}
+
+static bool is_backspace_key(int sym, int cap)
+{
+    return sym == 8 || sym == 127 || cap == 8 || cap == 127 ||
+        sym == KEYCODE_BACKSPACE || cap == KEYCODE_BACKSPACE;
+}
+
+static bool is_escape_key(int sym, int cap)
+{
+    return sym == 27 || cap == 27 ||
+        sym == KEYCODE_ESCAPE || cap == KEYCODE_ESCAPE ||
+        sym == KEYCODE_MENU_ESCAPE || cap == KEYCODE_MENU_ESCAPE;
+}
+
+static char printable_key_char(int sym, int cap, int alternate_sym)
+{
+    if (cap >= 32 && cap <= 126) {
+        return (char)cap;
+    }
+    if (sym >= 32 && sym <= 126) {
+        return (char)sym;
+    }
+    if (alternate_sym >= 32 && alternate_sym <= 126) {
+        return (char)alternate_sym;
+    }
+    return '\0';
+}
+
+static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int cap, int alternate_sym)
+{
+    char ch;
+    size_t length;
+
+    if ((flags & SCREEN_FLAG_KEY_DOWN) == 0) {
+        return;
+    }
+    if ((flags & SCREEN_FLAG_KEY_REPEAT) != 0) {
+        return;
+    }
+
+    ch = printable_key_char(sym, cap, alternate_sym);
+    app_log("keyboard event keys=%d flags=0x%x sym=%d cap=%d alt=%d ch=%c editing=%d",
+            state->keys, flags, sym, cap, alternate_sym,
+            ch ? ch : '.', state->url_editing ? 1 : 0);
+
+    if (state->url_editing) {
+        if (is_enter_key(sym, cap)) {
+            state->url_editing = false;
+            browser_load_url(state, state->browser_url);
+            return;
+        }
+        if (is_escape_key(sym, cap)) {
+            state->url_editing = false;
+            snprintf(state->browser_url, sizeof(state->browser_url), "%s",
+                    state->browser_committed_url[0] ? state->browser_committed_url : BROWSER_DEFAULT_URL);
+            set_browser_status(state, "URL edit canceled");
+            return;
+        }
+        if (is_backspace_key(sym, cap)) {
+            length = strlen(state->browser_url);
+            if (length > 0) {
+                state->browser_url[length - 1] = '\0';
+            }
+            set_browser_status(state, "Editing URL");
+            return;
+        }
+        if (ch) {
+            length = strlen(state->browser_url);
+            if (length + 1 < sizeof(state->browser_url)) {
+                state->browser_url[length] = ch;
+                state->browser_url[length + 1] = '\0';
+            }
+            set_browser_status(state, "Editing URL");
+            return;
+        }
+        return;
+    }
+
+    if (ch == 'l' || ch == 'L') {
+        state->url_editing = true;
+        set_browser_status(state, "Editing URL");
+    } else if (ch == 'r' || ch == 'R') {
+        browser_reload(state);
+    } else if (ch == 'b' || ch == 'B') {
+        browser_go_back(state);
+    } else if (ch == 'f' || ch == 'F') {
+        browser_go_forward(state);
+    } else if (ch == 'j' || ch == 'J') {
+        if (state->browser_mode == BROWSER_MODE_FULL_JS) {
+            state->browser_mode = BROWSER_MODE_COMPAT_JS;
+        } else if (state->browser_mode == BROWSER_MODE_COMPAT_JS) {
+            state->browser_mode = BROWSER_MODE_SAFE_JS_OFF;
+        } else {
+            state->browser_mode = BROWSER_MODE_FULL_JS;
+        }
+        state->browser_mode_configured = true;
+        state->browser_auto_safe_attempted = false;
+        browser_apply_mobile_user_agent();
+        set_browser_status(state, "Mode %s", browser_mode_name(state->browser_mode));
+        app_log("GATE5_MODE_TOGGLE mode=%s", browser_mode_name(state->browser_mode));
+    } else if (ch == '7') {
+        browser_apply_profile(state, 0);
+        set_browser_status(state, "Profile 720");
+    } else if (ch == '5') {
+        browser_apply_profile(state, 1);
+        set_browser_status(state, "Profile 540");
+    } else if (ch == '4') {
+        browser_apply_profile(state, 2);
+        set_browser_status(state, "Profile 420");
+    } else if (is_enter_key(sym, cap)) {
+        state->url_editing = true;
+        set_browser_status(state, "Editing URL");
+    }
+}
+
+static int clamp_int(int value, int minimum, int maximum)
+{
+    if (value < minimum) {
+        return minimum;
+    }
+    if (value > maximum) {
+        return maximum;
+    }
+    return value;
+}
+
+static bool browser_screen_to_web_point(app_state_t *state, int screen_x, int screen_y, int *web_x, int *web_y)
+{
+    int local_x;
+    int local_y;
+
+    if (!state || !state->browser_ready || !g_wpe_view_backend) {
+        return false;
+    }
+
+    local_x = screen_x;
+    local_y = screen_y - BROWSER_TOOLBAR_HEIGHT;
+    if (local_x < 0 || local_y < 0 ||
+            local_x >= state->browser_view_width ||
+            local_y >= state->browser_view_height) {
+        return false;
+    }
+
+    if (web_x) {
+        *web_x = local_x;
+    }
+    if (web_y) {
+        *web_y = local_y;
+    }
+    return true;
+}
+
+static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_type,
+        int screen_x, int screen_y, int touch_id)
+{
+    struct wpe_input_touch_event_raw raw_touch;
+    struct wpe_input_touch_event touch_event;
+    struct wpe_input_pointer_event pointer_event;
+    enum wpe_input_touch_event_type touch_type = WPE_INPUT_TOUCH_EVENT_TYPE_NULL;
+    enum wpe_input_pointer_event_type pointer_type = WPE_INPUT_POINTER_EVENT_TYPE_MOTION;
+    uint32_t event_time = (uint32_t)(now_ms() & 0xffffffffu);
+    int web_x = 0;
+    int web_y = 0;
+    int effective_touch_id = touch_id >= 0 ? touch_id : 0;
+
+    if (!state || !g_wpe_view_backend ||
+            !g_wpe_view_backend_dispatch_touch_event_fn ||
+            !g_wpe_view_backend_dispatch_pointer_event_fn) {
+        return false;
+    }
+
+    if (screen_event_type == SCREEN_EVENT_MTOUCH_TOUCH) {
+        if (!browser_screen_to_web_point(state, screen_x, screen_y, &web_x, &web_y)) {
+            state->browser_touch_active = false;
+            return false;
+        }
+        state->browser_touch_active = true;
+        touch_type = WPE_INPUT_TOUCH_EVENT_TYPE_DOWN;
+        pointer_type = WPE_INPUT_POINTER_EVENT_TYPE_BUTTON;
+    } else if (screen_event_type == SCREEN_EVENT_MTOUCH_MOVE) {
+        if (!state->browser_touch_active) {
+            return false;
+        }
+        web_x = clamp_int(screen_x, 0, state->browser_view_width - 1);
+        web_y = clamp_int(screen_y - BROWSER_TOOLBAR_HEIGHT, 0, state->browser_view_height - 1);
+        touch_type = WPE_INPUT_TOUCH_EVENT_TYPE_MOTION;
+        pointer_type = WPE_INPUT_POINTER_EVENT_TYPE_MOTION;
+    } else if (screen_event_type == SCREEN_EVENT_MTOUCH_RELEASE) {
+        if (!state->browser_touch_active) {
+            return false;
+        }
+        web_x = clamp_int(screen_x, 0, state->browser_view_width - 1);
+        web_y = clamp_int(screen_y - BROWSER_TOOLBAR_HEIGHT, 0, state->browser_view_height - 1);
+        touch_type = WPE_INPUT_TOUCH_EVENT_TYPE_UP;
+        pointer_type = WPE_INPUT_POINTER_EVENT_TYPE_BUTTON;
+    } else {
+        return false;
+    }
+
+    memset(&raw_touch, 0, sizeof(raw_touch));
+    raw_touch.type = touch_type;
+    raw_touch.time = event_time;
+    raw_touch.id = effective_touch_id;
+    raw_touch.x = web_x;
+    raw_touch.y = web_y;
+
+    memset(&touch_event, 0, sizeof(touch_event));
+    touch_event.touchpoints = &raw_touch;
+    touch_event.touchpoints_length = 1;
+    touch_event.type = touch_type;
+    touch_event.id = effective_touch_id;
+    touch_event.time = event_time;
+    touch_event.modifiers = 0;
+
+    memset(&pointer_event, 0, sizeof(pointer_event));
+    pointer_event.type = pointer_type;
+    pointer_event.time = event_time;
+    pointer_event.x = web_x;
+    pointer_event.y = web_y;
+    pointer_event.button = pointer_type == WPE_INPUT_POINTER_EVENT_TYPE_BUTTON ? 1 : 0;
+    pointer_event.state = screen_event_type == SCREEN_EVENT_MTOUCH_RELEASE ?
+        0 : WPE_INPUT_POINTER_MODIFIER_BUTTON1;
+    pointer_event.modifiers = pointer_event.state;
+
+    g_wpe_view_backend_dispatch_touch_event_fn(g_wpe_view_backend, &touch_event);
+    g_wpe_view_backend_dispatch_pointer_event_fn(g_wpe_view_backend, &pointer_event);
+
+    state->browser_last_web_x = web_x;
+    state->browser_last_web_y = web_y;
+    if (screen_event_type == SCREEN_EVENT_MTOUCH_RELEASE) {
+        state->browser_touch_active = false;
+    }
+
+    app_log("GATE6_TOUCH_DISPATCH screen_type=%d screen=%d,%d web=%d,%d id=%d touch_type=%d pointer_type=%d state=0x%x",
+            screen_event_type,
+            screen_x,
+            screen_y,
+            web_x,
+            web_y,
+            effective_touch_id,
+            (int)touch_type,
+            (int)pointer_type,
+            pointer_event.state);
+    return true;
+}
+
+static bool browser_handle_touch_command(app_state_t *state, int type, int x, int y)
+{
+    if (!state->browser_ready || type != SCREEN_EVENT_MTOUCH_TOUCH) {
+        return false;
+    }
+
+    if (y > 88) {
+        return false;
+    }
+
+    if (x < 72) {
+        browser_go_back(state);
+    } else if (x < 144) {
+        browser_go_forward(state);
+    } else if (x < 216) {
+        browser_reload(state);
+    } else if (x < 300) {
+        browser_apply_profile(state, (state->browser_profile + 1) % 3);
+        set_browser_status(state, "Profile %d", browser_profile_size(state->browser_profile));
+    } else {
+        state->url_editing = true;
+        set_browser_status(state, "Editing URL");
+    }
+
+    app_log("GATE5_TOUCH_COMMAND x=%d y=%d profile=%d editing=%d",
+            x, y, state->browser_profile, state->url_editing ? 1 : 0);
+    return true;
+}
+
 static void handle_screen_event(bps_event_t *event, app_state_t *state)
 {
     screen_event_t screen_event = screen_event_get_event(event);
@@ -487,6 +3718,11 @@ static void handle_screen_event(bps_event_t *event, app_state_t *state)
     int touch_id_rc = -1;
     int touch_type_rc = -1;
     int pressure_rc = -1;
+    int key_flags = 0;
+    int key_sym = 0;
+    int key_cap = 0;
+    int key_alternate_sym = 0;
+    bool touch_command_handled = false;
     const char *type_name = NULL;
 
     screen_get_event_property_iv(screen_event, SCREEN_PROPERTY_TYPE, &type);
@@ -515,6 +3751,10 @@ static void handle_screen_event(bps_event_t *event, app_state_t *state)
         state->last_touch_id = touch_id;
         state->last_touch_type = touch_type;
         state->last_pressure = pressure;
+        touch_command_handled = browser_handle_touch_command(state, type, position[0], position[1]);
+        if (!touch_command_handled) {
+            browser_dispatch_content_touch(state, type, position[0], position[1], touch_id);
+        }
         break;
     case SCREEN_EVENT_MTOUCH_MOVE:
         state->moves++;
@@ -524,6 +3764,7 @@ static void handle_screen_event(bps_event_t *event, app_state_t *state)
         state->last_touch_id = touch_id;
         state->last_touch_type = touch_type;
         state->last_pressure = pressure;
+        browser_dispatch_content_touch(state, type, position[0], position[1], touch_id);
         break;
     case SCREEN_EVENT_MTOUCH_RELEASE:
         state->releases++;
@@ -533,10 +3774,15 @@ static void handle_screen_event(bps_event_t *event, app_state_t *state)
         state->last_touch_id = touch_id;
         state->last_touch_type = touch_type;
         state->last_pressure = pressure;
+        browser_dispatch_content_touch(state, type, position[0], position[1], touch_id);
         break;
     case SCREEN_EVENT_KEYBOARD:
         state->keys++;
-        app_log("keyboard event keys=%d", state->keys);
+        screen_get_event_property_iv(screen_event, SCREEN_PROPERTY_KEY_FLAGS, &key_flags);
+        screen_get_event_property_iv(screen_event, SCREEN_PROPERTY_KEY_SYM, &key_sym);
+        screen_get_event_property_iv(screen_event, SCREEN_PROPERTY_KEY_CAP, &key_cap);
+        screen_get_event_property_iv(screen_event, SCREEN_PROPERTY_KEY_ALTERNATE_SYM, &key_alternate_sym);
+        browser_handle_keyboard(state, key_flags, key_sym, key_cap, key_alternate_sym);
         break;
     default:
         break;
@@ -562,6 +3808,11 @@ static int initialize_native_shell(app_state_t *state)
     state->last_touch_type = -1;
     state->last_pressure = -1;
     snprintf(state->jsc_status, sizeof(state->jsc_status), "not run");
+    state->browser_mode = BROWSER_MODE_COMPAT_JS;
+    snprintf(state->browser_ua, sizeof(state->browser_ua), "%s", BROWSER_MOBILE_UA);
+    snprintf(state->browser_url, sizeof(state->browser_url), "%s", BROWSER_DEFAULT_URL);
+    snprintf(state->browser_committed_url, sizeof(state->browser_committed_url), "%s", BROWSER_DEFAULT_URL);
+    snprintf(state->browser_status, sizeof(state->browser_status), "Starting");
 
     app_log("initialize start");
     if (screen_create_context(&g_screen_context, 0) != 0) {
@@ -584,6 +3835,7 @@ static int initialize_native_shell(app_state_t *state)
 
     query_surface_size(state);
     app_log("surface size %dx%d", state->screen_width, state->screen_height);
+    configure_native_overlay_window();
 
     g_font = bbutil_load_font(BBUTIL_DEFAULT_FONT, 18, 72);
     if (!g_font) {
@@ -615,6 +3867,21 @@ static void shutdown_native_shell(void)
     app_log("shutdown start");
     screen_stop_events(g_screen_context);
 
+    if (g_wpe_renderer_target && g_wpe_renderer_backend_egl_target_destroy_fn) {
+        g_wpe_renderer_backend_egl_target_destroy_fn(g_wpe_renderer_target);
+        g_wpe_renderer_target = NULL;
+    }
+
+    if (g_wpe_renderer_backend && g_wpe_renderer_backend_egl_destroy_fn) {
+        g_wpe_renderer_backend_egl_destroy_fn(g_wpe_renderer_backend);
+        g_wpe_renderer_backend = NULL;
+    }
+
+    if (g_wpe_html_smoke.renderer_fd >= 0) {
+        close(g_wpe_html_smoke.renderer_fd);
+        g_wpe_html_smoke.renderer_fd = -1;
+    }
+
     if (g_font) {
         bbutil_destroy_font(g_font);
         g_font = NULL;
@@ -635,7 +3902,10 @@ int main(int argc, char *argv[])
     (void)argv;
 
     open_app_logs();
+    reset_wpe_child_logs();
+    install_crash_signal_handlers();
     app_log("main start argc=%d", argc);
+    configure_wpe_child_environment();
 
     if (initialize_native_shell(&g_state) != EXIT_SUCCESS) {
         shutdown_native_shell();
@@ -652,6 +3922,12 @@ int main(int argc, char *argv[])
     render_status(&g_state);
     g_state.frames++;
     app_log("post-jsc frame rendered");
+
+    run_wpe_loader_smoke(&g_state);
+    browser_start_gate5(&g_state);
+    render_status(&g_state);
+    g_state.frames++;
+    app_log("post-wpe frame rendered");
 
     while (!g_state.exit_requested) {
         bps_event_t *event = NULL;
@@ -676,6 +3952,12 @@ int main(int argc, char *argv[])
             }
         }
 
+        pump_glib_main_context("main-loop", 2);
+        browser_refresh_title(&g_state);
+        browser_log_loading_heartbeat(&g_state);
+        browser_probe_dom_progress(&g_state);
+        browser_check_load_timeout(&g_state);
+        browser_check_memory_guard(&g_state);
         query_surface_size(&g_state);
         render_status(&g_state);
         g_state.frames++;
