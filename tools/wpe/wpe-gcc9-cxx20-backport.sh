@@ -790,6 +790,14 @@ sites.append((
     "        BaseRef next() const",
 ))
 sites.append((
+    "Source/JavaScriptCore/debugger/DebuggerScope.h",
+    "        bool operator==(const iterator& other) const { return m_node == other.m_node; }\n\n"
+    "    private:",
+    "        bool operator==(const iterator& other) const { return m_node == other.m_node; }\n"
+    "        bool operator!=(const iterator& other) const { return !(*this == other); }\n\n"
+    "    private:",
+))
+sites.append((
     "Source/JavaScriptCore/bytecode/BytecodeIndex.h",
     "    bool operator ==(const BytecodeIndex& other) const { return asBits() == other.asBits(); }\n\n"
     "    bool operator <(const BytecodeIndex& other) const { return asBits() < other.asBits(); }",
