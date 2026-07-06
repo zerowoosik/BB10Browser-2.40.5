@@ -73,8 +73,12 @@ function Get-DockerSymlinkTarget {
         throw "fsutil reparsepoint query failed: $Path"
     }
 
+    $expectedLength = $null
     $bytes = New-Object System.Collections.Generic.List[byte]
     foreach ($line in $output) {
+        if ($null -eq $expectedLength -and $line -match '0x([0-9a-fA-F]+)') {
+            $expectedLength = [Convert]::ToInt32($matches[1], 16)
+        }
         if ($line -match '^\s*[0-9a-fA-F]{4}:\s+(.+)$') {
             foreach ($part in ($matches[1] -split '\s+')) {
                 if ($part -match '^[0-9a-fA-F]{2}$') {
@@ -86,6 +90,10 @@ function Get-DockerSymlinkTarget {
 
     if ($bytes.Count -le 4) {
         throw "could not parse Docker symlink reparse data: $Path"
+    }
+
+    if ($null -ne $expectedLength -and $bytes.Count -gt $expectedLength) {
+        $bytes = [System.Collections.Generic.List[byte]]::new($bytes.ToArray()[0..($expectedLength - 1)])
     }
 
     $targetBytes = $bytes.ToArray()[4..($bytes.Count - 1)]
