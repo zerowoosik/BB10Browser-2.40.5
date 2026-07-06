@@ -278,6 +278,236 @@ sites.append((
 ))
 
 sites.append((
+    "Source/WTF/wtf/SingleRootGraph.h",
+    "    bool operator==(const SingleRootGraphNode& other) const\n"
+    "    {\n"
+    "        return m_node == other.m_node\n"
+    "            && m_isRoot == other.m_isRoot;\n"
+    "    }\n\n"
+    "    explicit operator bool() const { return *this != SingleRootGraphNode(); }",
+    "    bool operator==(const SingleRootGraphNode& other) const\n"
+    "    {\n"
+    "        return m_node == other.m_node\n"
+    "            && m_isRoot == other.m_isRoot;\n"
+    "    }\n"
+    "    bool operator!=(const SingleRootGraphNode& other) const { return !(*this == other); }\n\n"
+    "    explicit operator bool() const { return *this != SingleRootGraphNode(); }",
+))
+
+sites.append((
+    "Source/JavaScriptCore/b3/air/AirAllocateStackByGraphColoring.cpp",
+    "        bool operator==(const CoalescableMove& other) const\n"
+    "        {\n"
+    "            return src == other.src\n"
+    "                && dst == other.dst\n"
+    "                && frequency == other.frequency;\n"
+    "        }\n\n"
+    "        explicit operator bool() const",
+    "        bool operator==(const CoalescableMove& other) const\n"
+    "        {\n"
+    "            return src == other.src\n"
+    "                && dst == other.dst\n"
+    "                && frequency == other.frequency;\n"
+    "        }\n"
+    "        bool operator!=(const CoalescableMove& other) const { return !(*this == other); }\n\n"
+    "        explicit operator bool() const",
+))
+sites.append((
+    "Source/JavaScriptCore/b3/air/AirArg.h",
+    "    bool operator==(const Arg& other) const\n"
+    "    {\n"
+    "        return m_offset == other.m_offset\n"
+    "            && m_kind == other.m_kind\n"
+    "            && m_base == other.m_base\n"
+    "            && m_index == other.m_index\n"
+    "            && m_scale == other.m_scale;\n"
+    "    }\n\n"
+    "    explicit operator bool() const { return *this != Arg(); }",
+    "    bool operator==(const Arg& other) const\n"
+    "    {\n"
+    "        return m_offset == other.m_offset\n"
+    "            && m_kind == other.m_kind\n"
+    "            && m_base == other.m_base\n"
+    "            && m_index == other.m_index\n"
+    "            && m_scale == other.m_scale;\n"
+    "    }\n"
+    "    bool operator!=(const Arg& other) const { return !(*this == other); }\n\n"
+    "    explicit operator bool() const { return *this != Arg(); }",
+))
+sites.append((
+    "Source/JavaScriptCore/b3/air/AirKind.h",
+    "    bool operator==(const Kind& other) const\n"
+    "    {\n"
+    "        return opcode == other.opcode\n"
+    "            && effects == other.effects\n"
+    "            && spill == other.spill;\n"
+    "    }\n"
+    "    \n"
+    "    unsigned hash() const",
+    "    bool operator==(const Kind& other) const\n"
+    "    {\n"
+    "        return opcode == other.opcode\n"
+    "            && effects == other.effects\n"
+    "            && spill == other.spill;\n"
+    "    }\n"
+    "    bool operator!=(const Kind& other) const { return !(*this == other); }\n"
+    "    \n"
+    "    unsigned hash() const",
+))
+sites.append((
+    "Source/JavaScriptCore/b3/B3CheckSpecial.h",
+    "        bool operator==(const Key& other) const\n"
+    "        {\n"
+    "            return m_kind == other.m_kind\n"
+    "                && m_numArgs == other.m_numArgs\n"
+    "                && m_stackmapRole == other.m_stackmapRole;\n"
+    "        }\n\n"
+    "        explicit operator bool() const { return *this != Key(); }",
+    "        bool operator==(const Key& other) const\n"
+    "        {\n"
+    "            return m_kind == other.m_kind\n"
+    "                && m_numArgs == other.m_numArgs\n"
+    "                && m_stackmapRole == other.m_stackmapRole;\n"
+    "        }\n"
+    "        bool operator!=(const Key& other) const { return !(*this == other); }\n\n"
+    "        explicit operator bool() const { return *this != Key(); }",
+))
+sites.append((
+    "Source/JavaScriptCore/b3/B3GenericFrequentedBlock.h",
+    "    bool operator==(const GenericFrequentedBlock& other) const\n"
+    "    {\n"
+    "        return m_block == other.m_block\n"
+    "            && m_frequency == other.m_frequency;\n"
+    "    }\n\n"
+    "    explicit operator bool() const",
+    "    bool operator==(const GenericFrequentedBlock& other) const\n"
+    "    {\n"
+    "        return m_block == other.m_block\n"
+    "            && m_frequency == other.m_frequency;\n"
+    "    }\n"
+    "    bool operator!=(const GenericFrequentedBlock& other) const { return !(*this == other); }\n\n"
+    "    explicit operator bool() const",
+))
+sites.append((
+    "Source/JavaScriptCore/b3/B3ValueKey.h",
+    "    bool operator==(const ValueKey& other) const\n"
+    "    {\n"
+    "        return m_simdInfo == other.m_simdInfo\n"
+    "            && m_kind == other.m_kind\n"
+    "            && m_type == other.m_type\n"
+    "            && u == other.u;\n"
+    "    }\n\n"
+    "    unsigned hash() const",
+    "    bool operator==(const ValueKey& other) const\n"
+    "    {\n"
+    "        return m_simdInfo == other.m_simdInfo\n"
+    "            && m_kind == other.m_kind\n"
+    "            && m_type == other.m_type\n"
+    "            && u == other.u;\n"
+    "    }\n"
+    "    bool operator!=(const ValueKey& other) const { return !(*this == other); }\n\n"
+    "    unsigned hash() const",
+))
+sites.append((
+    "Source/JavaScriptCore/bytecode/InlineCacheCompiler.h",
+    "    bool operator==(const AccessGenerationResult& other) const\n"
+    "    {\n"
+    "        return m_kind == other.m_kind && m_code == other.m_code;\n"
+    "    }\n\n"
+    "    explicit operator bool() const",
+    "    bool operator==(const AccessGenerationResult& other) const\n"
+    "    {\n"
+    "        return m_kind == other.m_kind && m_code == other.m_code;\n"
+    "    }\n"
+    "    bool operator!=(const AccessGenerationResult& other) const { return !(*this == other); }\n\n"
+    "    explicit operator bool() const",
+))
+sites.append((
+    "Source/JavaScriptCore/jit/ICStats.h",
+    "    bool operator==(const ICEvent& other) const\n"
+    "    {\n"
+    "        return m_kind == other.m_kind\n"
+    "            && m_classInfo == other.m_classInfo\n"
+    "            && m_propertyName == other.m_propertyName;\n"
+    "    }\n"
+    "    \n"
+    "    bool operator<(const ICEvent& other) const;",
+    "    bool operator==(const ICEvent& other) const\n"
+    "    {\n"
+    "        return m_kind == other.m_kind\n"
+    "            && m_classInfo == other.m_classInfo\n"
+    "            && m_propertyName == other.m_propertyName;\n"
+    "    }\n"
+    "    bool operator!=(const ICEvent& other) const { return !(*this == other); }\n"
+    "    \n"
+    "    bool operator<(const ICEvent& other) const;",
+))
+sites.append((
+    "Source/JavaScriptCore/jit/JITAllocator.h",
+    "    bool operator==(const JITAllocator& other) const\n"
+    "    {\n"
+    "        return m_kind == other.m_kind\n"
+    "            && m_allocator == other.m_allocator;\n"
+    "    }\n"
+    "    \n"
+    "    explicit operator bool() const",
+    "    bool operator==(const JITAllocator& other) const\n"
+    "    {\n"
+    "        return m_kind == other.m_kind\n"
+    "            && m_allocator == other.m_allocator;\n"
+    "    }\n"
+    "    bool operator!=(const JITAllocator& other) const { return !(*this == other); }\n"
+    "    \n"
+    "    explicit operator bool() const",
+))
+sites.append((
+    "Source/JavaScriptCore/runtime/PrototypeKey.h",
+    "    bool operator==(const PrototypeKey& other) const\n"
+    "    {\n"
+    "        return m_prototype == other.m_prototype\n"
+    "            && m_executable == other.m_executable\n"
+    "            && m_inlineCapacity == other.m_inlineCapacity\n"
+    "            && m_classInfo == other.m_classInfo;\n"
+    "    }\n"
+    "    \n"
+    "    explicit operator bool() const { return *this != PrototypeKey(); }",
+    "    bool operator==(const PrototypeKey& other) const\n"
+    "    {\n"
+    "        return m_prototype == other.m_prototype\n"
+    "            && m_executable == other.m_executable\n"
+    "            && m_inlineCapacity == other.m_inlineCapacity\n"
+    "            && m_classInfo == other.m_classInfo;\n"
+    "    }\n"
+    "    bool operator!=(const PrototypeKey& other) const { return !(*this == other); }\n"
+    "    \n"
+    "    explicit operator bool() const { return *this != PrototypeKey(); }",
+))
+sites.append((
+    "Source/JavaScriptCore/profiler/ProfilerUID.h",
+    "    bool operator==(const UID& other) const\n"
+    "    {\n"
+    "        return m_uid == other.m_uid;\n"
+    "    }\n"
+    "    \n"
+    "    explicit operator bool() const",
+    "    bool operator==(const UID& other) const\n"
+    "    {\n"
+    "        return m_uid == other.m_uid;\n"
+    "    }\n"
+    "    bool operator!=(const UID& other) const { return !(*this == other); }\n"
+    "    \n"
+    "    explicit operator bool() const",
+))
+sites.append((
+    "Source/JavaScriptCore/runtime/Options.cpp",
+    "        bool operator==(const Option&) const;\n\n"
+    "        const char* name() const",
+    "        bool operator==(const Option&) const;\n"
+    "        bool operator!=(const Option& other) const { return !(*this == other); }\n\n"
+    "        const char* name() const",
+))
+
+sites.append((
     "Source/WTF/wtf/OptionSet.h",
     "        bool operator==(const Iterator& other) const { return m_value == other.m_value; }\n\n"
     "    private:",
