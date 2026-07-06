@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# BB10Browser GCC 9.3 C++20 backport for WPE WebKit 2.42.x sources.
+#
+# WPE 2.42 raised the compiler floor to GCC 10.2 for exactly two C++20
+# features the BB10 GCC 9.3 toolchain lacks:
+#   1. std::span (a libstdc++ 10 header) -> supplied by the gcc9-shim <span>
+#      header copied into the source tree and exposed via -isystem.
+#   2. Defaulted equality operators "operator== = default" (a GCC 10 language
+#      feature) -> expanded here into explicit member-wise comparisons at all
+#      27 sites the WPE port compiles. An operator!= is added next to each
+#      expansion because GCC 9 also lacks C++20 rewritten comparisons
+#      (std::variant and container comparisons need the explicit !=).
+#
+# Every edit is idempotent, and the whole script is a no-op for sources that
+# already build with GCC 9.3 (e.g. WPE 2.40.5).
+set -euo pipefail
+
+webkit_source="${WEBKIT_SOURCE:?WEBKIT_SOURCE is required}"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+shim_src="${script_dir}/gcc9-shim"
+
+webkit_common="${webkit_source}/Source/cmake/WebKitCommon.cmake"
+if [[ ! -f "${webkit_common}" ]]; then
+  echo "WebKitCommon.cmake not found: ${webkit_common}" >&2
+  exit 20
+fi
+
+if grep -q 'VERSION_LESS "10.2.0"' "${webkit_common}"; then
+  echo "Relaxing WebKit GCC 10.2 gate to 9.3 (BB10BROWSER_GCC9_BACKPORT)..."
+  sed -i.bak \
+    -e 's/VERSION_LESS "10.2.0"/VERSION_LESS "9.3.0"/' \
+    -e 's/GCC 10.2 or newer is required to build WebKit/GCC 9.3 or newer is required (BB10BROWSER_GCC9_BACKPORT relaxed the 10.2 gate)/' \
+    "${webkit_common}"
+fi
+
+if ! grep -q 'BB10BROWSER_GCC9_BACKPORT' "${webkit_common}"; then
+  echo "Source does not need the GCC9 C++20 backport (no 10.2 gate): ${webkit_source}"
+  exit 0
+fi
+
+echo "Installing std::span shim into the source tree..."
+if [[ ! -f "${shim_src}/span" || ! -f "${shim_src}/tcb_span.hpp" ]]; then
+  echo "gcc9-shim headers not found next to this script: ${shim_src}" >&2
+  exit 21
+fi
+mkdir -p "${webkit_source}/bb10-gcc9-shim"
+cp -f "${shim_src}/span" "${shim_src}/tcb_span.hpp" "${webkit_source}/bb10-gcc9-shim/"
+
+echo "Expanding C++20 defaulted operator== sites for GCC 9.3..."
+WEBKIT_SOURCE_FOR_PY="${webkit_source}" python3 - <<'PY'
+import os
+import sys
+from pathlib import Path
+
+root = Path(os.environ["WEBKIT_SOURCE_FOR_PY"])
+
+def method(indent, type_name, members):
+    """Member-wise == / != pair for `bool operator==(const T&) const = default;`."""
+    pad = " " * indent
+    if not members:
+        body_eq = f"{pad}bool operator==(const {type_name}&) const {{ return true; }}"
+        body_ne = f"{pad}bool operator!=(const {type_name}&) const {{ return false; }}"
+        return body_eq + "\n" + body_ne
+    cmp = f"\n{pad}        && ".join(f"{m} == other.{m}" for m in members)
+    return (
+        f"{pad}bool operator==(const {type_name}& other) const\n"
+        f"{pad}{{\n"
+        f"{pad}    return {cmp};\n"
+        f"{pad}}}\n"
+        f"{pad}bool operator!=(const {type_name}& other) const {{ return !(*this == other); }}"
+    )
+
+# (file, old-line, replacement) triples. old-line strings are exact, including
+# indentation, so drift in a future WPE tarball fails loudly instead of
+# silently skipping a site.
+sites = []
+
+def site_method(path, indent, type_name, members, param="", const_default=None):
+    pad = " " * indent
+    if const_default is None:
+        const_default = f"{pad}bool operator==(const {type_name}&{param}) const = default;"
+    sites.append((path, const_default, method(indent, type_name, members)))
+
+# --- WTF ---
+site_method("Source/WTF/wtf/text/TextBreakIterator.h", 8, "LineMode", ["behavior"])
+site_method("Source/WTF/wtf/text/TextBreakIterator.h", 8, "CaretMode", [])
+site_method("Source/WTF/wtf/text/TextBreakIterator.h", 8, "DeleteMode", [])
+site_method("Source/WTF/wtf/text/TextBreakIterator.h", 8, "CharacterMode", [])
+site_method("Source/WTF/wtf/text/TextBreakIterator.h", 8, "PriorContext", ["m_priorContext"], param=" other")
+
+# --- WebCore/platform/graphics ---
+p = "Source/WebCore/platform/graphics/PathSegmentData.h"
+site_method(p, 4, "PathMoveTo", ["point"])
+site_method(p, 4, "PathLineTo", ["point"])
+site_method(p, 4, "PathQuadCurveTo", ["controlPoint", "endPoint"])
+site_method(p, 4, "PathBezierCurveTo", ["controlPoint1", "controlPoint2", "endPoint"])
+site_method(p, 4, "PathArcTo", ["controlPoint1", "controlPoint2", "radius"])
+site_method(p, 4, "PathArc", ["center", "radius", "startAngle", "endAngle", "direction"])
+site_method(p, 4, "PathEllipse", ["center", "radiusX", "radiusY", "rotation", "startAngle", "endAngle", "direction"])
+site_method(p, 4, "PathEllipseInRect", ["rect"])
+site_method(p, 4, "PathRect", ["rect"])
+site_method(p, 4, "PathRoundedRect", ["roundedRect", "strategy"])
+site_method(p, 4, "PathDataLine", ["start", "end"])
+site_method(p, 4, "PathDataQuadCurve", ["start", "controlPoint", "endPoint"])
+site_method(p, 4, "PathDataBezierCurve", ["start", "controlPoint1", "controlPoint2", "endPoint"])
+site_method(p, 4, "PathDataArc", ["start", "controlPoint1", "controlPoint2", "radius"])
+site_method(p, 4, "PathCloseSubpath", [])
+
+site_method("Source/WebCore/platform/graphics/PathSegment.h", 4, "PathSegment", ["m_data"])
+site_method("Source/WebCore/platform/graphics/SystemFallbackFontCache.h", 4, "CharacterFallbackMapKey",
+            ["locale", "character", "isForPlatformFont", "resolvedEmojiPolicy"], param=" other")
+site_method("Source/WebCore/platform/graphics/filters/FEComponentTransfer.h", 4, "ComponentTransferFunction",
+            ["type", "slope", "intercept", "amplitude", "exponent", "offset", "tableValues"])
+
+# --- WebCore/svg + rendering ---
+site_method("Source/WebCore/svg/SVGPreserveAspectRatioValue.h", 4, "SVGPreserveAspectRatioValue",
+            ["m_align", "m_meetOrSlice"])
+site_method("Source/WebCore/rendering/MarkedText.h", 4, "MarkedText",
+            ["startOffset", "endOffset", "type", "marker", "highlightName", "priority"], param=" other")
+site_method("Source/WebCore/rendering/svg/RenderSVGResourceClipper.h", 8, "Inputs",
+            ["objectBoundingBox", "clippedContentBounds", "scale", "effectiveZoom", "paintingDisabled"], param=" other")
+
+# ScrollbarColor uses the hidden-friend form.
+sites.append((
+    "Source/WebCore/rendering/style/ScrollbarColor.h",
+    "    friend bool operator==(const ScrollbarColor&, const ScrollbarColor&) = default;",
+    "    friend bool operator==(const ScrollbarColor& a, const ScrollbarColor& b)\n"
+    "    {\n"
+    "        return a.thumbColor == b.thumbColor\n"
+    "            && a.trackColor == b.trackColor;\n"
+    "    }\n"
+    "    friend bool operator!=(const ScrollbarColor& a, const ScrollbarColor& b) { return !(a == b); }",
+))
+
+applied = 0
+skipped = 0
+failed = []
+for rel, old, new in sites:
+    path = root / rel
+    if not path.is_file():
+        failed.append(f"missing file: {rel}")
+        continue
+    text = path.read_text()
+    if old in text:
+        path.write_text(text.replace(old, new, 1))
+        applied += 1
+    elif new.splitlines()[0] in text:
+        skipped += 1
+    else:
+        failed.append(f"anchor drift: {rel}: {old.strip()}")
+
+print(f"operator== expansion: {applied} applied, {skipped} already present")
+if failed:
+    for f in failed:
+        print(f"BACKPORT ANCHOR FAILURE: {f}", file=sys.stderr)
+    sys.exit(30)
+PY
+
+leftover=$(grep -rn --include='*.h' --include='*.cpp' 'operator==.*= default' \
+  "${webkit_source}/Source/WTF" \
+  "${webkit_source}/Source/JavaScriptCore" \
+  "${webkit_source}/Source/WebCore" 2>/dev/null | grep -v 'RemoteLayerTree' || true)
+if [[ -n "${leftover}" ]]; then
+  echo "WARNING: unexpanded defaulted operator== remain (may be fine if not compiled):" >&2
+  echo "${leftover}" >&2
+fi
+
+echo "GCC9 C++20 backport OK: ${webkit_source}"

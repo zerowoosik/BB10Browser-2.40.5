@@ -1,0 +1,19 @@
+// BB10Browser GCC 9.3 C++20 backport: std::span shim for WPE WebKit >= 2.42.
+//
+// GCC 9's libstdc++ does not ship <span>. WPE WebKit 2.42 replaced WTF::Span
+// with std::span throughout, so this header injects Tristan Brindle's
+// C++11-compatible span implementation (tcb_span.hpp, Boost Software License
+// 1.0) into namespace std. It provides std::span, std::dynamic_extent,
+// std::as_bytes and std::as_writable_bytes plus deduction guides, which is
+// the full surface WPE 2.42.x uses.
+//
+// Installed into the WebKit source tree as bb10-gcc9-shim/span by
+// tools/wpe/wpe-gcc9-cxx20-backport.sh and exposed through
+// "-isystem <source>/bb10-gcc9-shim" so that "#include <span>" resolves here.
+#ifndef BB10BROWSER_GCC9_STD_SPAN_SHIM
+#define BB10BROWSER_GCC9_STD_SPAN_SHIM
+
+#define TCB_SPAN_NAMESPACE_NAME std
+#include "tcb_span.hpp"
+
+#endif // BB10BROWSER_GCC9_STD_SPAN_SHIM

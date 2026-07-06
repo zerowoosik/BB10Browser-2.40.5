@@ -57,8 +57,21 @@ WEBKIT_SOURCE="${webkit_source}" \
 JSC_BUILD_DIR="${build_dir}/patch-only" \
 bash /workspace/tools/jsc/jsc-configure-probe.sh
 
+gcc9_backport_script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/wpe-gcc9-cxx20-backport.sh"
+if [[ -f "${gcc9_backport_script}" ]]; then
+  echo "Applying GCC 9.3 C++20 backport (needed for WPE 2.42.x sources)..."
+  WEBKIT_SOURCE="${webkit_source}" bash "${gcc9_backport_script}"
+fi
+
+qnx_stackbounds_script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/wpe-webkit-qnx-stackbounds-patch.sh"
+if [[ -f "${qnx_stackbounds_script}" ]]; then
+  echo "Applying real QNX StackBounds patch for WPE sources..."
+  WEBKIT_SOURCE="${webkit_source}" bash "${qnx_stackbounds_script}"
+fi
+
 wpe_options="${webkit_source}/Source/cmake/OptionsWPE.cmake"
 if [[ -f "${wpe_options}" ]] &&
+    grep -q 'SET_AND_EXPOSE_TO_BUILD(USE_GBM TRUE)' "${wpe_options}" &&
     ! grep -q 'BB10Browser QNX disables GBM for Screen/EGL backend work' "${wpe_options}"; then
   echo "Patching WPE options to keep GBM disabled on QNX..."
   python3 - "${wpe_options}" <<'PY'
@@ -94,6 +107,11 @@ if [[ -d "${wpe_deps_prefix}" ]]; then
   extra_cxx_flags="-I${wpe_deps_prefix}/include ${extra_cxx_flags}"
 else
   echo "Missing WPE dependency prefix; configure may stop at Cairo or the next target library: ${wpe_deps_prefix}" >&2
+fi
+
+if [[ -f "${webkit_source}/bb10-gcc9-shim/span" ]]; then
+  echo "Using GCC9 std::span shim: ${webkit_source}/bb10-gcc9-shim"
+  extra_cxx_flags="-isystem ${webkit_source}/bb10-gcc9-shim ${extra_cxx_flags}"
 fi
 
 rm -rf "${build_dir}"

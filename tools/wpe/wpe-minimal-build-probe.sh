@@ -35,6 +35,16 @@ WEBKIT_SOURCE="${webkit_source}" \
 JSC_BUILD_DIR="${build_dir}/patch-only" \
 bash /workspace/tools/jsc/jsc-configure-probe.sh
 
+if [[ -f /host-project/tools/wpe/wpe-gcc9-cxx20-backport.sh ]]; then
+  echo "Applying GCC 9.3 C++20 backport (needed for WPE 2.42.x sources)..."
+  WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-gcc9-cxx20-backport.sh
+fi
+
+if [[ -f /host-project/tools/wpe/wpe-webkit-qnx-stackbounds-patch.sh ]]; then
+  echo "Applying real QNX StackBounds patch for WPE minimal build..."
+  WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-webkit-qnx-stackbounds-patch.sh
+fi
+
 decoding_options_header="${webkit_source}/Source/WebCore/platform/graphics/DecodingOptions.h"
 if [[ -f "${decoding_options_header}" ]] &&
     grep -q 'bool operator==(const DecodingOptions&) const = default;' "${decoding_options_header}"; then
