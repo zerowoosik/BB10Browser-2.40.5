@@ -6,10 +6,10 @@
 #   1. std::span (a libstdc++ 10 header) -> supplied by the gcc9-shim <span>
 #      header copied into the source tree and exposed via -isystem.
 #   2. Defaulted equality operators "operator== = default" (a GCC 10 language
-#      feature) -> expanded here into explicit member-wise comparisons at all
-#      27 sites the WPE port compiles. An operator!= is added next to each
-#      expansion because GCC 9 also lacks C++20 rewritten comparisons
-#      (std::variant and container comparisons need the explicit !=).
+#      feature) -> expanded here into explicit member-wise comparisons.
+#      Explicit operator!= overloads are added where the WPE 2.42.x source
+#      expects C++20 rewritten comparisons, which GCC 9.3 does not synthesize
+#      from a hand-written operator==.
 #
 # Every edit is idempotent, and the whole script is a no-op for sources that
 # already build with GCC 9.3 (e.g. WPE 2.40.5).
@@ -213,6 +213,47 @@ sites.append((
     "    bool operator!=(const Iterator& other) const { return !(*this == other); }\n\n"
     "private:\n"
     "    StringView m_stringView;",
+))
+
+sites.append((
+    "Source/WTF/wtf/Deque.h",
+    "    T* operator->() const { return Base::after(); }\n\n"
+    "    bool operator==(const Iterator& other) const { return Base::isEqual(other); }\n\n"
+    "    Iterator& operator++() { Base::increment(); return *this; }",
+    "    T* operator->() const { return Base::after(); }\n\n"
+    "    bool operator==(const Iterator& other) const { return Base::isEqual(other); }\n"
+    "    bool operator!=(const Iterator& other) const { return !(*this == other); }\n\n"
+    "    Iterator& operator++() { Base::increment(); return *this; }",
+))
+sites.append((
+    "Source/WTF/wtf/Deque.h",
+    "    const T* operator->() const { return Base::after(); }\n\n"
+    "    bool operator==(const Iterator& other) const { return Base::isEqual(other); }\n\n"
+    "    Iterator& operator++() { Base::increment(); return *this; }",
+    "    const T* operator->() const { return Base::after(); }\n\n"
+    "    bool operator==(const Iterator& other) const { return Base::isEqual(other); }\n"
+    "    bool operator!=(const Iterator& other) const { return !(*this == other); }\n\n"
+    "    Iterator& operator++() { Base::increment(); return *this; }",
+))
+sites.append((
+    "Source/WTF/wtf/fast_float/float_common.h",
+    "struct adjusted_mantissa {\n"
+    "  uint64_t mantissa{0};\n"
+    "  int32_t power2{0}; // a negative value indicates an invalid result\n"
+    "  adjusted_mantissa() = default;\n"
+    "  bool operator==(const adjusted_mantissa &o) const {\n"
+    "    return mantissa == o.mantissa && power2 == o.power2;\n"
+    "  }\n"
+    "};",
+    "struct adjusted_mantissa {\n"
+    "  uint64_t mantissa{0};\n"
+    "  int32_t power2{0}; // a negative value indicates an invalid result\n"
+    "  adjusted_mantissa() = default;\n"
+    "  bool operator==(const adjusted_mantissa &o) const {\n"
+    "    return mantissa == o.mantissa && power2 == o.power2;\n"
+    "  }\n"
+    "  bool operator!=(const adjusted_mantissa &o) const { return !(*this == o); }\n"
+    "};",
 ))
 
 applied = 0
