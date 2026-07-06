@@ -256,6 +256,45 @@ sites.append((
     "};",
 ))
 
+sites.append((
+    "Source/WTF/wtf/HashTable.h",
+    "        // Comparison.\n"
+    "        bool operator==(const const_iterator& other) const\n"
+    "        {\n"
+    "            checkValidity(other);\n"
+    "            return m_position == other.m_position;\n"
+    "        }\n"
+    "        bool operator==(const iterator& other) const\n"
+    "        {\n"
+    "            return *this == static_cast<const_iterator>(other);\n"
+    "        }",
+    "        // Comparison.\n"
+    "        bool operator==(const const_iterator& other) const\n"
+    "        {\n"
+    "            checkValidity(other);\n"
+    "            return m_position == other.m_position;\n"
+    "        }\n"
+    "        bool operator!=(const const_iterator& other) const { return !(*this == other); }\n"
+    "        bool operator==(const iterator& other) const\n"
+    "        {\n"
+    "            return *this == static_cast<const_iterator>(other);\n"
+    "        }\n"
+    "        bool operator!=(const iterator& other) const { return !(*this == other); }",
+))
+sites.append((
+    "Source/WTF/wtf/HashTable.h",
+    "        // Comparison.\n"
+    "        bool operator==(const iterator& other) const { return m_iterator == other.m_iterator; }\n"
+    "        bool operator==(const const_iterator& other) const { return m_iterator == other; }\n\n"
+    "        operator const_iterator() const { return m_iterator; }",
+    "        // Comparison.\n"
+    "        bool operator==(const iterator& other) const { return m_iterator == other.m_iterator; }\n"
+    "        bool operator!=(const iterator& other) const { return !(*this == other); }\n"
+    "        bool operator==(const const_iterator& other) const { return m_iterator == other; }\n"
+    "        bool operator!=(const const_iterator& other) const { return !(*this == other); }\n\n"
+    "        operator const_iterator() const { return m_iterator; }",
+))
+
 applied = 0
 skipped = 0
 failed = []
