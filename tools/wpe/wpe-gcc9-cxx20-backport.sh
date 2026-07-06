@@ -216,6 +216,22 @@ sites.append((
     "    private:",
 ))
 sites.append((
+    "Source/WTF/wtf/IndexedContainerIterator.h",
+    "    bool operator==(const IndexedContainerIterator& other) const\n"
+    "    {\n"
+    "        ASSERT(m_container == other.m_container);\n"
+    "        return m_index == other.m_index;\n"
+    "    }\n\n"
+    "private:",
+    "    bool operator==(const IndexedContainerIterator& other) const\n"
+    "    {\n"
+    "        ASSERT(m_container == other.m_container);\n"
+    "        return m_index == other.m_index;\n"
+    "    }\n"
+    "    bool operator!=(const IndexedContainerIterator& other) const { return !(*this == other); }\n\n"
+    "private:",
+))
+sites.append((
     "Source/WTF/wtf/text/StringView.h",
     "    bool operator==(const Iterator&) const;\n\n"
     "private:\n"
