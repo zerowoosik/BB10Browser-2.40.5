@@ -193,8 +193,8 @@ path.write_text("\n".join(lines) + "\n")
 PY
 fi
 
-if [[ -f build.ninja ]] && ! grep -q 'BB10BROWSER_QNX_LOWLEVEL_INTERPRETER_O1_V1' build.ninja; then
-  echo "Patching LowLevelInterpreter.cpp compile flags to avoid GCC 9.3 -O3 compile-time stall."
+if [[ -f build.ninja ]] && ! grep -q 'BB10BROWSER_QNX_LOWLEVEL_INTERPRETER_O0_V1' build.ninja; then
+  echo "Patching LowLevelInterpreter.cpp compile flags to avoid GCC 9.3 compile-time stall."
   python3 - build.ninja <<'PY'
 from pathlib import Path
 import re
@@ -211,16 +211,16 @@ for line in lines:
     if line.startswith("build "):
         in_target = target_fragment in line
     if in_target and line.startswith("  FLAGS ="):
-        updated = re.sub(r"(?<!\\S)-O3(?!\\S)", "-O1", line)
+        updated = re.sub(r"(?<!\\S)-O[123](?!\\S)", "-O0", line)
         if updated != line:
             patched += 1
             line = updated
     out.append(line)
 
 if not patched:
-    raise SystemExit(f"BACKPORT ANCHOR FAILURE: LowLevelInterpreter.cpp -O3 flag not found in {path}")
+    raise SystemExit(f"BACKPORT ANCHOR FAILURE: LowLevelInterpreter.cpp optimization flag not found in {path}")
 
-out.append("# BB10BROWSER_QNX_LOWLEVEL_INTERPRETER_O1_V1")
+out.append("# BB10BROWSER_QNX_LOWLEVEL_INTERPRETER_O0_V1")
 path.write_text("\n".join(out) + "\n")
 PY
 fi
