@@ -175,6 +175,24 @@ sites.append((
     "inline bool operator!=(ASCIILiteral a, StringView b) { return !equal(b, a); }",
 ))
 sites.append((
+    "Source/WTF/wtf/text/WTFString.h",
+    "inline bool operator==(const String& a, const String& b) { return equal(a.impl(), b.impl()); }\n"
+    "inline bool operator==(const String& a, ASCIILiteral b) { return equal(a.impl(), b); }\n"
+    "inline bool operator==(ASCIILiteral a, const String& b) { return equal(b.impl(), a); }\n"
+    "template<size_t inlineCapacity> inline bool operator==(const Vector<char, inlineCapacity>& a, const String& b) { return equal(b.impl(), a.data(), a.size()); }\n"
+    "template<size_t inlineCapacity> inline bool operator==(const String& a, const Vector<char, inlineCapacity>& b) { return b == a; }",
+    "inline bool operator==(const String& a, const String& b) { return equal(a.impl(), b.impl()); }\n"
+    "inline bool operator!=(const String& a, const String& b) { return !equal(a.impl(), b.impl()); }\n"
+    "inline bool operator==(const String& a, ASCIILiteral b) { return equal(a.impl(), b); }\n"
+    "inline bool operator!=(const String& a, ASCIILiteral b) { return !equal(a.impl(), b); }\n"
+    "inline bool operator==(ASCIILiteral a, const String& b) { return equal(b.impl(), a); }\n"
+    "inline bool operator!=(ASCIILiteral a, const String& b) { return !equal(b.impl(), a); }\n"
+    "template<size_t inlineCapacity> inline bool operator==(const Vector<char, inlineCapacity>& a, const String& b) { return equal(b.impl(), a.data(), a.size()); }\n"
+    "template<size_t inlineCapacity> inline bool operator!=(const Vector<char, inlineCapacity>& a, const String& b) { return !(a == b); }\n"
+    "template<size_t inlineCapacity> inline bool operator==(const String& a, const Vector<char, inlineCapacity>& b) { return b == a; }\n"
+    "template<size_t inlineCapacity> inline bool operator!=(const String& a, const Vector<char, inlineCapacity>& b) { return !(a == b); }",
+))
+sites.append((
     "Source/WTF/wtf/text/StringView.h",
     "    bool operator==(const Iterator&) const;\n\n"
     "private:\n"
@@ -592,6 +610,32 @@ sites.append((
     "        bool operator==(const Option&) const;\n"
     "        bool operator!=(const Option& other) const { return !(*this == other); }\n\n"
     "        const char* name() const",
+))
+sites.append((
+    "Source/JavaScriptCore/parser/SourceCodeKey.h",
+    "    bool operator==(const SourceCodeKey& other) const\n"
+    "    {\n"
+    "        return m_hash == other.m_hash\n"
+    "            && length() == other.length()\n"
+    "            && m_flags == other.m_flags\n"
+    "            && m_functionConstructorParametersEndPosition == other.m_functionConstructorParametersEndPosition\n"
+    "            && m_name == other.m_name\n"
+    "            && host() == other.host()\n"
+    "            && string() == other.string();\n"
+    "    }\n\n"
+    "    struct Hash {",
+    "    bool operator==(const SourceCodeKey& other) const\n"
+    "    {\n"
+    "        return m_hash == other.m_hash\n"
+    "            && length() == other.length()\n"
+    "            && m_flags == other.m_flags\n"
+    "            && m_functionConstructorParametersEndPosition == other.m_functionConstructorParametersEndPosition\n"
+    "            && m_name == other.m_name\n"
+    "            && host() == other.host()\n"
+    "            && string() == other.string();\n"
+    "    }\n"
+    "    bool operator!=(const SourceCodeKey& other) const { return !(*this == other); }\n\n"
+    "    struct Hash {",
 ))
 
 sites.append((
