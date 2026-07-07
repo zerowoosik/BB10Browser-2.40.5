@@ -1767,6 +1767,22 @@ sites.append((
     "    template<typename T, typename U, typename V>\n"
     "        inline bool operator!=(const HashTableValuesIterator<T, U, V>& a, const HashTableValuesIterator<T, U, V>& b) { return !(a == b); }",
 ))
+sites.append((
+    "Source/WTF/wtf/URL.h",
+    "inline bool operator==(const String& a, const URL& b)\n"
+    "{\n"
+    "    return a == b.string();\n"
+    "}\n\n"
+    "inline URL::URL(HashTableDeletedValueType)",
+    "inline bool operator==(const String& a, const URL& b)\n"
+    "{\n"
+    "    return a == b.string();\n"
+    "}\n"
+    "inline bool operator!=(const URL& a, const URL& b) { return !(a == b); }\n"
+    "inline bool operator!=(const URL& a, const String& b) { return !(a == b); }\n"
+    "inline bool operator!=(const String& a, const URL& b) { return !(a == b); }\n\n"
+    "inline URL::URL(HashTableDeletedValueType)",
+))
 
 applied = 0
 skipped = 0
