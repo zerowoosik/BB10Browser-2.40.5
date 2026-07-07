@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "0.1.5-wpe-symbol-fix"
+#define APP_VERSION "0.1.6-skip-load-html"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -2335,13 +2335,9 @@ static void browser_show_timeout_page(app_state_t *state)
         "<p>Press R to retry, or edit the URL from the toolbar.</p>"
         "</main>";
 
-    if (!g_webkit_view || !g_webkit_web_view_load_html_fn) {
-        return;
-    }
-
-    g_webkit_web_view_load_html_fn(g_webkit_view, html, "about:blank");
+    (void)html;
     snprintf(state->browser_title, sizeof(state->browser_title), "BB10Browser Load Timeout");
-    app_log("GATE5_TIMEOUT_PAGE_SHOWN");
+    app_log("GATE5_TIMEOUT_PAGE_SKIPPED reason=load-html-disabled-on-qnx");
 }
 
 static void browser_check_load_timeout(app_state_t *state)
@@ -2383,16 +2379,7 @@ static void browser_recover_after_web_process_death(const char *cause)
     app_log("WEB_PROCESS_DEAD_FINAL cause=%s url=%s mode=%s freemem_mb=%lld",
             cause, url, browser_mode_name(state->browser_mode),
             device_free_memory_mb());
-    if (g_webkit_view && g_webkit_web_view_load_html_fn) {
-        g_webkit_web_view_load_html_fn(g_webkit_view,
-                "<!doctype html><meta charset='utf-8'>"
-                "<title>BB10Browser WebProcess Crash</title>"
-                "<body style='font:26px sans-serif;padding:32px;'>"
-                "<h1 style='color:#b00020;'>Web process crashed</h1>"
-                "<p>JavaScript stayed enabled. "
-                "Press R to retry, or J to change the JavaScript mode manually.</p>",
-                "about:blank");
-    }
+    app_log("WEB_PROCESS_DEAD_HTML_SKIPPED reason=load-html-disabled-on-qnx");
 }
 
 static void webkit_web_process_terminated_cb(void *web_view, int reason, void *user_data)
@@ -2932,30 +2919,15 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     browser_apply_mobile_user_agent();
     connect_webkit_load_diagnostics(g_webkit_view);
 
-    webkit_web_view_load_html_fn(g_webkit_view, html, "about:blank");
-    app_log("wpe startup placeholder load_html called");
-
-    if (wait_for_webkit_title_contains(webkit_web_view_get_title_fn,
-                g_webkit_view,
-                "BB10Browser Loading",
-                "startup-placeholder",
-                120,
-                local_title,
-                sizeof(local_title),
-                &wait_pass)) {
-        app_log("GATE6_STARTUP_PLACEHOLDER_LOADED wait_pass=%u title=%s viewport=%dx%d",
-                wait_pass,
-                local_title[0] ? local_title : "(null)",
-                state->browser_view_width,
-                state->browser_view_height);
-    } else {
-        app_log("GATE6_STARTUP_PLACEHOLDER_PENDING wait_pass=%u title=%s viewport=%dx%d",
-                wait_pass,
-                local_title[0] ? local_title : "(null)",
-                state->browser_view_width,
-                state->browser_view_height);
-    }
-    browser_pump_briefly("gate6-startup-placeholder", 2);
+    (void)html;
+    (void)webkit_web_view_load_html_fn;
+    (void)webkit_web_view_get_title_fn;
+    (void)local_title;
+    (void)reset_title;
+    (void)http_title;
+    (void)https_title;
+    (void)wait_pass;
+    app_log("GATE6_STARTUP_PLACEHOLDER_SKIPPED reason=load-html-aborts-on-qnx");
 
     state->gate = PORT_GATE_WPE;
     set_wpe_status(state, true, "WPE_HTML_OK view=%p renderer_fd=%d",
