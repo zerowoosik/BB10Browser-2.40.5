@@ -365,6 +365,14 @@ sites.append((
     "    // Disallow any casting operations (except for booleans). Instead, the client",
 ))
 sites.append((
+    "Source/WTF/wtf/FunctionPtr.h",
+    "    bool operator==(const FunctionPtr& other) const { return m_ptr == other.m_ptr; }\n\n"
+    "    FunctionPtr& operator=(Ptr ptr)",
+    "    bool operator==(const FunctionPtr& other) const { return m_ptr == other.m_ptr; }\n"
+    "    bool operator!=(const FunctionPtr& other) const { return !(*this == other); }\n\n"
+    "    FunctionPtr& operator=(Ptr ptr)",
+))
+sites.append((
     "Source/WTF/wtf/text/StringView.h",
     "    bool operator==(const Iterator&) const;\n\n"
     "private:\n"
@@ -685,6 +693,14 @@ sites.append((
     "    bool operator!=(const PrototypeKey& other) const { return !(*this == other); }\n"
     "    \n"
     "    explicit operator bool() const { return *this != PrototypeKey(); }",
+))
+sites.append((
+    "Source/JavaScriptCore/runtime/PageCount.h",
+    "    bool operator==(const PageCount& other) const { return m_pageCount == other.m_pageCount; }\n"
+    "    PageCount operator+(const PageCount& other) const",
+    "    bool operator==(const PageCount& other) const { return m_pageCount == other.m_pageCount; }\n"
+    "    bool operator!=(const PageCount& other) const { return !(*this == other); }\n"
+    "    PageCount operator+(const PageCount& other) const",
 ))
 sites.append((
     "Source/JavaScriptCore/runtime/CacheableIdentifier.h",
