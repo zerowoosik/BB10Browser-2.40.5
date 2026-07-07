@@ -400,6 +400,44 @@ if [[ -f "${wpe_view}" ]]; then
   fi
 fi
 
+webkit_web_page_glib="${webkit_source}/Source/WebKit/WebProcess/InjectedBundle/API/glib/WebKitWebPage.cpp"
+if [[ -f "${webkit_web_page_glib}" ]] &&
+    ! grep -q 'BB10BROWSER_QNX_FORM_SUBMISSION_STEP_GTYPE_V1' "${webkit_web_page_glib}"; then
+  echo "Patching WebKitWebPage.cpp with FormSubmissionStep GType fallback."
+  python3 - "${webkit_web_page_glib}" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+anchor = '#include "WebKitWebProcessEnumTypes.h"\n'
+fallback = """#include "WebKitWebProcessEnumTypes.h"
+
+#ifndef WEBKIT_TYPE_FORM_SUBMISSION_STEP
+static GType webkitFormSubmissionStepGetType()
+{
+    static gsize staticType;
+    if (g_once_init_enter(&staticType)) {
+        static const GEnumValue values[] = {
+            { WEBKIT_FORM_SUBMISSION_WILL_SEND_DOM_EVENT, "WEBKIT_FORM_SUBMISSION_WILL_SEND_DOM_EVENT", "will-send-dom-event" },
+            { WEBKIT_FORM_SUBMISSION_WILL_COMPLETE, "WEBKIT_FORM_SUBMISSION_WILL_COMPLETE", "will-complete" },
+            { 0, nullptr, nullptr }
+        };
+        GType type = g_enum_register_static("WebKitFormSubmissionStep", values);
+        g_once_init_leave(&staticType, type);
+    }
+    return staticType;
+}
+#define WEBKIT_TYPE_FORM_SUBMISSION_STEP (webkitFormSubmissionStepGetType())
+#endif
+// BB10BROWSER_QNX_FORM_SUBMISSION_STEP_GTYPE_V1
+"""
+if anchor not in text:
+    raise SystemExit(f"expected WebKitWebPage enum types include not found in {path}")
+path.write_text(text.replace(anchor, fallback, 1))
+PY
+fi
+
 platform_display_libwpe="${webkit_source}/Source/WebCore/platform/graphics/libwpe/PlatformDisplayLibWPE.cpp"
 if [[ -f "${platform_display_libwpe}" ]]; then
   if grep -q 'getPlatformDisplay(eglPlatform, eglNativeDisplay, nullptr)' "${platform_display_libwpe}"; then
