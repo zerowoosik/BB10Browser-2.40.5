@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "0.1.7-loader-symbol-smoke"
+#define APP_VERSION "0.1.8-env-symbol-smoke"
 #define WPE_LOADER_SMOKE_ONLY 1
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
@@ -508,6 +508,17 @@ static int mkdir_if_needed(const char *path)
     return -1;
 }
 
+static int path_exists(const char *path)
+{
+    struct stat st;
+
+    if (!path) {
+        return 0;
+    }
+
+    return stat(path, &st) == 0;
+}
+
 static int copy_file_contents(const char *source_path, const char *dest_path)
 {
     char buffer[4096];
@@ -971,16 +982,17 @@ static void configure_wpe_child_environment(void)
     char injected_bundle[900];
     char dbus_session_address[900];
     char dbus_system_address[900];
+    char app_data_dir[768];
     char xdg_cache_home[768];
     char fontconfig_cache_dir[900];
+    char runtime_dir[900];
+    char tmp_dir[900];
     char wpe_window_group[64];
     char wpe_web_x[16];
     char wpe_web_y[16];
     char wpe_web_width[16];
     char wpe_web_height[16];
     const char *active_locale;
-    int tmp_mkdir_rc;
-    int tmp_mkdir_errno;
 
     if (!package_name) {
         app_log("wpe env skipped: HOME unset");
@@ -1052,18 +1064,28 @@ static void configure_wpe_child_environment(void)
         setenv("LC_CTYPE", "UTF-8", 1);
         active_locale = setlocale(LC_ALL, "");
     }
-    snprintf(dbus_session_address, sizeof(dbus_session_address), "unix:path=%s/data/no-dbus-session", home ? home : ".");
-    snprintf(dbus_system_address, sizeof(dbus_system_address), "unix:path=%s/data/no-dbus-system", home ? home : ".");
-    snprintf(xdg_cache_home, sizeof(xdg_cache_home), "%s/data/cache", home ? home : ".");
+    snprintf(app_data_dir, sizeof(app_data_dir), "%s/data", home ? home : ".");
+    snprintf(dbus_session_address, sizeof(dbus_session_address), "unix:path=%s/no-dbus-session", app_data_dir);
+    snprintf(dbus_system_address, sizeof(dbus_system_address), "unix:path=%s/no-dbus-system", app_data_dir);
+    snprintf(xdg_cache_home, sizeof(xdg_cache_home), "%s/cache", app_data_dir);
     snprintf(fontconfig_cache_dir, sizeof(fontconfig_cache_dir), "%s/fontconfig", xdg_cache_home);
+    snprintf(runtime_dir, sizeof(runtime_dir), "%s/runtime", app_data_dir);
+    snprintf(tmp_dir, sizeof(tmp_dir), "%s/tmp", app_data_dir);
+    mkdir_if_needed(app_data_dir);
     mkdir_if_needed(xdg_cache_home);
     mkdir_if_needed(fontconfig_cache_dir);
+    mkdir_if_needed(runtime_dir);
+    mkdir_if_needed(tmp_dir);
 
     setenv("GIO_USE_VFS", "local", 1);
     setenv("GIO_USE_TLS", "gnutls", 1);
     setenv("GIO_EXTRA_MODULES", gio_modules_dir, 1);
     setenv("GIO_MODULE_DIR", gio_modules_dir, 1);
     setenv("XDG_CACHE_HOME", xdg_cache_home, 1);
+    setenv("XDG_RUNTIME_DIR", runtime_dir, 1);
+    setenv("TMPDIR", tmp_dir, 1);
+    setenv("TMP", tmp_dir, 1);
+    setenv("TEMP", tmp_dir, 1);
     setenv("FONTCONFIG_CACHE_PATH", fontconfig_cache_dir, 1);
     setenv("FC_CACHEDIR", fontconfig_cache_dir, 1);
     errno = 0;
@@ -1080,16 +1102,15 @@ static void configure_wpe_child_environment(void)
     app_log("GATE6_VISUAL_ENV group=%s position=%s,%s size=%sx%s",
             wpe_window_group, wpe_web_x, wpe_web_y, wpe_web_width, wpe_web_height);
 
-    errno = 0;
-    tmp_mkdir_rc = mkdir_if_needed("/tmp");
-    tmp_mkdir_errno = errno;
-    app_log("runtime tmp mkdir rc=%d errno=%d", tmp_mkdir_rc, tmp_mkdir_errno);
+    app_log("RUNTIME_TMP_CONFIG tmpdir=%s xdg_runtime=%s tmp_exists=%d runtime_exists=%d",
+            tmp_dir,
+            runtime_dir,
+            path_exists(tmp_dir),
+            path_exists(runtime_dir));
     ensure_runtime_symlink("data/wpe-lib", wpe_lib_runtime_dir);
     ensure_runtime_symlink("data/wpe-webkit-1.0", wpe_libexec_runtime_dir);
-    ensure_runtime_symlink("/tmp/wpe-lib", wpe_lib_runtime_dir);
-    ensure_runtime_symlink("/tmp/wpe-webkit-1.0", wpe_libexec_runtime_dir);
 
-    app_log("wpe env package=%s native=%s exec=%s old_ld=%s new_ld=%s locale=%s lang=%s lc_all=%s charset=%s gio_vfs=%s gio_tls=%s gio_modules=%s ssl_cert=%s cache=%s fontconfig_cache=%s dbus_session=%s",
+    app_log("wpe env package=%s native=%s exec=%s old_ld=%s new_ld=%s locale=%s lang=%s lc_all=%s charset=%s gio_vfs=%s gio_tls=%s gio_modules=%s ssl_cert=%s cache=%s runtime=%s tmp=%s fontconfig_cache=%s dbus_session=%s",
             package_name,
             native_dir,
             exec_dir,
@@ -1104,6 +1125,8 @@ static void configure_wpe_child_environment(void)
             getenv("GIO_EXTRA_MODULES") ? getenv("GIO_EXTRA_MODULES") : "unset",
             getenv("SSL_CERT_FILE") ? getenv("SSL_CERT_FILE") : "unset",
             getenv("XDG_CACHE_HOME") ? getenv("XDG_CACHE_HOME") : "unset",
+            getenv("XDG_RUNTIME_DIR") ? getenv("XDG_RUNTIME_DIR") : "unset",
+            getenv("TMPDIR") ? getenv("TMPDIR") : "unset",
             getenv("FONTCONFIG_CACHE_PATH") ? getenv("FONTCONFIG_CACHE_PATH") : "unset",
             getenv("DBUS_SESSION_BUS_ADDRESS") ? getenv("DBUS_SESSION_BUS_ADDRESS") : "unset");
     log_path_probe("native", native_dir);
@@ -1111,6 +1134,7 @@ static void configure_wpe_child_environment(void)
     log_path_probe("webprocess", web_process);
     log_path_probe("networkprocess", network_process);
     log_path_probe("injected-bundle", injected_bundle);
+    app_log("WPE_INJECTED_BUNDLE_STATUS path=%s present=%d nonfatal=1", injected_bundle, path_exists(injected_bundle));
     log_path_probe("shared-ca", shared_ca_cert_file);
     probe_random_api();
 }
@@ -3855,15 +3879,20 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
     int web_x = 0;
     int web_y = 0;
     int effective_touch_id = touch_id >= 0 ? touch_id : 0;
+    static unsigned int missing_backend_skip_count = 0;
 
     if (!state || !g_wpe_view_backend ||
             !g_wpe_view_backend_dispatch_touch_event_fn ||
             !g_wpe_view_backend_dispatch_pointer_event_fn) {
-        app_log("GATE6_TOUCH_DISPATCH_SKIP reason=missing-backend type=%d backend=%p touch_fn=%p pointer_fn=%p",
-                screen_event_type,
-                g_wpe_view_backend,
-                (void *)g_wpe_view_backend_dispatch_touch_event_fn,
-                (void *)g_wpe_view_backend_dispatch_pointer_event_fn);
+        missing_backend_skip_count++;
+        if (missing_backend_skip_count <= 3 || missing_backend_skip_count % 50 == 0) {
+            app_log("GATE6_TOUCH_DISPATCH_SKIP reason=missing-backend count=%u type=%d backend=%p touch_fn=%p pointer_fn=%p throttled=1",
+                    missing_backend_skip_count,
+                    screen_event_type,
+                    g_wpe_view_backend,
+                    (void *)g_wpe_view_backend_dispatch_touch_event_fn,
+                    (void *)g_wpe_view_backend_dispatch_pointer_event_fn);
+        }
         return false;
     }
 

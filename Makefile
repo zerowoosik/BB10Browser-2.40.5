@@ -72,7 +72,10 @@ prepare-wpe-runtime: prepare-jsc-runtime
 	@if exist "$(WPE_RUNTIME_LIB_SRC)\cacert.pem" copy /Y "$(WPE_RUNTIME_LIB_SRC)\cacert.pem" "$(RUNTIME_PACKAGE_LIB_DIR)\"
 	@if exist "$(WPE_RUNTIME_LIB_SRC)\gio" xcopy /E /I /Y "$(WPE_RUNTIME_LIB_SRC)\gio" "$(RUNTIME_PACKAGE_LIB_DIR)\gio\"
 	@copy /Y "$(WPE_BACKEND_LIB_SRC)\libWPEBackend-bb10.so" "$(RUNTIME_PACKAGE_LIB_DIR)\"
+	@if not exist "$(RUNTIME_PACKAGE_LIB_DIR)\wpe-webkit-1.0" mkdir "$(RUNTIME_PACKAGE_LIB_DIR)\wpe-webkit-1.0"
+	@echo BB10 WPE support directory marker > "$(RUNTIME_PACKAGE_LIB_DIR)\wpe-webkit-1.0\BB10_WPE_RUNTIME_DIR.txt"
 	@if exist "$(WPE_RUNTIME_LIB_SRC)\wpe-webkit-1.0" xcopy /E /I /Y "$(WPE_RUNTIME_LIB_SRC)\wpe-webkit-1.0" "$(RUNTIME_PACKAGE_LIB_DIR)\wpe-webkit-1.0\"
+	@if not exist "$(RUNTIME_PACKAGE_LIB_DIR)\wpe-webkit-1.0\injected-bundle\libWPEInjectedBundle.so" echo Optional WPE injected bundle not packaged; runtime will log WPE_INJECTED_BUNDLE_STATUS present=0
 	@if exist "$(WPE_RUNTIME_LIBEXEC_SRC)" xcopy /E /I /Y "$(WPE_RUNTIME_LIBEXEC_SRC)" "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\"
 	@if not exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPEWebProcess.bin" (echo Missing packaged WPEWebProcess.bin from $(WPE_RUNTIME_LIBEXEC_SRC) & exit /B 1)
 	@if not exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPENetworkProcess.bin" (echo Missing packaged WPENetworkProcess.bin from $(WPE_RUNTIME_LIBEXEC_SRC) & exit /B 1)
