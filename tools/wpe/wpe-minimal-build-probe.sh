@@ -237,6 +237,14 @@ if [[ -f "${transformation_matrix}" ]]; then
   fi
 fi
 
+platform_display_libwpe="${webkit_source}/Source/WebCore/platform/graphics/libwpe/PlatformDisplayLibWPE.cpp"
+if [[ -f "${platform_display_libwpe}" ]]; then
+  if grep -q 'getPlatformDisplay(eglPlatform, eglNativeDisplay, nullptr)' "${platform_display_libwpe}"; then
+    echo "Patching PlatformDisplayLibWPE.cpp EGL native display cast for QNX."
+    perl -0pi.bak -e 's|getPlatformDisplay\(eglPlatform, eglNativeDisplay, nullptr\)|getPlatformDisplay(eglPlatform, reinterpret_cast<void*>(eglNativeDisplay), nullptr)|g' "${platform_display_libwpe}"
+  fi
+fi
+
 page_color_sampler="${webkit_source}/Source/WebCore/page/PageColorSampler.cpp"
 if [[ -f "${page_color_sampler}" ]]; then
   if grep -q 'pow(resolvedRightHandSide.lightness - resolvedLeftHandSide.lightness, 2)' "${page_color_sampler}"; then
