@@ -323,6 +323,20 @@ sites.append((
     "    private:",
 ))
 sites.append((
+    "Source/WTF/wtf/SegmentedVector.h",
+    "        bool operator==(const Iterator& other) const\n"
+    "        {\n"
+    "            return m_index == other.m_index && &m_vector == &other.m_vector;\n"
+    "        }\n\n"
+    "        SegmentedVectorIterator& operator=(const SegmentedVectorIterator<T, SegmentSize>& other)",
+    "        bool operator==(const Iterator& other) const\n"
+    "        {\n"
+    "            return m_index == other.m_index && &m_vector == &other.m_vector;\n"
+    "        }\n"
+    "        bool operator!=(const Iterator& other) const { return !(*this == other); }\n\n"
+    "        SegmentedVectorIterator& operator=(const SegmentedVectorIterator<T, SegmentSize>& other)",
+))
+sites.append((
     "Source/WTF/wtf/RefPtr.h",
     "    template<typename T1, typename U, typename V, typename X, typename Y, typename Z>\n"
     "    friend bool operator==(const RefPtr<T1, U, V>&, const RefPtr<X, Y, Z>&);\n"
