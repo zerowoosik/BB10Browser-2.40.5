@@ -228,6 +228,15 @@ if [[ -f "${fe_morphology_software_applier}" ]]; then
   fi
 fi
 
+transformation_matrix="${webkit_source}/Source/WebCore/platform/graphics/transforms/TransformationMatrix.cpp"
+if [[ -f "${transformation_matrix}" ]]; then
+  if grep -q 'copysign(largeNumber, outX)' "${transformation_matrix}" ||
+      grep -q 'std::fmod(angle, 360)' "${transformation_matrix}"; then
+    echo "Patching TransformationMatrix.cpp math overloads for QNX GCC/libstdc++."
+    perl -0pi.bak -e 's|copysign\(largeNumber, outX\)|copysign(static_cast<double>(largeNumber), outX)|g; s|copysign\(largeNumber, outY\)|copysign(static_cast<double>(largeNumber), outY)|g; s|std::fmod\(angle, 360\)|std::fmod(angle, 360.0)|g' "${transformation_matrix}"
+  fi
+fi
+
 page_color_sampler="${webkit_source}/Source/WebCore/page/PageColorSampler.cpp"
 if [[ -f "${page_color_sampler}" ]]; then
   if grep -q 'pow(resolvedRightHandSide.lightness - resolvedLeftHandSide.lightness, 2)' "${page_color_sampler}"; then
