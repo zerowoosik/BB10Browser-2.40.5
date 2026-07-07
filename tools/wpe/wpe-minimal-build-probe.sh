@@ -122,6 +122,23 @@ path.write_text(text.replace(marker, fallback + marker, 1))
 PY
 done
 
+if ! command -v glib-compile-resources >/dev/null 2>&1 ||
+    ! command -v glib-mkenums >/dev/null 2>&1; then
+  if command -v apt-get >/dev/null 2>&1 && [[ "$(id -u)" == "0" ]]; then
+    echo "Installing native GLib resource tools for WebKit generated sources..."
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends libglib2.0-bin libglib2.0-dev-bin
+  fi
+fi
+
+for native_glib_tool in glib-compile-resources glib-mkenums; do
+  if ! command -v "${native_glib_tool}" >/dev/null 2>&1; then
+    echo "Missing native build-machine tool: ${native_glib_tool}" >&2
+    exit 31
+  fi
+done
+
 animation_effect="${webkit_source}/Source/WebCore/animation/AnimationEffect.cpp"
 if [[ -f "${animation_effect}" ]]; then
   if grep -Eq 'fmod\([^,]+, [0-9]+\)' "${animation_effect}"; then
