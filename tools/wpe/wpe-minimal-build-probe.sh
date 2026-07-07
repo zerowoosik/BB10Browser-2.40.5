@@ -438,6 +438,105 @@ path.write_text(text.replace(anchor, fallback, 1))
 PY
 fi
 
+process_provider_libwpe="${webkit_source}/Source/WebKit/UIProcess/Launcher/libwpe/ProcessProviderLibWPE.cpp"
+if [[ -f "${process_provider_libwpe}" ]] &&
+    ! grep -q 'BB10BROWSER_QNX_DISABLE_LIBWPE_PROCESS_PROVIDER_V1' "${process_provider_libwpe}"; then
+  echo "Patching ProcessProviderLibWPE.cpp to use GLib subprocess launcher on QNX."
+  python3 - "${process_provider_libwpe}" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+
+include_anchor = '#include <wpe/wpe.h>\n'
+include_replacement = """#include <wpe/wpe.h>
+#if OS(QNX)
+#include <stdio.h>
+#endif
+"""
+if include_anchor not in text:
+    raise SystemExit(f"expected wpe include not found in {path}")
+text = text.replace(include_anchor, include_replacement, 1)
+
+old = """bool ProcessProviderLibWPE::isEnabled()
+{
+    return m_provider.get();
+}
+"""
+new = """bool ProcessProviderLibWPE::isEnabled()
+{
+#if OS(QNX)
+    fprintf(stderr, "[WEBKIT] BB10 ProcessProviderLibWPE disabled on QNX; using GLib subprocess launcher\\n");
+    return false;
+#else
+    return m_provider.get();
+#endif
+}
+
+// BB10BROWSER_QNX_DISABLE_LIBWPE_PROCESS_PROVIDER_V1
+"""
+if old not in text:
+    raise SystemExit(f"expected ProcessProviderLibWPE::isEnabled block not found in {path}")
+path.write_text(text.replace(old, new, 1))
+PY
+fi
+
+process_launcher_glib="${webkit_source}/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp"
+if [[ -f "${process_launcher_glib}" ]] &&
+    ! grep -q 'BB10BROWSER_QNX_PROCESS_LAUNCHER_NO_ABORT_V1' "${process_launcher_glib}"; then
+  echo "Patching ProcessLauncherGLib.cpp to log QNX child spawn failures without aborting the UI process."
+  python3 - "${process_launcher_glib}" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+
+include_anchor = '#include <wtf/glib/GUniquePtr.h>\n'
+include_replacement = """#include <wtf/glib/GUniquePtr.h>
+#if OS(QNX)
+#include <stdio.h>
+#endif
+"""
+if include_anchor not in text:
+    raise SystemExit(f"expected GUniquePtr include not found in {path}")
+text = text.replace(include_anchor, include_replacement, 1)
+
+old = """    if (!process.get())
+        g_error("Unable to spawn a new child process: %s", error->message);
+
+    const char* processIdStr = g_subprocess_get_identifier(process.get());
+    if (!processIdStr)
+        g_error("Spawned process died immediately. This should not happen.");
+"""
+new = """    if (!process.get()) {
+#if OS(QNX)
+        fprintf(stderr, "[WEBKIT] BB10 child process spawn failed: %s\\n", error ? error->message : "unknown");
+        return;
+#else
+        g_error("Unable to spawn a new child process: %s", error->message);
+#endif
+    }
+
+    const char* processIdStr = g_subprocess_get_identifier(process.get());
+    if (!processIdStr) {
+#if OS(QNX)
+        fprintf(stderr, "[WEBKIT] BB10 child process died immediately after spawn\\n");
+        return;
+#else
+        g_error("Spawned process died immediately. This should not happen.");
+#endif
+    }
+
+// BB10BROWSER_QNX_PROCESS_LAUNCHER_NO_ABORT_V1
+"""
+if old not in text:
+    raise SystemExit(f"expected ProcessLauncherGLib spawn failure block not found in {path}")
+path.write_text(text.replace(old, new, 1))
+PY
+fi
+
 platform_display_libwpe="${webkit_source}/Source/WebCore/platform/graphics/libwpe/PlatformDisplayLibWPE.cpp"
 if [[ -f "${platform_display_libwpe}" ]]; then
   if grep -q 'getPlatformDisplay(eglPlatform, eglNativeDisplay, nullptr)' "${platform_display_libwpe}"; then
