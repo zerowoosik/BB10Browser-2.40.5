@@ -220,6 +220,14 @@ path.write_text(text.replace(old, new, 1))
 PY
 fi
 
+fe_morphology_software_applier="${webkit_source}/Source/WebCore/platform/graphics/filters/software/FEMorphologySoftwareApplier.cpp"
+if [[ -f "${fe_morphology_software_applier}" ]]; then
+  if grep -q 'sqrt(paintingData.radiusX \* paintingData.radiusY)' "${fe_morphology_software_applier}"; then
+    echo "Patching FEMorphologySoftwareApplier.cpp sqrt() integer argument type for QNX GCC/libstdc++."
+    perl -0pi.bak -e 's|sqrt\(paintingData\.radiusX \* paintingData\.radiusY\)|sqrt(static_cast<double>(paintingData.radiusX) * static_cast<double>(paintingData.radiusY))|g' "${fe_morphology_software_applier}"
+  fi
+fi
+
 page_color_sampler="${webkit_source}/Source/WebCore/page/PageColorSampler.cpp"
 if [[ -f "${page_color_sampler}" ]]; then
   if grep -q 'pow(resolvedRightHandSide.lightness - resolvedLeftHandSide.lightness, 2)' "${page_color_sampler}"; then
