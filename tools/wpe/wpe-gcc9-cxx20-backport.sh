@@ -598,6 +598,16 @@ sites.append((
     "} // namespace WebCore",
 ))
 sites.append((
+    "Source/WebCore/css/CSSValueList.h",
+    "        constexpr bool operator==(const iterator& other) const { return index == other.index; }\n"
+    "\n"
+    "        const CSSValueContainingVector& vector;",
+    "        constexpr bool operator==(const iterator& other) const { return index == other.index; }\n"
+    "        constexpr bool operator!=(const iterator& other) const { return !(*this == other); }\n"
+    "\n"
+    "        const CSSValueContainingVector& vector;",
+))
+sites.append((
     "Source/WTF/wtf/SmallSet.h",
     "        T& operator*() { ASSERT(m_index < m_capacity); return static_cast<T&>(m_buffer[m_index]); }\n"
     "        T operator*() const { ASSERT(m_index < m_capacity); return static_cast<T>(m_buffer[m_index]); }\n"
