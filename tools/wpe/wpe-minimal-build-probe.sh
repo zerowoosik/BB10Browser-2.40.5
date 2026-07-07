@@ -262,6 +262,14 @@ if [[ -f "${web_event_factory}" ]]; then
   fi
 fi
 
+wpe_view="${webkit_source}/Source/WebKit/UIProcess/API/wpe/WPEView.cpp"
+if [[ -f "${wpe_view}" ]]; then
+  if grep -q 'm_pageProxy.ptr()' "${wpe_view}"; then
+    echo "Patching WPEView.cpp RefPtr trace pointer accessor for this WTF version."
+    perl -0pi.bak -e 's|m_pageProxy\.ptr\(\)|m_pageProxy.get()|g' "${wpe_view}"
+  fi
+fi
+
 platform_display_libwpe="${webkit_source}/Source/WebCore/platform/graphics/libwpe/PlatformDisplayLibWPE.cpp"
 if [[ -f "${platform_display_libwpe}" ]]; then
   if grep -q 'getPlatformDisplay(eglPlatform, eglNativeDisplay, nullptr)' "${platform_display_libwpe}"; then
