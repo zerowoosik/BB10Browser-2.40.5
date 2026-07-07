@@ -36,10 +36,11 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "0.1.10-local-html-smoke"
+#define APP_VERSION "0.1.11-local-file-uri-smoke"
 #define WPE_LOADER_SMOKE_ONLY 0
 #define WPE_WEBVIEW_CREATE_SMOKE_ONLY 0
-#define WPE_LOCAL_HTML_SMOKE_ONLY 1
+#define WPE_LOCAL_HTML_SMOKE_ONLY 0
+#define WPE_LOCAL_FILE_URI_SMOKE_ONLY 1
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -55,6 +56,7 @@
 #define DOM_PROBE_FILE LOG_DIR "/dom-probe.txt"
 #define ALLOW_HEAVY_JS_FILE LOG_DIR "/allow-heavy-js.txt"
 #define MEM_GUARD_FILE LOG_DIR "/mem-guard.txt"
+#define LOCAL_SMOKE_HTML_FILE LOG_DIR "/local-smoke.html"
 #define SANDBOX_START_URL_FILE "data/start-url.txt"
 #define SANDBOX_MODE_FILE "data/mode.txt"
 #define SANDBOX_UA_FILE "data/ua.txt"
@@ -415,6 +417,7 @@ static wpe_html_smoke_state_t g_wpe_html_smoke = {
 };
 
 static long long now_ms(void);
+static void app_log(const char *format, ...);
 static void pump_glib_main_context(const char *reason, unsigned passes);
 
 static void append_crash_signal_to_path(const char *path, int signal_number)
@@ -519,6 +522,41 @@ static int path_exists(const char *path)
     }
 
     return stat(path, &st) == 0;
+}
+
+static bool write_text_file_for_webkit_smoke(const char *path, const char *text)
+{
+    FILE *file;
+
+    if (!path || !text) {
+        app_log("WPE_LOCAL_FILE_WRITE_FAIL reason=null path=%s", path ? path : "(null)");
+        return false;
+    }
+
+    file = fopen(path, "w");
+    if (!file) {
+        app_log("WPE_LOCAL_FILE_WRITE_FAIL path=%s errno=%d detail=%s",
+                path, errno, strerror(errno));
+        return false;
+    }
+
+    if (fputs(text, file) == EOF) {
+        int saved_errno = errno;
+        fclose(file);
+        app_log("WPE_LOCAL_FILE_WRITE_FAIL path=%s errno=%d detail=%s",
+                path, saved_errno, strerror(saved_errno));
+        return false;
+    }
+
+    if (fclose(file) != 0) {
+        app_log("WPE_LOCAL_FILE_WRITE_FAIL path=%s errno=%d detail=%s",
+                path, errno, strerror(errno));
+        return false;
+    }
+
+    app_log("WPE_LOCAL_FILE_WRITE_OK path=%s bytes=%u",
+            path, (unsigned)strlen(text));
+    return true;
 }
 
 static int copy_file_contents(const char *source_path, const char *dest_path)
@@ -2689,6 +2727,7 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     char reset_title[128];
     char http_title[128];
     char https_title[128];
+    char local_file_uri[BROWSER_URL_LEN];
     char error[256];
     unsigned wait_pass = 0;
     uint32_t activity_state = WPE_VIEW_ACTIVITY_STATE_VISIBLE |
@@ -3039,10 +3078,57 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     return true;
 #endif
 
+#if WPE_LOCAL_FILE_URI_SMOKE_ONLY
+    if (!write_text_file_for_webkit_smoke(LOCAL_SMOKE_HTML_FILE, html)) {
+        set_wpe_status(state, false, "WPE_LOCAL_FILE_URI_FAIL write path=%s",
+                LOCAL_SMOKE_HTML_FILE);
+        copy_shared_debug_tail_to_path(SANDBOX_DEBUG_LOG_FILE);
+        copy_shared_debug_tail_to_path(CWD_DEBUG_LOG_FILE);
+        return false;
+    }
+
+    snprintf(local_file_uri, sizeof(local_file_uri), "file://%s", LOCAL_SMOKE_HTML_FILE);
+    app_log("WPE_LOCAL_FILE_URI_START uri=%s title=BB10Browser Loading",
+            local_file_uri);
+    webkit_web_view_load_uri_fn(g_webkit_view, local_file_uri);
+    if (!wait_for_webkit_title_contains(webkit_web_view_get_title_fn,
+                g_webkit_view,
+                "BB10Browser Loading",
+                "local-file-uri",
+                1800,
+                local_title,
+                sizeof(local_title),
+                &wait_pass)) {
+        set_wpe_status(state, false, "WPE_LOCAL_FILE_URI_FAIL title=%s",
+                local_title[0] ? local_title : "(null)");
+        app_log("WPE_LOCAL_FILE_URI_FAIL wait_pass=%u title=%s uri=%s",
+                wait_pass,
+                local_title[0] ? local_title : "(null)",
+                local_file_uri);
+        copy_shared_debug_tail_to_path(SANDBOX_DEBUG_LOG_FILE);
+        copy_shared_debug_tail_to_path(CWD_DEBUG_LOG_FILE);
+        return false;
+    }
+
+    state->gate = PORT_GATE_WPE;
+    set_wpe_status(state, true, "WPE_LOCAL_FILE_URI_OK title=%s renderer_fd=%d",
+            local_title, g_wpe_html_smoke.renderer_fd);
+    app_log("WPE_LOCAL_FILE_URI_OK wait_pass=%u title=%s view=%p context=%p renderer_fd=%d uri=%s",
+            wait_pass,
+            local_title,
+            g_webkit_view,
+            g_webkit_context,
+            g_wpe_html_smoke.renderer_fd,
+            local_file_uri);
+    app_log("WPE_LOCAL_FILE_URI_ONLY_READY webview_create=done load_html=skipped load_uri=file");
+    return true;
+#endif
+
     (void)local_title;
     (void)reset_title;
     (void)http_title;
     (void)https_title;
+    (void)local_file_uri;
     (void)wait_pass;
     app_log("GATE6_STARTUP_PLACEHOLDER_SKIPPED reason=load-html-aborts-on-qnx");
 
@@ -4275,6 +4361,9 @@ int main(int argc, char *argv[])
 #elif WPE_LOCAL_HTML_SMOKE_ONLY
     set_browser_status(&g_state, "Local HTML smoke only");
     app_log("GATE5_SKIPPED reason=local-html-smoke-only");
+#elif WPE_LOCAL_FILE_URI_SMOKE_ONLY
+    set_browser_status(&g_state, "Local file URI smoke only");
+    app_log("GATE5_SKIPPED reason=local-file-uri-smoke-only");
 #else
     browser_start_gate5(&g_state);
 #endif
