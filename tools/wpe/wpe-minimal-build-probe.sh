@@ -245,6 +245,15 @@ if [[ -f "${platform_display_libwpe}" ]]; then
   fi
 fi
 
+dns_header="${webkit_source}/Source/WebCore/platform/network/DNS.h"
+if [[ -f "${dns_header}" ]] && ! grep -q 'BB10BROWSER_QNX_DNS_SOCKET_INCLUDE_V1' "${dns_header}"; then
+  if grep -q '#include <netinet/in.h>' "${dns_header}"; then
+    echo "Patching DNS.h to include sys/socket.h for QNX socket constants."
+    perl -0pi.bak -e 's|#include <netinet/in.h>|#include <sys/socket.h>\n#include <netinet/in.h>|' "${dns_header}"
+    printf '\n// BB10BROWSER_QNX_DNS_SOCKET_INCLUDE_V1\n' >> "${dns_header}"
+  fi
+fi
+
 page_color_sampler="${webkit_source}/Source/WebCore/page/PageColorSampler.cpp"
 if [[ -f "${page_color_sampler}" ]]; then
   if grep -q 'pow(resolvedRightHandSide.lightness - resolvedLeftHandSide.lightness, 2)' "${page_color_sampler}"; then
