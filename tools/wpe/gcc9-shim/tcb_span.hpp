@@ -286,12 +286,6 @@ class span {
     static_assert(std::is_object<ElementType>::value,
                   "A span's ElementType must be an object type (not a "
                   "reference type or void)");
-    static_assert(detail::is_complete<ElementType>::value,
-                  "A span's ElementType must be a complete type (not a forward "
-                  "declaration)");
-    static_assert(!std::is_abstract<ElementType>::value,
-                  "A span's ElementType cannot be an abstract class type");
-
     using storage_type = detail::span_storage<ElementType, Extent>;
 
 public:

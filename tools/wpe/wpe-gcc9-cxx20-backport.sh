@@ -382,6 +382,22 @@ sites.append((
     "        SegmentedVectorIterator& operator=(const SegmentedVectorIterator<T, SegmentSize>& other)",
 ))
 sites.append((
+    "Source/WTF/wtf/WeakHashSet.h",
+    "        bool operator==(const WeakHashSetConstIterator& other) const\n"
+    "        {\n"
+    "            return m_position == other.m_position;\n"
+    "        }\n"
+    "\n"
+    "    private:",
+    "        bool operator==(const WeakHashSetConstIterator& other) const\n"
+    "        {\n"
+    "            return m_position == other.m_position;\n"
+    "        }\n"
+    "        bool operator!=(const WeakHashSetConstIterator& other) const { return !(*this == other); }\n"
+    "\n"
+    "    private:",
+))
+sites.append((
     "Source/WTF/wtf/RefPtr.h",
     "    template<typename T1, typename U, typename V, typename X, typename Y, typename Z>\n"
     "    friend bool operator==(const RefPtr<T1, U, V>&, const RefPtr<X, Y, Z>&);\n"
