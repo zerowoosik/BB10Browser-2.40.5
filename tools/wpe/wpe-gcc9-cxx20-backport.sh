@@ -188,7 +188,9 @@ sites.append((
     "        return false;\n"
     "\n"
     "    return VectorTypeOperations<T>::compare(a.data(), b.data(), a.size());\n"
-    "}\n",
+    "}\n"
+    "\n"
+    "#if ASSERT_ENABLED",
     "template<typename T, size_t inlineCapacityA, typename OverflowHandlerA, size_t minCapacityA, typename MallocA, size_t inlineCapacityB, typename OverflowHandlerB, size_t minCapacityB, typename MallocB>\n"
     "bool operator==(const Vector<T, inlineCapacityA, OverflowHandlerA, minCapacityA, MallocA>& a, const Vector<T, inlineCapacityB, OverflowHandlerB, minCapacityB, MallocB>& b)\n"
     "{\n"
@@ -202,7 +204,9 @@ sites.append((
     "bool operator!=(const Vector<T, inlineCapacityA, OverflowHandlerA, minCapacityA, MallocA>& a, const Vector<T, inlineCapacityB, OverflowHandlerB, minCapacityB, MallocB>& b)\n"
     "{\n"
     "    return !(a == b);\n"
-    "}\n",
+    "}\n"
+    "\n"
+    "#if ASSERT_ENABLED",
 ))
 sites.append((
     "Source/WTF/wtf/text/StringView.h",
@@ -1432,6 +1436,25 @@ else:
             applied += 1
     else:
         failed.append("anchor drift: Source/WTF/wtf/ListHashSet.h: ListHashSetIterator comparison block")
+
+vector_path = root / "Source/WTF/wtf/Vector.h"
+vector_ne = (
+    "template<typename T, size_t inlineCapacityA, typename OverflowHandlerA, size_t minCapacityA, typename MallocA, size_t inlineCapacityB, typename OverflowHandlerB, size_t minCapacityB, typename MallocB>\n"
+    "bool operator!=(const Vector<T, inlineCapacityA, OverflowHandlerA, minCapacityA, MallocA>& a, const Vector<T, inlineCapacityB, OverflowHandlerB, minCapacityB, MallocB>& b)\n"
+    "{\n"
+    "    return !(a == b);\n"
+    "}\n"
+)
+if not vector_path.is_file():
+    failed.append("missing file: Source/WTF/wtf/Vector.h")
+else:
+    text = vector_path.read_text()
+    duplicate = vector_ne + "\n" + vector_ne
+    if duplicate in text:
+        while duplicate in text:
+            text = text.replace(duplicate, vector_ne, 1)
+        vector_path.write_text(text)
+        applied += 1
 
 for rel, old, new in sites:
     path = root / rel
