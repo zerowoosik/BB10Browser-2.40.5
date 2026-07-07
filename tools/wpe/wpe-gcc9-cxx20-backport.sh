@@ -309,6 +309,22 @@ sites.append((
     "    private:",
 ))
 sites.append((
+    "Source/WTF/wtf/BitVector.h",
+    "        bool operator==(const iterator& other) const\n"
+    "        {\n"
+    "            return m_index == other.m_index;\n"
+    "        }\n"
+    "        \n"
+    "    private:",
+    "        bool operator==(const iterator& other) const\n"
+    "        {\n"
+    "            return m_index == other.m_index;\n"
+    "        }\n"
+    "        bool operator!=(const iterator& other) const { return !(*this == other); }\n"
+    "        \n"
+    "    private:",
+))
+sites.append((
     "Source/WTF/wtf/Bag.h",
     "        bool operator==(const iterator& other) const\n"
     "        {\n"
