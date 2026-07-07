@@ -36,8 +36,9 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "0.1.8-env-symbol-smoke"
-#define WPE_LOADER_SMOKE_ONLY 1
+#define APP_VERSION "0.1.9-webview-create-smoke"
+#define WPE_LOADER_SMOKE_ONLY 0
+#define WPE_WEBVIEW_CREATE_SMOKE_ONLY 1
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -2693,7 +2694,7 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
         WPE_VIEW_ACTIVITY_STATE_FOCUSED |
         WPE_VIEW_ACTIVITY_STATE_IN_WINDOW;
 
-    app_log("wpe local html smoke start");
+    app_log("wpe webview create smoke start");
 
 #define LOAD_LOCAL_WPE_SYMBOL(field, fn_type, exported_name) \
     do { \
@@ -2989,6 +2990,19 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     app_log("wpe html view=%p", g_webkit_view);
     browser_apply_mobile_user_agent();
     connect_webkit_load_diagnostics(g_webkit_view);
+
+#if WPE_WEBVIEW_CREATE_SMOKE_ONLY
+    state->gate = PORT_GATE_WPE;
+    set_wpe_status(state, true, "WPE_WEBVIEW_CREATE_OK view=%p context=%p renderer_fd=%d",
+            g_webkit_view, g_webkit_context, g_wpe_html_smoke.renderer_fd);
+    app_log("WPE_WEBVIEW_CREATE_OK view=%p context=%p backend=%p renderer_fd=%d load_html=skipped load_uri=skipped",
+            g_webkit_view,
+            g_webkit_context,
+            g_wpe_view_backend,
+            g_wpe_html_smoke.renderer_fd);
+    app_log("WPE_WEBVIEW_CREATE_ONLY_READY webview_create=done load_html=skipped load_uri=skipped");
+    return true;
+#endif
 
     (void)html;
     (void)webkit_web_view_load_html_fn;
@@ -3333,7 +3347,7 @@ static void run_wpe_loader_smoke(app_state_t *state)
             false,
             &optional_ok,
             &optional_missing);
-    app_log("WPE_SYMBOL_NOTE load_html/load_uri/webview symbols are checked here but not called in loader-smoke-only mode");
+    app_log("WPE_SYMBOL_NOTE load_html/load_uri/webview symbols are checked here; active smoke mode decides which calls run");
     if (!webkit_required_ok) {
         set_wpe_status(state, false, "WPE_SYMBOL_SMOKE_FAIL webkit required_ok=%u missing=%u",
                 required_ok, required_missing);
@@ -4223,6 +4237,9 @@ int main(int argc, char *argv[])
 #if WPE_LOADER_SMOKE_ONLY
     set_browser_status(&g_state, "Loader/symbol smoke only");
     app_log("GATE5_SKIPPED reason=loader-symbol-smoke-only");
+#elif WPE_WEBVIEW_CREATE_SMOKE_ONLY
+    set_browser_status(&g_state, "WebView create smoke only");
+    app_log("GATE5_SKIPPED reason=webview-create-smoke-only");
 #else
     browser_start_gate5(&g_state);
 #endif
