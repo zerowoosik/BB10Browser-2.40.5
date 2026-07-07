@@ -617,6 +617,16 @@ sites.append((
     "        const CSSValueContainingVector& vector;",
 ))
 sites.append((
+    "Source/WebCore/css/StyleProperties.h",
+    "        bool operator==(std::nullptr_t) const { return index >= properties.propertyCount(); }\n"
+    "\n"
+    "    private:",
+    "        bool operator==(std::nullptr_t) const { return index >= properties.propertyCount(); }\n"
+    "        bool operator!=(std::nullptr_t) const { return !(*this == nullptr); }\n"
+    "\n"
+    "    private:",
+))
+sites.append((
     "Source/WTF/wtf/SmallSet.h",
     "        T& operator*() { ASSERT(m_index < m_capacity); return static_cast<T&>(m_buffer[m_index]); }\n"
     "        T operator*() const { ASSERT(m_index < m_capacity); return static_cast<T>(m_buffer[m_index]); }\n"
