@@ -36,9 +36,10 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "0.1.9-webview-create-smoke"
+#define APP_VERSION "0.1.10-local-html-smoke"
 #define WPE_LOADER_SMOKE_ONLY 0
-#define WPE_WEBVIEW_CREATE_SMOKE_ONLY 1
+#define WPE_WEBVIEW_CREATE_SMOKE_ONLY 0
+#define WPE_LOCAL_HTML_SMOKE_ONLY 1
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -3004,9 +3005,40 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     return true;
 #endif
 
-    (void)html;
-    (void)webkit_web_view_load_html_fn;
-    (void)webkit_web_view_get_title_fn;
+#if WPE_LOCAL_HTML_SMOKE_ONLY
+    app_log("WPE_LOCAL_HTML_START title=BB10Browser Loading base_uri=about:blank");
+    webkit_web_view_load_html_fn(g_webkit_view, html, "about:blank");
+    if (!wait_for_webkit_title_contains(webkit_web_view_get_title_fn,
+                g_webkit_view,
+                "BB10Browser Loading",
+                "local-html",
+                1500,
+                local_title,
+                sizeof(local_title),
+                &wait_pass)) {
+        set_wpe_status(state, false, "WPE_LOCAL_HTML_FAIL title=%s",
+                local_title[0] ? local_title : "(null)");
+        app_log("WPE_LOCAL_HTML_FAIL wait_pass=%u title=%s",
+                wait_pass,
+                local_title[0] ? local_title : "(null)");
+        copy_shared_debug_tail_to_path(SANDBOX_DEBUG_LOG_FILE);
+        copy_shared_debug_tail_to_path(CWD_DEBUG_LOG_FILE);
+        return false;
+    }
+
+    state->gate = PORT_GATE_WPE;
+    set_wpe_status(state, true, "WPE_LOCAL_HTML_OK title=%s renderer_fd=%d",
+            local_title, g_wpe_html_smoke.renderer_fd);
+    app_log("WPE_LOCAL_HTML_OK wait_pass=%u title=%s view=%p context=%p renderer_fd=%d load_uri=skipped",
+            wait_pass,
+            local_title,
+            g_webkit_view,
+            g_webkit_context,
+            g_wpe_html_smoke.renderer_fd);
+    app_log("WPE_LOCAL_HTML_ONLY_READY webview_create=done load_html=done load_uri=skipped");
+    return true;
+#endif
+
     (void)local_title;
     (void)reset_title;
     (void)http_title;
@@ -4240,6 +4272,9 @@ int main(int argc, char *argv[])
 #elif WPE_WEBVIEW_CREATE_SMOKE_ONLY
     set_browser_status(&g_state, "WebView create smoke only");
     app_log("GATE5_SKIPPED reason=webview-create-smoke-only");
+#elif WPE_LOCAL_HTML_SMOKE_ONLY
+    set_browser_status(&g_state, "Local HTML smoke only");
+    app_log("GATE5_SKIPPED reason=local-html-smoke-only");
 #else
     browser_start_gate5(&g_state);
 #endif
