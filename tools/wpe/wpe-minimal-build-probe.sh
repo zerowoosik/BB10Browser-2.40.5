@@ -237,6 +237,136 @@ path.write_text(text.replace(old, new, 1))
 PY
 fi
 
+notification_service="${webkit_source}/Source/WebKit/UIProcess/Notifications/glib/NotificationService.cpp"
+if [[ -f "${notification_service}" ]] &&
+    ! grep -q 'BB10BROWSER_QNX_NOTIFICATION_CAIRO_PNG_GUARD_V1' "${notification_service}"; then
+  echo "Patching NotificationService.cpp for Cairo builds without PNG stream functions."
+  python3 - "${notification_service}" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old_file = """            auto status = cairo_surface_write_to_png_stream(surface.get(), [](void* userData, const unsigned char* data, unsigned length) -> cairo_status_t {
+                int fd = *static_cast<int*>(userData);
+                while (length) {
+                    auto written = write(fd, data, length);
+                    if (written == -1)
+                        return CAIRO_STATUS_WRITE_ERROR;
+
+                    length -= written;
+                    data += written;
+                }
+                return CAIRO_STATUS_SUCCESS;
+            }, &fd);
+
+            close(fd);
+
+            return status == CAIRO_STATUS_SUCCESS ? filename.get() : CString();
+"""
+new_file = """#if CAIRO_HAS_PNG_FUNCTIONS
+            auto status = cairo_surface_write_to_png_stream(surface.get(), [](void* userData, const unsigned char* data, unsigned length) -> cairo_status_t {
+                int fd = *static_cast<int*>(userData);
+                while (length) {
+                    auto written = write(fd, data, length);
+                    if (written == -1)
+                        return CAIRO_STATUS_WRITE_ERROR;
+
+                    length -= written;
+                    data += written;
+                }
+                return CAIRO_STATUS_SUCCESS;
+            }, &fd);
+
+            close(fd);
+
+            return status == CAIRO_STATUS_SUCCESS ? filename.get() : CString();
+#else
+            close(fd);
+            return { };
+#endif
+"""
+old_buffer = """            GRefPtr<GByteArray> buffer = adoptGRef(g_byte_array_new());
+            auto status = cairo_surface_write_to_png_stream(surface.get(), [](void* userData, const unsigned char* data, unsigned length) -> cairo_status_t {
+                auto* buffer = static_cast<GByteArray*>(userData);
+                g_byte_array_append(buffer, data, length);
+                return CAIRO_STATUS_SUCCESS;
+            }, buffer.get());
+
+            if (status != CAIRO_STATUS_SUCCESS)
+                return nullptr;
+
+            return adoptGRef(g_byte_array_free_to_bytes(buffer.leakRef()));
+"""
+new_buffer = """#if CAIRO_HAS_PNG_FUNCTIONS
+            GRefPtr<GByteArray> buffer = adoptGRef(g_byte_array_new());
+            auto status = cairo_surface_write_to_png_stream(surface.get(), [](void* userData, const unsigned char* data, unsigned length) -> cairo_status_t {
+                auto* buffer = static_cast<GByteArray*>(userData);
+                g_byte_array_append(buffer, data, length);
+                return CAIRO_STATUS_SUCCESS;
+            }, buffer.get());
+
+            if (status != CAIRO_STATUS_SUCCESS)
+                return nullptr;
+
+            return adoptGRef(g_byte_array_free_to_bytes(buffer.leakRef()));
+#else
+            return nullptr;
+#endif
+"""
+if old_file not in text:
+    raise SystemExit(f"expected NotificationService file PNG block not found in {path}")
+if old_buffer not in text:
+    raise SystemExit(f"expected NotificationService buffer PNG block not found in {path}")
+text = text.replace(old_file, new_file, 1).replace(old_buffer, new_buffer, 1)
+path.write_text(text + ("\n" if not text.endswith("\n") else "") + "// BB10BROWSER_QNX_NOTIFICATION_CAIRO_PNG_GUARD_V1\n")
+PY
+fi
+
+web_automation_session_cairo="${webkit_source}/Source/WebKit/UIProcess/Automation/cairo/WebAutomationSessionCairo.cpp"
+if [[ -f "${web_automation_session_cairo}" ]] &&
+    ! grep -q 'BB10BROWSER_QNX_AUTOMATION_CAIRO_PNG_GUARD_V1' "${web_automation_session_cairo}"; then
+  echo "Patching WebAutomationSessionCairo.cpp for Cairo builds without PNG stream functions."
+  python3 - "${web_automation_session_cairo}" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = """    Vector<unsigned char> pngData;
+    cairo_surface_write_to_png_stream(surface, [](void* userData, const unsigned char* data, unsigned length) -> cairo_status_t {
+        auto* pngData = static_cast<Vector<unsigned char>*>(userData);
+        pngData->append(data, length);
+        return CAIRO_STATUS_SUCCESS;
+    }, &pngData);
+
+    if (pngData.isEmpty())
+        return std::nullopt;
+
+    return base64EncodeToString(pngData);
+"""
+new = """#if CAIRO_HAS_PNG_FUNCTIONS
+    Vector<unsigned char> pngData;
+    cairo_surface_write_to_png_stream(surface, [](void* userData, const unsigned char* data, unsigned length) -> cairo_status_t {
+        auto* pngData = static_cast<Vector<unsigned char>*>(userData);
+        pngData->append(data, length);
+        return CAIRO_STATUS_SUCCESS;
+    }, &pngData);
+
+    if (pngData.isEmpty())
+        return std::nullopt;
+
+    return base64EncodeToString(pngData);
+#else
+    return std::nullopt;
+#endif
+"""
+if old not in text:
+    raise SystemExit(f"expected WebAutomationSessionCairo PNG block not found in {path}")
+path.write_text(text.replace(old, new, 1) + ("\n" if not text.endswith("\n") else "") + "// BB10BROWSER_QNX_AUTOMATION_CAIRO_PNG_GUARD_V1\n")
+PY
+fi
+
 fe_morphology_software_applier="${webkit_source}/Source/WebCore/platform/graphics/filters/software/FEMorphologySoftwareApplier.cpp"
 if [[ -f "${fe_morphology_software_applier}" ]]; then
   if grep -q 'sqrt(paintingData.radiusX \* paintingData.radiusY)' "${fe_morphology_software_applier}"; then
