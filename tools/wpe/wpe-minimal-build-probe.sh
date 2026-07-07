@@ -254,6 +254,14 @@ if [[ -f "${transformation_matrix}" ]]; then
   fi
 fi
 
+web_event_factory="${webkit_source}/Source/WebKit/Shared/libwpe/WebEventFactory.cpp"
+if [[ -f "${web_event_factory}" ]]; then
+  if grep -q 'std::copysign(1,' "${web_event_factory}"; then
+    echo "Patching WebEventFactory.cpp copysign() argument types for QNX GCC/libstdc++."
+    perl -0pi.bak -e 's|std::copysign\(1, event2D->x_axis\)|std::copysign(1.0, event2D->x_axis)|g; s|std::copysign\(1, event2D->y_axis\)|std::copysign(1.0, event2D->y_axis)|g; s|std::copysign\(1, event->value\)|std::copysign(1.0, static_cast<double>(event->value))|g' "${web_event_factory}"
+  fi
+fi
+
 platform_display_libwpe="${webkit_source}/Source/WebCore/platform/graphics/libwpe/PlatformDisplayLibWPE.cpp"
 if [[ -f "${platform_display_libwpe}" ]]; then
   if grep -q 'getPlatformDisplay(eglPlatform, eglNativeDisplay, nullptr)' "${platform_display_libwpe}"; then
