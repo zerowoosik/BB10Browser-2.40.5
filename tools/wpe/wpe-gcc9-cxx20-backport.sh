@@ -180,6 +180,31 @@ sites.append((
     "    constexpr bool operator<(Seconds other) const",
 ))
 sites.append((
+    "Source/WTF/wtf/Vector.h",
+    "template<typename T, size_t inlineCapacityA, typename OverflowHandlerA, size_t minCapacityA, typename MallocA, size_t inlineCapacityB, typename OverflowHandlerB, size_t minCapacityB, typename MallocB>\n"
+    "bool operator==(const Vector<T, inlineCapacityA, OverflowHandlerA, minCapacityA, MallocA>& a, const Vector<T, inlineCapacityB, OverflowHandlerB, minCapacityB, MallocB>& b)\n"
+    "{\n"
+    "    if (a.size() != b.size())\n"
+    "        return false;\n"
+    "\n"
+    "    return VectorTypeOperations<T>::compare(a.data(), b.data(), a.size());\n"
+    "}\n",
+    "template<typename T, size_t inlineCapacityA, typename OverflowHandlerA, size_t minCapacityA, typename MallocA, size_t inlineCapacityB, typename OverflowHandlerB, size_t minCapacityB, typename MallocB>\n"
+    "bool operator==(const Vector<T, inlineCapacityA, OverflowHandlerA, minCapacityA, MallocA>& a, const Vector<T, inlineCapacityB, OverflowHandlerB, minCapacityB, MallocB>& b)\n"
+    "{\n"
+    "    if (a.size() != b.size())\n"
+    "        return false;\n"
+    "\n"
+    "    return VectorTypeOperations<T>::compare(a.data(), b.data(), a.size());\n"
+    "}\n"
+    "\n"
+    "template<typename T, size_t inlineCapacityA, typename OverflowHandlerA, size_t minCapacityA, typename MallocA, size_t inlineCapacityB, typename OverflowHandlerB, size_t minCapacityB, typename MallocB>\n"
+    "bool operator!=(const Vector<T, inlineCapacityA, OverflowHandlerA, minCapacityA, MallocA>& a, const Vector<T, inlineCapacityB, OverflowHandlerB, minCapacityB, MallocB>& b)\n"
+    "{\n"
+    "    return !(a == b);\n"
+    "}\n",
+))
+sites.append((
     "Source/WTF/wtf/text/StringView.h",
     "inline bool operator==(StringView a, StringView b) { return equal(a, b); }\n"
     "inline bool operator==(StringView a, ASCIILiteral b) { return equal(a, b); }\n"
