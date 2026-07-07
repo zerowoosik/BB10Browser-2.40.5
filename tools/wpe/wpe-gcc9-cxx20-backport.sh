@@ -588,6 +588,16 @@ sites.append((
     "inline WTF::TextStream& operator<<(WTF::TextStream& stream, const GridTrackList& list) { return stream << list.list; }",
 ))
 sites.append((
+    "Source/WebCore/workers/ScriptBuffer.h",
+    "bool operator==(const ScriptBuffer&, const ScriptBuffer&);\n"
+    "\n"
+    "} // namespace WebCore",
+    "bool operator==(const ScriptBuffer&, const ScriptBuffer&);\n"
+    "inline bool operator!=(const ScriptBuffer& a, const ScriptBuffer& b) { return !(a == b); }\n"
+    "\n"
+    "} // namespace WebCore",
+))
+sites.append((
     "Source/WTF/wtf/SmallSet.h",
     "        T& operator*() { ASSERT(m_index < m_capacity); return static_cast<T&>(m_buffer[m_index]); }\n"
     "        T operator*() const { ASSERT(m_index < m_capacity); return static_cast<T>(m_buffer[m_index]); }\n"
