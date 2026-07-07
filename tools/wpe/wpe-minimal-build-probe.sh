@@ -271,6 +271,14 @@ if [[ -f "${raster_shape}" ]]; then
   fi
 fi
 
+svg_parser_utilities="${webkit_source}/Source/WebCore/svg/SVGParserUtilities.cpp"
+if [[ -f "${svg_parser_utilities}" ]]; then
+  if grep -q 'pow(10.0, expsign \* static_cast<int>(exponent))' "${svg_parser_utilities}"; then
+    echo "Patching SVGParserUtilities.cpp pow() exponent type for QNX GCC/libstdc++."
+    perl -0pi.bak -e 's|pow\(10\.0, expsign \* static_cast<int>\(exponent\)\)|pow(10.0, static_cast<double>(expsign * static_cast<int>(exponent)))|g' "${svg_parser_utilities}"
+  fi
+fi
+
 page_color_sampler="${webkit_source}/Source/WebCore/page/PageColorSampler.cpp"
 if [[ -f "${page_color_sampler}" ]]; then
   if grep -q 'pow(resolvedRightHandSide.lightness - resolvedLeftHandSide.lightness, 2)' "${page_color_sampler}"; then
