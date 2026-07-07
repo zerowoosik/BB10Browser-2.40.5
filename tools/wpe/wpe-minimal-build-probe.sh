@@ -302,6 +302,10 @@ if [[ -f "${file_system_storage_handle}" ]]; then
     echo "Patching FileSystemStorageHandle.cpp log2() argument type for QNX GCC/libstdc++."
     perl -0pi.bak -e 's|std::log2\(newCapacity\)|std::log2(static_cast<double>(newCapacity))|g' "${file_system_storage_handle}"
   fi
+  if grep -q 'pow(2, (int)std::log2' "${file_system_storage_handle}"; then
+    echo "Patching FileSystemStorageHandle.cpp pow() argument types for QNX GCC/libstdc++."
+    perl -0pi.bak -e 's|pow\(2, \(int\)std::log2\(static_cast<double>\(newCapacity\)\) \+ 1\)|pow(2.0, static_cast<double>((int)std::log2(static_cast<double>(newCapacity)) + 1))|g; s|pow\(2, \(int\)std::log2\(newCapacity\) \+ 1\)|pow(2.0, static_cast<double>((int)std::log2(static_cast<double>(newCapacity)) + 1))|g' "${file_system_storage_handle}"
+  fi
 fi
 
 page_color_sampler="${webkit_source}/Source/WebCore/page/PageColorSampler.cpp"
