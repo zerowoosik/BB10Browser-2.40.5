@@ -254,6 +254,15 @@ if [[ -f "${dns_header}" ]] && ! grep -q 'BB10BROWSER_QNX_DNS_SOCKET_INCLUDE_V1'
   fi
 fi
 
+path_operation="${webkit_source}/Source/WebCore/rendering/PathOperation.cpp"
+if [[ -f "${path_operation}" ]]; then
+  if grep -q 'std::pow(std::max(distances.left(), distances.right()), 2)' "${path_operation}" ||
+      grep -q 'std::pow(std::min(distances.left(), distances.right()), 2)' "${path_operation}"; then
+    echo "Patching PathOperation.cpp pow() integer literal argument types for QNX GCC/libstdc++."
+    perl -0pi.bak -e 's|std::pow\(std::max\(distances\.left\(\), distances\.right\(\)\), 2\)|std::pow(std::max(distances.left(), distances.right()), 2.0)|g; s|std::pow\(std::max\(distances\.top\(\), distances\.bottom\(\)\), 2\)|std::pow(std::max(distances.top(), distances.bottom()), 2.0)|g; s|std::pow\(std::min\(distances\.left\(\), distances\.right\(\)\), 2\)|std::pow(std::min(distances.left(), distances.right()), 2.0)|g; s|std::pow\(std::min\(distances\.top\(\), distances\.bottom\(\)\), 2\)|std::pow(std::min(distances.top(), distances.bottom()), 2.0)|g' "${path_operation}"
+  fi
+fi
+
 page_color_sampler="${webkit_source}/Source/WebCore/page/PageColorSampler.cpp"
 if [[ -f "${page_color_sampler}" ]]; then
   if grep -q 'pow(resolvedRightHandSide.lightness - resolvedLeftHandSide.lightness, 2)' "${page_color_sampler}"; then
