@@ -296,6 +296,14 @@ if [[ -f "${svg_parser_utilities}" ]]; then
   fi
 fi
 
+file_system_storage_handle="${webkit_source}/Source/WebKit/NetworkProcess/storage/FileSystemStorageHandle.cpp"
+if [[ -f "${file_system_storage_handle}" ]]; then
+  if grep -q 'std::log2(newCapacity)' "${file_system_storage_handle}"; then
+    echo "Patching FileSystemStorageHandle.cpp log2() argument type for QNX GCC/libstdc++."
+    perl -0pi.bak -e 's|std::log2\(newCapacity\)|std::log2(static_cast<double>(newCapacity))|g' "${file_system_storage_handle}"
+  fi
+fi
+
 page_color_sampler="${webkit_source}/Source/WebCore/page/PageColorSampler.cpp"
 if [[ -f "${page_color_sampler}" ]]; then
   if grep -q 'pow(resolvedRightHandSide.lightness - resolvedLeftHandSide.lightness, 2)' "${page_color_sampler}"; then
