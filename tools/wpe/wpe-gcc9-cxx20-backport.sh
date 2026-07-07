@@ -164,6 +164,22 @@ sites.append((
     "constexpr bool operator<(Int128Impl lhs, Int128Impl rhs) {",
 ))
 sites.append((
+    "Source/WTF/wtf/Seconds.h",
+    "    constexpr bool operator==(Seconds other) const\n"
+    "    {\n"
+    "        return m_value == other.m_value;\n"
+    "    }\n"
+    "    \n"
+    "    constexpr bool operator<(Seconds other) const",
+    "    constexpr bool operator==(Seconds other) const\n"
+    "    {\n"
+    "        return m_value == other.m_value;\n"
+    "    }\n"
+    "    constexpr bool operator!=(Seconds other) const { return !(*this == other); }\n"
+    "    \n"
+    "    constexpr bool operator<(Seconds other) const",
+))
+sites.append((
     "Source/WTF/wtf/text/StringView.h",
     "inline bool operator==(StringView a, StringView b) { return equal(a, b); }\n"
     "inline bool operator==(StringView a, ASCIILiteral b) { return equal(a, b); }\n"
