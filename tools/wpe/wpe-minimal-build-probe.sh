@@ -829,7 +829,11 @@ build_target() {
 
   echo
   echo "Building Ninja target: ${target}"
-  ninja -j "${jobs}" "${target}"
+  # Keep going after failures (-k 0) so a single build pass surfaces every
+  # GCC9 operator!= / comparison error at once instead of one per rebuild.
+  # Harmless for a clean build: ninja still exits non-zero if anything failed,
+  # so WPE_MINIMAL_BUILD_OK only prints on full success.
+  ninja -k 0 -j "${jobs}" "${target}"
 }
 
 build_first_available() {
