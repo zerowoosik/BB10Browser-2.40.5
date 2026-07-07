@@ -3166,7 +3166,9 @@ static void run_wpe_loader_smoke(app_state_t *state)
     static const char *required_symbols[] = {
         "webkit_web_context_new",
         "webkit_web_view_new",
-        "webkit_web_view_new_with_context",
+        "webkit_web_view_new_with_context"
+    };
+    static const char *optional_symbols[] = {
         "webkit_form_submission_step_get_type"
     };
 
@@ -3216,11 +3218,25 @@ static void run_wpe_loader_smoke(app_state_t *state)
 
         if (!resolve_jsc_symbol(handle, required_symbols[i], &symbol, error, sizeof(error))) {
             set_wpe_status(state, false, "%s", error);
-            dlclose(handle);
+            g_wpe_library_handle = handle;
+            app_log("wpe dlopen handle retained after required symbol failure=%p", handle);
             return;
         }
 
         app_log("wpe symbol ok %s=%p", required_symbols[i], symbol);
+    }
+
+    for (i = 0; i < sizeof(optional_symbols) / sizeof(optional_symbols[0]); i++) {
+        void *symbol = NULL;
+
+        dlerror();
+        symbol = dlsym(handle, optional_symbols[i]);
+        if (dlerror() || !symbol) {
+            app_log("wpe optional symbol missing %s", optional_symbols[i]);
+            continue;
+        }
+
+        app_log("wpe optional symbol ok %s=%p", optional_symbols[i], symbol);
     }
 
     for (i = 0; i < sizeof(wpe_core_candidates) / sizeof(wpe_core_candidates[0]); i++) {
@@ -3238,7 +3254,8 @@ static void run_wpe_loader_smoke(app_state_t *state)
 
     if (!core_handle) {
         set_wpe_status(state, false, "libwpe dlopen failed: %s", last_error ? last_error : "unknown");
-        dlclose(handle);
+        g_wpe_library_handle = handle;
+        app_log("wpe dlopen handle retained after libwpe failure=%p", handle);
         return;
     }
 
@@ -3247,8 +3264,9 @@ static void run_wpe_loader_smoke(app_state_t *state)
         void *symbol = NULL; \
         if (!resolve_jsc_symbol(core_handle, exported_name, &symbol, error, sizeof(error))) { \
             set_wpe_status(state, false, "%s", error); \
-            dlclose(core_handle); \
-            dlclose(handle); \
+            g_wpe_core_handle = core_handle; \
+            g_wpe_library_handle = handle; \
+            app_log("wpe handles retained after libwpe symbol failure webkit=%p core=%p", handle, core_handle); \
             return; \
         } \
         field = (fn_type)symbol; \

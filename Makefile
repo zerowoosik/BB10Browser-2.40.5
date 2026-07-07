@@ -66,14 +66,16 @@ prepare-jsc-runtime:
 prepare-wpe-runtime: prepare-jsc-runtime
 	@if not exist "$(WPE_RUNTIME_LIB_SRC)" (echo Missing WPE runtime lib directory: $(WPE_RUNTIME_LIB_SRC) & exit /B 1)
 	@if not exist "$(WPE_BACKEND_LIB_SRC)\libWPEBackend-bb10.so" (echo Missing WPE backend library: $(WPE_BACKEND_LIB_SRC)\libWPEBackend-bb10.so & exit /B 1)
+	@if exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)" rmdir /S /Q "$(RUNTIME_PACKAGE_LIBEXEC_DIR)"
 	@copy /Y "$(WPE_RUNTIME_LIB_SRC)\*.so*" "$(RUNTIME_PACKAGE_LIB_DIR)\"
 	@if exist "$(WPE_RUNTIME_LIB_SRC)\*.dat" copy /Y "$(WPE_RUNTIME_LIB_SRC)\*.dat" "$(RUNTIME_PACKAGE_LIB_DIR)\"
 	@if exist "$(WPE_RUNTIME_LIB_SRC)\cacert.pem" copy /Y "$(WPE_RUNTIME_LIB_SRC)\cacert.pem" "$(RUNTIME_PACKAGE_LIB_DIR)\"
 	@if exist "$(WPE_RUNTIME_LIB_SRC)\gio" xcopy /E /I /Y "$(WPE_RUNTIME_LIB_SRC)\gio" "$(RUNTIME_PACKAGE_LIB_DIR)\gio\"
 	@copy /Y "$(WPE_BACKEND_LIB_SRC)\libWPEBackend-bb10.so" "$(RUNTIME_PACKAGE_LIB_DIR)\"
 	@if exist "$(WPE_RUNTIME_LIB_SRC)\wpe-webkit-1.0" xcopy /E /I /Y "$(WPE_RUNTIME_LIB_SRC)\wpe-webkit-1.0" "$(RUNTIME_PACKAGE_LIB_DIR)\wpe-webkit-1.0\"
-	@if exist "$(WPE_RUNTIME_LIBEXEC_SRC)" (if exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)" rmdir /S /Q "$(RUNTIME_PACKAGE_LIBEXEC_DIR)")
 	@if exist "$(WPE_RUNTIME_LIBEXEC_SRC)" xcopy /E /I /Y "$(WPE_RUNTIME_LIBEXEC_SRC)" "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\"
+	@if not exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPEWebProcess.bin" (echo Missing packaged WPEWebProcess.bin from $(WPE_RUNTIME_LIBEXEC_SRC) & exit /B 1)
+	@if not exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPENetworkProcess.bin" (echo Missing packaged WPENetworkProcess.bin from $(WPE_RUNTIME_LIBEXEC_SRC) & exit /B 1)
 	@if exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0" $(QCC) -Vgcc_ntoarmv7le -O2 -Wall -o "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPEWebProcess" tools\wpe\wpe-process-env-wrapper.c
 	@if exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0" copy /Y "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPEWebProcess" "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPENetworkProcess"
 
