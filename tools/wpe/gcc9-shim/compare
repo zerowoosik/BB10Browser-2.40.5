@@ -1,0 +1,100 @@
+#pragma once
+
+namespace std {
+
+class strong_ordering {
+public:
+    constexpr explicit strong_ordering(int value)
+        : m_value(value)
+    {
+    }
+
+    constexpr int __value() const { return m_value; }
+
+    static const strong_ordering less;
+    static const strong_ordering equal;
+    static const strong_ordering equivalent;
+    static const strong_ordering greater;
+
+private:
+    int m_value;
+};
+
+inline constexpr strong_ordering strong_ordering::less { -1 };
+inline constexpr strong_ordering strong_ordering::equal { 0 };
+inline constexpr strong_ordering strong_ordering::equivalent { 0 };
+inline constexpr strong_ordering strong_ordering::greater { 1 };
+
+constexpr bool operator==(strong_ordering ordering, int zero) { return zero == 0 && ordering.__value() == 0; }
+constexpr bool operator==(int zero, strong_ordering ordering) { return ordering == zero; }
+constexpr bool operator!=(strong_ordering ordering, int zero) { return !(ordering == zero); }
+constexpr bool operator!=(int zero, strong_ordering ordering) { return !(ordering == zero); }
+constexpr bool operator<(strong_ordering ordering, int zero) { return zero == 0 && ordering.__value() < 0; }
+constexpr bool operator<(int zero, strong_ordering ordering) { return zero == 0 && ordering.__value() > 0; }
+constexpr bool operator>(strong_ordering ordering, int zero) { return zero == 0 && ordering.__value() > 0; }
+constexpr bool operator>(int zero, strong_ordering ordering) { return zero == 0 && ordering.__value() < 0; }
+constexpr bool operator<=(strong_ordering ordering, int zero) { return zero == 0 && ordering.__value() <= 0; }
+constexpr bool operator<=(int zero, strong_ordering ordering) { return zero == 0 && ordering.__value() >= 0; }
+constexpr bool operator>=(strong_ordering ordering, int zero) { return zero == 0 && ordering.__value() >= 0; }
+constexpr bool operator>=(int zero, strong_ordering ordering) { return zero == 0 && ordering.__value() <= 0; }
+
+class partial_ordering {
+public:
+    constexpr explicit partial_ordering(int value, bool unordered = false)
+        : m_value(value)
+        , m_unordered(unordered)
+    {
+    }
+
+    constexpr partial_ordering(strong_ordering ordering)
+        : m_value(ordering.__value())
+        , m_unordered(false)
+    {
+    }
+
+    constexpr int __value() const { return m_value; }
+    constexpr bool __unordered() const { return m_unordered; }
+
+    static const partial_ordering less;
+    static const partial_ordering equivalent;
+    static const partial_ordering greater;
+    static const partial_ordering unordered;
+
+private:
+    int m_value;
+    bool m_unordered;
+};
+
+inline constexpr partial_ordering partial_ordering::less { -1 };
+inline constexpr partial_ordering partial_ordering::equivalent { 0 };
+inline constexpr partial_ordering partial_ordering::greater { 1 };
+inline constexpr partial_ordering partial_ordering::unordered { 0, true };
+
+constexpr bool operator==(partial_ordering ordering, int zero) { return zero == 0 && !ordering.__unordered() && ordering.__value() == 0; }
+constexpr bool operator==(int zero, partial_ordering ordering) { return ordering == zero; }
+constexpr bool operator!=(partial_ordering ordering, int zero) { return !(ordering == zero); }
+constexpr bool operator!=(int zero, partial_ordering ordering) { return !(ordering == zero); }
+constexpr bool operator<(partial_ordering ordering, int zero) { return zero == 0 && !ordering.__unordered() && ordering.__value() < 0; }
+constexpr bool operator<(int zero, partial_ordering ordering) { return zero == 0 && !ordering.__unordered() && ordering.__value() > 0; }
+constexpr bool operator>(partial_ordering ordering, int zero) { return zero == 0 && !ordering.__unordered() && ordering.__value() > 0; }
+constexpr bool operator>(int zero, partial_ordering ordering) { return zero == 0 && !ordering.__unordered() && ordering.__value() < 0; }
+constexpr bool operator<=(partial_ordering ordering, int zero) { return zero == 0 && !ordering.__unordered() && ordering.__value() <= 0; }
+constexpr bool operator<=(int zero, partial_ordering ordering) { return zero == 0 && !ordering.__unordered() && ordering.__value() >= 0; }
+constexpr bool operator>=(partial_ordering ordering, int zero) { return zero == 0 && !ordering.__unordered() && ordering.__value() >= 0; }
+constexpr bool operator>=(int zero, partial_ordering ordering) { return zero == 0 && !ordering.__unordered() && ordering.__value() <= 0; }
+
+constexpr bool is_eq(partial_ordering ordering) { return ordering == 0; }
+constexpr bool is_neq(partial_ordering ordering) { return ordering != 0; }
+constexpr bool is_lt(partial_ordering ordering) { return ordering < 0; }
+constexpr bool is_lteq(partial_ordering ordering) { return ordering <= 0; }
+constexpr bool is_gt(partial_ordering ordering) { return ordering > 0; }
+constexpr bool is_gteq(partial_ordering ordering) { return ordering >= 0; }
+
+constexpr bool is_eq(strong_ordering ordering) { return ordering == 0; }
+constexpr bool is_neq(strong_ordering ordering) { return ordering != 0; }
+constexpr bool is_lt(strong_ordering ordering) { return ordering < 0; }
+constexpr bool is_lteq(strong_ordering ordering) { return ordering <= 0; }
+constexpr bool is_gt(strong_ordering ordering) { return ordering > 0; }
+constexpr bool is_gteq(strong_ordering ordering) { return ordering >= 0; }
+
+}

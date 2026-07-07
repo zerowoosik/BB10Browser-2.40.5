@@ -38,13 +38,13 @@ if ! grep -q 'BB10BROWSER_GCC9_BACKPORT' "${webkit_common}"; then
   exit 0
 fi
 
-echo "Installing std::span shim into the source tree..."
-if [[ ! -f "${shim_src}/span" || ! -f "${shim_src}/tcb_span.hpp" ]]; then
+echo "Installing std::span/std::compare shims into the source tree..."
+if [[ ! -f "${shim_src}/span" || ! -f "${shim_src}/tcb_span.hpp" || ! -f "${shim_src}/compare" ]]; then
   echo "gcc9-shim headers not found next to this script: ${shim_src}" >&2
   exit 21
 fi
 mkdir -p "${webkit_source}/bb10-gcc9-shim"
-cp -f "${shim_src}/span" "${shim_src}/tcb_span.hpp" "${webkit_source}/bb10-gcc9-shim/"
+cp -f "${shim_src}/span" "${shim_src}/tcb_span.hpp" "${shim_src}/compare" "${webkit_source}/bb10-gcc9-shim/"
 
 echo "Expanding C++20 defaulted operator== sites for GCC 9.3..."
 WEBKIT_SOURCE_FOR_PY="${webkit_source}" python3 - <<'PY'
