@@ -162,6 +162,64 @@ if [[ -f "${geometry_utilities}" ]]; then
   fi
 fi
 
+image_buffer_utilities_cairo="${webkit_source}/Source/WebCore/platform/graphics/cairo/ImageBufferUtilitiesCairo.cpp"
+if [[ -f "${image_buffer_utilities_cairo}" ]] &&
+    ! grep -q 'BB10BROWSER_QNX_CAIRO_PNG_GUARD_V1' "${image_buffer_utilities_cairo}"; then
+  echo "Patching ImageBufferUtilitiesCairo.cpp for Cairo builds without PNG stream functions."
+  python3 - "${image_buffer_utilities_cairo}" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = """#if !PLATFORM(GTK)
+static cairo_status_t writeFunction(void* output, const unsigned char* data, unsigned length)
+{
+    if (!reinterpret_cast<Vector<uint8_t>*>(output)->tryAppend(data, length))
+        return CAIRO_STATUS_WRITE_ERROR;
+    return CAIRO_STATUS_SUCCESS;
+}
+
+static bool encodeImage(cairo_surface_t* image, const String& mimeType, Vector<uint8_t>* output)
+{
+    ASSERT_UNUSED(mimeType, mimeType == \"image/png\"_s); // Only PNG output is supported for now.
+
+    return cairo_surface_write_to_png_stream(image, writeFunction, output) == CAIRO_STATUS_SUCCESS;
+}
+
+Vector<uint8_t> encodeData(cairo_surface_t* image, const String& mimeType, std::optional<double>)
+"""
+new = """#if !PLATFORM(GTK)
+#if CAIRO_HAS_PNG_FUNCTIONS
+static cairo_status_t writeFunction(void* output, const unsigned char* data, unsigned length)
+{
+    if (!reinterpret_cast<Vector<uint8_t>*>(output)->tryAppend(data, length))
+        return CAIRO_STATUS_WRITE_ERROR;
+    return CAIRO_STATUS_SUCCESS;
+}
+
+static bool encodeImage(cairo_surface_t* image, const String& mimeType, Vector<uint8_t>* output)
+{
+    ASSERT_UNUSED(mimeType, mimeType == \"image/png\"_s); // Only PNG output is supported for now.
+
+    return cairo_surface_write_to_png_stream(image, writeFunction, output) == CAIRO_STATUS_SUCCESS;
+}
+#else
+static bool encodeImage(cairo_surface_t*, const String&, Vector<uint8_t>*)
+{
+    return false;
+}
+#endif
+// BB10BROWSER_QNX_CAIRO_PNG_GUARD_V1
+
+Vector<uint8_t> encodeData(cairo_surface_t* image, const String& mimeType, std::optional<double>)
+"""
+if old not in text:
+    raise SystemExit(f"expected ImageBufferUtilitiesCairo non-GTK encode block not found in {path}")
+path.write_text(text.replace(old, new, 1))
+PY
+fi
+
 page_color_sampler="${webkit_source}/Source/WebCore/page/PageColorSampler.cpp"
 if [[ -f "${page_color_sampler}" ]]; then
   if grep -q 'pow(resolvedRightHandSide.lightness - resolvedLeftHandSide.lightness, 2)' "${page_color_sampler}"; then
