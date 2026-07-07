@@ -293,6 +293,20 @@ sites.append((
     "    private:",
 ))
 sites.append((
+    "Source/WTF/wtf/Bag.h",
+    "        bool operator==(const iterator& other) const\n"
+    "        {\n"
+    "            return m_node == other.m_node;\n"
+    "        }\n\n"
+    "    private:",
+    "        bool operator==(const iterator& other) const\n"
+    "        {\n"
+    "            return m_node == other.m_node;\n"
+    "        }\n"
+    "        bool operator!=(const iterator& other) const { return !(*this == other); }\n\n"
+    "    private:",
+))
+sites.append((
     "Source/WTF/wtf/RefPtr.h",
     "    template<typename T1, typename U, typename V, typename X, typename Y, typename Z>\n"
     "    friend bool operator==(const RefPtr<T1, U, V>&, const RefPtr<X, Y, Z>&);\n"
@@ -821,6 +835,48 @@ sites.append((
     "    return equal(a.uid(), b);\n"
     "}\n\n"
     "inline bool operator!=(PropertyName a, const char* b) { return !(a == b); }",
+))
+sites.append((
+    "Source/JavaScriptCore/runtime/ISO8601.h",
+    "    friend bool operator==(PlainTime lhs, PlainTime rhs)\n"
+    "    {\n"
+    "        return lhs.hour() == rhs.hour()\n"
+    "            && lhs.minute() == rhs.minute()\n"
+    "            && lhs.second() == rhs.second()\n"
+    "            && lhs.millisecond() == rhs.millisecond()\n"
+    "            && lhs.microsecond() == rhs.microsecond()\n"
+    "            && lhs.nanosecond() == rhs.nanosecond();\n"
+    "    }\n\n"
+    "private:",
+    "    friend bool operator==(PlainTime lhs, PlainTime rhs)\n"
+    "    {\n"
+    "        return lhs.hour() == rhs.hour()\n"
+    "            && lhs.minute() == rhs.minute()\n"
+    "            && lhs.second() == rhs.second()\n"
+    "            && lhs.millisecond() == rhs.millisecond()\n"
+    "            && lhs.microsecond() == rhs.microsecond()\n"
+    "            && lhs.nanosecond() == rhs.nanosecond();\n"
+    "    }\n"
+    "    friend bool operator!=(PlainTime lhs, PlainTime rhs) { return !(lhs == rhs); }\n\n"
+    "private:",
+))
+sites.append((
+    "Source/JavaScriptCore/runtime/ISO8601.h",
+    "    friend bool operator==(PlainDate lhs, PlainDate rhs)\n"
+    "    {\n"
+    "        return lhs.year() == rhs.year()\n"
+    "            && lhs.month() == rhs.month()\n"
+    "            && lhs.day() == rhs.day();\n"
+    "    }\n\n"
+    "    int32_t year() const { return m_year; }",
+    "    friend bool operator==(PlainDate lhs, PlainDate rhs)\n"
+    "    {\n"
+    "        return lhs.year() == rhs.year()\n"
+    "            && lhs.month() == rhs.month()\n"
+    "            && lhs.day() == rhs.day();\n"
+    "    }\n"
+    "    friend bool operator!=(PlainDate lhs, PlainDate rhs) { return !(lhs == rhs); }\n\n"
+    "    int32_t year() const { return m_year; }",
 ))
 sites.append((
     "Source/JavaScriptCore/parser/Nodes.h",
