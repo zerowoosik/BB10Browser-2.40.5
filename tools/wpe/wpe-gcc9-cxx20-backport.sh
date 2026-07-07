@@ -363,6 +363,94 @@ sites.append((
     "    // *this = *this * t (i.e., a multRight)",
 ))
 sites.append((
+    "Source/WebCore/platform/graphics/IntPoint.h",
+    "inline bool operator==(const IntPoint& a, const IntPoint& b)\n"
+    "{\n"
+    "    return a.x() == b.x() && a.y() == b.y();\n"
+    "}\n",
+    "inline bool operator==(const IntPoint& a, const IntPoint& b)\n"
+    "{\n"
+    "    return a.x() == b.x() && a.y() == b.y();\n"
+    "}\n"
+    "inline bool operator!=(const IntPoint& a, const IntPoint& b) { return !(a == b); }\n",
+))
+sites.append((
+    "Source/WebCore/platform/graphics/IntSize.h",
+    "constexpr bool operator==(const IntSize& a, const IntSize& b)\n"
+    "{\n"
+    "    return a.width() == b.width() && a.height() == b.height();\n"
+    "}\n",
+    "constexpr bool operator==(const IntSize& a, const IntSize& b)\n"
+    "{\n"
+    "    return a.width() == b.width() && a.height() == b.height();\n"
+    "}\n"
+    "constexpr bool operator!=(const IntSize& a, const IntSize& b) { return !(a == b); }\n",
+))
+sites.append((
+    "Source/WebCore/platform/graphics/IntRect.h",
+    "inline bool operator==(const IntRect& a, const IntRect& b)\n"
+    "{\n"
+    "    return a.location() == b.location() && a.size() == b.size();\n"
+    "}\n",
+    "inline bool operator==(const IntRect& a, const IntRect& b)\n"
+    "{\n"
+    "    return a.location() == b.location() && a.size() == b.size();\n"
+    "}\n"
+    "inline bool operator!=(const IntRect& a, const IntRect& b) { return !(a == b); }\n",
+))
+sites.append((
+    "Source/WebCore/platform/graphics/FloatPoint.h",
+    "inline bool operator==(const FloatPoint& a, const FloatPoint& b)\n"
+    "{\n"
+    "    return a.x() == b.x() && a.y() == b.y();\n"
+    "}\n",
+    "inline bool operator==(const FloatPoint& a, const FloatPoint& b)\n"
+    "{\n"
+    "    return a.x() == b.x() && a.y() == b.y();\n"
+    "}\n"
+    "inline bool operator!=(const FloatPoint& a, const FloatPoint& b) { return !(a == b); }\n",
+))
+sites.append((
+    "Source/WebCore/platform/graphics/FloatSize.h",
+    "inline bool operator==(const FloatSize& a, const FloatSize& b)\n"
+    "{\n"
+    "    return a.width() == b.width() && a.height() == b.height();\n"
+    "}\n",
+    "inline bool operator==(const FloatSize& a, const FloatSize& b)\n"
+    "{\n"
+    "    return a.width() == b.width() && a.height() == b.height();\n"
+    "}\n"
+    "inline bool operator!=(const FloatSize& a, const FloatSize& b) { return !(a == b); }\n",
+))
+sites.append((
+    "Source/WebCore/platform/graphics/FloatRect.h",
+    "inline bool operator==(const FloatRect& a, const FloatRect& b)\n"
+    "{\n"
+    "    return a.location() == b.location() && a.size() == b.size();\n"
+    "}\n",
+    "inline bool operator==(const FloatRect& a, const FloatRect& b)\n"
+    "{\n"
+    "    return a.location() == b.location() && a.size() == b.size();\n"
+    "}\n"
+    "inline bool operator!=(const FloatRect& a, const FloatRect& b) { return !(a == b); }\n",
+))
+sites.append((
+    "Source/WebCore/platform/graphics/Color.h",
+    "inline bool operator==(const Color& a, const Color& b)\n"
+    "{\n"
+    "    if (a.isOutOfLine() || b.isOutOfLine())\n"
+    "        return outOfLineComponentsEqual(a, b);\n"
+    "    return a.m_colorAndFlags == b.m_colorAndFlags;\n"
+    "}\n",
+    "inline bool operator==(const Color& a, const Color& b)\n"
+    "{\n"
+    "    if (a.isOutOfLine() || b.isOutOfLine())\n"
+    "        return outOfLineComponentsEqual(a, b);\n"
+    "    return a.m_colorAndFlags == b.m_colorAndFlags;\n"
+    "}\n"
+    "inline bool operator!=(const Color& a, const Color& b) { return !(a == b); }\n",
+))
+sites.append((
     "Source/WTF/wtf/SmallSet.h",
     "        T& operator*() { ASSERT(m_index < m_capacity); return static_cast<T&>(m_buffer[m_index]); }\n"
     "        T operator*() const { ASSERT(m_index < m_capacity); return static_cast<T>(m_buffer[m_index]); }\n"
