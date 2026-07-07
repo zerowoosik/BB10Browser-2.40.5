@@ -451,6 +451,143 @@ sites.append((
     "inline bool operator!=(const Color& a, const Color& b) { return !(a == b); }\n",
 ))
 sites.append((
+    "Source/WebCore/rendering/style/GridArea.h",
+    "    bool operator==(const GridSpan& o) const\n"
+    "    {\n"
+    "        return m_type == o.m_type && m_startLine == o.m_startLine && m_endLine == o.m_endLine;\n"
+    "    }\n"
+    "\n"
+    "    unsigned integerSpan() const",
+    "    bool operator==(const GridSpan& o) const\n"
+    "    {\n"
+    "        return m_type == o.m_type && m_startLine == o.m_startLine && m_endLine == o.m_endLine;\n"
+    "    }\n"
+    "    bool operator!=(const GridSpan& o) const { return !(*this == o); }\n"
+    "\n"
+    "    unsigned integerSpan() const",
+))
+sites.append((
+    "Source/WebCore/rendering/style/GridArea.h",
+    "    bool operator==(const GridArea& o) const\n"
+    "    {\n"
+    "        return columns == o.columns && rows == o.rows;\n"
+    "    }\n"
+    "\n"
+    "    GridSpan columns;",
+    "    bool operator==(const GridArea& o) const\n"
+    "    {\n"
+    "        return columns == o.columns && rows == o.rows;\n"
+    "    }\n"
+    "    bool operator!=(const GridArea& o) const { return !(*this == o); }\n"
+    "\n"
+    "    GridSpan columns;",
+))
+sites.append((
+    "Source/WebCore/rendering/style/GridArea.h",
+    "inline bool operator==(const NamedGridAreaMap& a, const NamedGridAreaMap& b) { return a.map == b.map; }\n"
+    "\n"
+    "} // namespace WebCore",
+    "inline bool operator==(const NamedGridAreaMap& a, const NamedGridAreaMap& b) { return a.map == b.map; }\n"
+    "inline bool operator!=(const NamedGridAreaMap& a, const NamedGridAreaMap& b) { return !(a == b); }\n"
+    "\n"
+    "} // namespace WebCore",
+))
+sites.append((
+    "Source/WebCore/rendering/style/StyleGridData.h",
+    "inline bool operator==(const NamedGridLinesMap& a, const NamedGridLinesMap& b) { return a.map == b.map; }\n"
+    "inline bool operator!=(const NamedGridLinesMap& a, const NamedGridLinesMap& b) { return a.map != b.map; }",
+    "inline bool operator==(const NamedGridLinesMap& a, const NamedGridLinesMap& b) { return a.map == b.map; }\n"
+    "inline bool operator!=(const NamedGridLinesMap& a, const NamedGridLinesMap& b) { return !(a == b); }",
+))
+sites.append((
+    "Source/WebCore/rendering/style/StyleGridData.h",
+    "struct GridTrackEntrySubgrid {\n"
+    "    bool operator==(const GridTrackEntrySubgrid&) const\n"
+    "    {\n"
+    "        return true;\n"
+    "    }\n"
+    "};",
+    "struct GridTrackEntrySubgrid {\n"
+    "    bool operator==(const GridTrackEntrySubgrid&) const\n"
+    "    {\n"
+    "        return true;\n"
+    "    }\n"
+    "    bool operator!=(const GridTrackEntrySubgrid& other) const { return !(*this == other); }\n"
+    "};",
+))
+sites.append((
+    "Source/WebCore/rendering/style/StyleGridData.h",
+    "struct GridTrackEntryMasonry {\n"
+    "    bool operator==(const GridTrackEntryMasonry&) const\n"
+    "    {\n"
+    "        return true;\n"
+    "    }\n"
+    "};",
+    "struct GridTrackEntryMasonry {\n"
+    "    bool operator==(const GridTrackEntryMasonry&) const\n"
+    "    {\n"
+    "        return true;\n"
+    "    }\n"
+    "    bool operator!=(const GridTrackEntryMasonry& other) const { return !(*this == other); }\n"
+    "};",
+))
+sites.append((
+    "Source/WebCore/rendering/style/StyleGridData.h",
+    "    bool operator==(const GridTrackEntryRepeat& other) const\n"
+    "    {\n"
+    "        return repeats == other.repeats && list == other.list;\n"
+    "    }\n"
+    "\n"
+    "    unsigned repeats;",
+    "    bool operator==(const GridTrackEntryRepeat& other) const\n"
+    "    {\n"
+    "        return repeats == other.repeats && list == other.list;\n"
+    "    }\n"
+    "    bool operator!=(const GridTrackEntryRepeat& other) const { return !(*this == other); }\n"
+    "\n"
+    "    unsigned repeats;",
+))
+sites.append((
+    "Source/WebCore/rendering/style/StyleGridData.h",
+    "    bool operator==(const GridTrackEntryAutoRepeat& other) const\n"
+    "    {\n"
+    "        return type == other.type && list == other.list;\n"
+    "    }\n"
+    "\n"
+    "    AutoRepeatType type;",
+    "    bool operator==(const GridTrackEntryAutoRepeat& other) const\n"
+    "    {\n"
+    "        return type == other.type && list == other.list;\n"
+    "    }\n"
+    "    bool operator!=(const GridTrackEntryAutoRepeat& other) const { return !(*this == other); }\n"
+    "\n"
+    "    AutoRepeatType type;",
+))
+sites.append((
+    "Source/WebCore/rendering/style/StyleGridData.h",
+    "    bool operator==(const MasonryAutoFlow& other) const\n"
+    "    { \n"
+    "        return placementAlgorithm == other.placementAlgorithm && placementOrder == other.placementOrder;\n"
+    "    }\n"
+    "\n"
+    "    MasonryAutoFlowPlacementAlgorithm placementAlgorithm;",
+    "    bool operator==(const MasonryAutoFlow& other) const\n"
+    "    { \n"
+    "        return placementAlgorithm == other.placementAlgorithm && placementOrder == other.placementOrder;\n"
+    "    }\n"
+    "    bool operator!=(const MasonryAutoFlow& other) const { return !(*this == other); }\n"
+    "\n"
+    "    MasonryAutoFlowPlacementAlgorithm placementAlgorithm;",
+))
+sites.append((
+    "Source/WebCore/rendering/style/StyleGridData.h",
+    "inline bool operator==(const GridTrackList& a, const GridTrackList& b) { return a.list == b.list; }\n"
+    "inline WTF::TextStream& operator<<(WTF::TextStream& stream, const GridTrackList& list) { return stream << list.list; }",
+    "inline bool operator==(const GridTrackList& a, const GridTrackList& b) { return a.list == b.list; }\n"
+    "inline bool operator!=(const GridTrackList& a, const GridTrackList& b) { return !(a == b); }\n"
+    "inline WTF::TextStream& operator<<(WTF::TextStream& stream, const GridTrackList& list) { return stream << list.list; }",
+))
+sites.append((
     "Source/WTF/wtf/SmallSet.h",
     "        T& operator*() { ASSERT(m_index < m_capacity); return static_cast<T&>(m_buffer[m_index]); }\n"
     "        T operator*() const { ASSERT(m_index < m_capacity); return static_cast<T>(m_buffer[m_index]); }\n"
