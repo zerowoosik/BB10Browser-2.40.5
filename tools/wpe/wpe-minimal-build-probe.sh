@@ -263,6 +263,14 @@ if [[ -f "${path_operation}" ]]; then
   fi
 fi
 
+raster_shape="${webkit_source}/Source/WebCore/rendering/shapes/RasterShape.cpp"
+if [[ -f "${raster_shape}" ]]; then
+  if grep -q 'sqrt(2)' "${raster_shape}"; then
+    echo "Patching RasterShape.cpp sqrt() integer literal argument type for QNX GCC/libstdc++."
+    perl -0pi.bak -e 's|sqrt\(2\)|sqrt(2.0)|g' "${raster_shape}"
+  fi
+fi
+
 page_color_sampler="${webkit_source}/Source/WebCore/page/PageColorSampler.cpp"
 if [[ -f "${page_color_sampler}" ]]; then
   if grep -q 'pow(resolvedRightHandSide.lightness - resolvedLeftHandSide.lightness, 2)' "${page_color_sampler}"; then
