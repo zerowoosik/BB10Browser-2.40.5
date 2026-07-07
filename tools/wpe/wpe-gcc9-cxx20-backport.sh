@@ -1673,17 +1673,38 @@ else:
         vector_path.write_text(text)
         applied += 1
 
+duplicate_operator_lines = [
+    ("Source/WebCore/platform/graphics/IntPoint.h", "inline bool operator!=(const IntPoint& a, const IntPoint& b) { return !(a == b); }\n"),
+    ("Source/WebCore/platform/graphics/IntSize.h", "constexpr bool operator!=(const IntSize& a, const IntSize& b) { return !(a == b); }\n"),
+    ("Source/WebCore/platform/graphics/IntRect.h", "inline bool operator!=(const IntRect& a, const IntRect& b) { return !(a == b); }\n"),
+    ("Source/WebCore/platform/graphics/FloatPoint.h", "inline bool operator!=(const FloatPoint& a, const FloatPoint& b) { return !(a == b); }\n"),
+    ("Source/WebCore/platform/graphics/FloatSize.h", "inline bool operator!=(const FloatSize& a, const FloatSize& b) { return !(a == b); }\n"),
+    ("Source/WebCore/platform/graphics/FloatRect.h", "inline bool operator!=(const FloatRect& a, const FloatRect& b) { return !(a == b); }\n"),
+    ("Source/WebCore/platform/graphics/Color.h", "inline bool operator!=(const Color& a, const Color& b) { return !(a == b); }\n"),
+]
+for rel, line in duplicate_operator_lines:
+    path = root / rel
+    if not path.is_file():
+        failed.append(f"missing file: {rel}")
+        continue
+    text = path.read_text()
+    pattern = re.compile(f"(?:{re.escape(line)}){{2,}}")
+    new_text, count = pattern.subn(line, text)
+    if count:
+        path.write_text(new_text)
+        applied += 1
+
 for rel, old, new in sites:
     path = root / rel
     if not path.is_file():
         failed.append(f"missing file: {rel}")
         continue
     text = path.read_text()
-    if old in text:
+    if new in text:
+        skipped += 1
+    elif old in text:
         path.write_text(text.replace(old, new, 1))
         applied += 1
-    elif new in text:
-        skipped += 1
     else:
         failed.append(f"anchor drift: {rel}: {old.strip()}")
 
