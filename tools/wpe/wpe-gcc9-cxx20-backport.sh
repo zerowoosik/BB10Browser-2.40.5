@@ -784,6 +784,45 @@ sites.append((
     "inline bool operator!=(const Identifier& a, const char* b) { return !(a == b); }",
 ))
 sites.append((
+    "Source/JavaScriptCore/runtime/PropertyName.h",
+    "inline bool operator==(PropertyName a, const Identifier& b)\n"
+    "{\n"
+    "    return a.uid() == b.impl();\n"
+    "}\n\n"
+    "inline bool operator==(const Identifier& a, PropertyName b)\n"
+    "{\n"
+    "    return a.impl() == b.uid();\n"
+    "}\n\n"
+    "inline bool operator==(PropertyName a, PropertyName b)\n"
+    "{\n"
+    "    return a.uid() == b.uid();\n"
+    "}\n\n"
+    "inline bool operator==(PropertyName a, const char* b)\n"
+    "{\n"
+    "    return equal(a.uid(), b);\n"
+    "}",
+    "inline bool operator==(PropertyName a, const Identifier& b)\n"
+    "{\n"
+    "    return a.uid() == b.impl();\n"
+    "}\n\n"
+    "inline bool operator!=(PropertyName a, const Identifier& b) { return !(a == b); }\n\n"
+    "inline bool operator==(const Identifier& a, PropertyName b)\n"
+    "{\n"
+    "    return a.impl() == b.uid();\n"
+    "}\n\n"
+    "inline bool operator!=(const Identifier& a, PropertyName b) { return !(a == b); }\n\n"
+    "inline bool operator==(PropertyName a, PropertyName b)\n"
+    "{\n"
+    "    return a.uid() == b.uid();\n"
+    "}\n\n"
+    "inline bool operator!=(PropertyName a, PropertyName b) { return !(a == b); }\n\n"
+    "inline bool operator==(PropertyName a, const char* b)\n"
+    "{\n"
+    "    return equal(a.uid(), b);\n"
+    "}\n\n"
+    "inline bool operator!=(PropertyName a, const char* b) { return !(a == b); }",
+))
+sites.append((
     "Source/JavaScriptCore/parser/Nodes.h",
     "        bool operator==(const FunctionMetadataNode&) const;\n\n"
     "    public:",
