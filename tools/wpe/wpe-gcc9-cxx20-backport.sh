@@ -44,7 +44,16 @@ if [[ ! -f "${shim_src}/span" || ! -f "${shim_src}/tcb_span.hpp" || ! -f "${shim
   exit 21
 fi
 mkdir -p "${webkit_source}/bb10-gcc9-shim"
-cp -f "${shim_src}/span" "${shim_src}/tcb_span.hpp" "${shim_src}/compare" "${webkit_source}/bb10-gcc9-shim/"
+install_shim_header() {
+  local src="$1"
+  local dst="$2"
+  if [[ ! -f "${dst}" ]] || ! cmp -s "${src}" "${dst}"; then
+    cp -f "${src}" "${dst}"
+  fi
+}
+install_shim_header "${shim_src}/span" "${webkit_source}/bb10-gcc9-shim/span"
+install_shim_header "${shim_src}/tcb_span.hpp" "${webkit_source}/bb10-gcc9-shim/tcb_span.hpp"
+install_shim_header "${shim_src}/compare" "${webkit_source}/bb10-gcc9-shim/compare"
 
 echo "Expanding C++20 defaulted operator== sites for GCC 9.3..."
 WEBKIT_SOURCE_FOR_PY="${webkit_source}" python3 - <<'PY'
