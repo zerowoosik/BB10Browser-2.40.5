@@ -36,7 +36,8 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "0.1.6-skip-load-html"
+#define APP_VERSION "0.1.7-loader-symbol-smoke"
+#define WPE_LOADER_SMOKE_ONLY 1
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -1849,6 +1850,52 @@ static bool load_jsc_api(void *handle, jsc_api_t *api, char *error, size_t error
     return true;
 }
 
+static bool probe_symbol_table(void *handle, const char *library_name, const char *group_name,
+        const char *const *symbols, size_t symbol_count, bool required,
+        unsigned *ok_count, unsigned *missing_count)
+{
+    bool all_present = true;
+    size_t i;
+
+    for (i = 0; i < symbol_count; i++) {
+        void *symbol = NULL;
+        char error[256];
+
+        if (resolve_jsc_symbol(handle, symbols[i], &symbol, error, sizeof(error))) {
+            if (ok_count) {
+                (*ok_count)++;
+            }
+            app_log("SYMBOL_SMOKE_OK library=%s group=%s required=%d name=%s ptr=%p",
+                    library_name,
+                    group_name,
+                    required ? 1 : 0,
+                    symbols[i],
+                    symbol);
+        } else {
+            if (missing_count) {
+                (*missing_count)++;
+            }
+            if (required) {
+                all_present = false;
+            }
+            app_log("SYMBOL_SMOKE_MISSING library=%s group=%s required=%d name=%s detail=%s",
+                    library_name,
+                    group_name,
+                    required ? 1 : 0,
+                    symbols[i],
+                    error);
+        }
+    }
+
+    app_log("SYMBOL_SMOKE_SUMMARY library=%s group=%s required=%d count=%u all_present=%d",
+            library_name,
+            group_name,
+            required ? 1 : 0,
+            (unsigned)symbol_count,
+            all_present ? 1 : 0);
+    return all_present;
+}
+
 static void copy_js_string(const jsc_api_t *api, JSStringRef string, char *buffer, size_t buffer_size)
 {
     if (!string || buffer_size == 0) {
@@ -3135,13 +3182,66 @@ static void run_wpe_loader_smoke(app_state_t *state)
         "lib/libwpe-1.0.so.1",
         "app/native/lib/libwpe-1.0.so.1"
     };
-    static const char *required_symbols[] = {
+    static const char *webkit_required_symbols[] = {
         "webkit_web_context_new",
         "webkit_web_view_new",
-        "webkit_web_view_new_with_context"
+        "webkit_web_view_new_with_context",
+        "webkit_web_view_backend_new",
+        "webkit_web_view_load_uri",
+        "webkit_web_view_get_title"
     };
-    static const char *optional_symbols[] = {
+    static const char *webkit_optional_symbols[] = {
+        "webkit_web_context_new_ephemeral",
+        "webkit_web_context_set_tls_errors_policy",
+        "webkit_web_view_load_html",
+        "webkit_web_view_reload",
+        "webkit_web_view_go_back",
+        "webkit_web_view_go_forward",
+        "webkit_web_view_can_go_back",
+        "webkit_web_view_can_go_forward",
+        "webkit_web_view_get_settings",
+        "webkit_settings_set_user_agent",
+        "webkit_settings_set_enable_javascript",
+        "webkit_settings_set_javascript_can_open_windows_automatically",
+        "webkit_settings_set_enable_webgl",
+        "webkit_settings_set_enable_webaudio",
+        "webkit_settings_set_enable_media_stream",
+        "webkit_settings_set_enable_mediasource",
+        "webkit_settings_set_enable_accelerated_2d_canvas",
+        "webkit_settings_set_enable_html5_database",
+        "webkit_settings_set_enable_html5_local_storage",
+        "webkit_settings_set_enable_offline_web_application_cache",
+        "webkit_settings_set_enable_page_cache",
+        "webkit_settings_set_enable_developer_extras",
+        "webkit_settings_set_enable_write_console_messages_to_stdout",
+        "webkit_web_context_set_cache_model",
+        "webkit_web_view_terminate_web_process",
+        "webkit_web_view_run_javascript",
+        "webkit_web_view_run_javascript_finish",
+        "webkit_javascript_result_get_js_value",
+        "webkit_javascript_result_unref",
+        "jsc_value_to_string",
+        "webkit_memory_pressure_settings_new",
+        "webkit_memory_pressure_settings_set_memory_limit",
+        "webkit_web_context_get_type",
         "webkit_form_submission_step_get_type"
+    };
+    static const char *wpe_view_required_symbols[] = {
+        "wpe_view_backend_create_with_backend_interface",
+        "wpe_view_backend_destroy",
+        "wpe_view_backend_dispatch_set_size",
+        "wpe_view_backend_add_activity_state",
+        "wpe_view_backend_dispatch_pointer_event",
+        "wpe_view_backend_dispatch_axis_event",
+        "wpe_view_backend_dispatch_touch_event"
+    };
+    static const char *glib_required_symbols[] = {
+        "g_main_context_iteration",
+        "g_free"
+    };
+    static const char *gobject_required_symbols[] = {
+        "g_signal_connect_data",
+        "g_object_new"
     };
 
     void *handle = NULL;
@@ -3152,6 +3252,14 @@ static void run_wpe_loader_smoke(app_state_t *state)
     const char *loaded_backend = NULL;
     char error[256];
     int renderer_fd = -1;
+    unsigned required_ok = 0;
+    unsigned required_missing = 0;
+    unsigned optional_ok = 0;
+    unsigned optional_missing = 0;
+    bool webkit_required_ok = false;
+    bool wpe_view_required_ok = false;
+    bool glib_required_ok = false;
+    bool gobject_required_ok = false;
     size_t i;
     WPELoaderInitFn wpe_loader_init_fn = NULL;
     WPELoaderGetLoadedImplementationLibraryNameFn wpe_loader_get_loaded_fn = NULL;
@@ -3185,30 +3293,29 @@ static void run_wpe_loader_smoke(app_state_t *state)
         return;
     }
 
-    for (i = 0; i < sizeof(required_symbols) / sizeof(required_symbols[0]); i++) {
-        void *symbol = NULL;
-
-        if (!resolve_jsc_symbol(handle, required_symbols[i], &symbol, error, sizeof(error))) {
-            set_wpe_status(state, false, "%s", error);
-            g_wpe_library_handle = handle;
-            app_log("wpe dlopen handle retained after required symbol failure=%p", handle);
-            return;
-        }
-
-        app_log("wpe symbol ok %s=%p", required_symbols[i], symbol);
-    }
-
-    for (i = 0; i < sizeof(optional_symbols) / sizeof(optional_symbols[0]); i++) {
-        void *symbol = NULL;
-
-        dlerror();
-        symbol = dlsym(handle, optional_symbols[i]);
-        if (dlerror() || !symbol) {
-            app_log("wpe optional symbol missing %s", optional_symbols[i]);
-            continue;
-        }
-
-        app_log("wpe optional symbol ok %s=%p", optional_symbols[i], symbol);
+    webkit_required_ok = probe_symbol_table(handle,
+            "libWPEWebKit-1.0.so.3",
+            "webkit-required",
+            webkit_required_symbols,
+            sizeof(webkit_required_symbols) / sizeof(webkit_required_symbols[0]),
+            true,
+            &required_ok,
+            &required_missing);
+    probe_symbol_table(handle,
+            "libWPEWebKit-1.0.so.3",
+            "webkit-optional-symbol-only",
+            webkit_optional_symbols,
+            sizeof(webkit_optional_symbols) / sizeof(webkit_optional_symbols[0]),
+            false,
+            &optional_ok,
+            &optional_missing);
+    app_log("WPE_SYMBOL_NOTE load_html/load_uri/webview symbols are checked here but not called in loader-smoke-only mode");
+    if (!webkit_required_ok) {
+        set_wpe_status(state, false, "WPE_SYMBOL_SMOKE_FAIL webkit required_ok=%u missing=%u",
+                required_ok, required_missing);
+        g_wpe_library_handle = handle;
+        app_log("wpe dlopen handle retained after webkit symbol smoke failure=%p", handle);
+        return;
     }
 
     for (i = 0; i < sizeof(wpe_core_candidates) / sizeof(wpe_core_candidates[0]); i++) {
@@ -3267,10 +3374,69 @@ static void run_wpe_loader_smoke(app_state_t *state)
 
 #undef LOAD_WPE_SYMBOL
 
+    wpe_view_required_ok = probe_symbol_table(core_handle,
+            "libwpe-1.0.so.1",
+            "wpe-view-required",
+            wpe_view_required_symbols,
+            sizeof(wpe_view_required_symbols) / sizeof(wpe_view_required_symbols[0]),
+            true,
+            &required_ok,
+            &required_missing);
+
+    if (!g_glib_handle) {
+        g_glib_handle = dlopen("libglib-2.0.so.0", RTLD_NOW | RTLD_GLOBAL);
+        if (!g_glib_handle) {
+            app_log("LIBRARY_SMOKE_FAIL library=libglib-2.0.so.0 error=%s", dlerror());
+        } else {
+            app_log("LIBRARY_SMOKE_OK library=libglib-2.0.so.0 handle=%p", g_glib_handle);
+        }
+    }
+    if (g_glib_handle) {
+        glib_required_ok = probe_symbol_table(g_glib_handle,
+                "libglib-2.0.so.0",
+                "glib-required",
+                glib_required_symbols,
+                sizeof(glib_required_symbols) / sizeof(glib_required_symbols[0]),
+                true,
+                &required_ok,
+                &required_missing);
+    }
+
+    if (!g_gobject_handle) {
+        g_gobject_handle = dlopen("libgobject-2.0.so.0", RTLD_NOW | RTLD_GLOBAL);
+        if (!g_gobject_handle) {
+            app_log("LIBRARY_SMOKE_FAIL library=libgobject-2.0.so.0 error=%s", dlerror());
+        } else {
+            app_log("LIBRARY_SMOKE_OK library=libgobject-2.0.so.0 handle=%p", g_gobject_handle);
+        }
+    }
+    if (g_gobject_handle) {
+        gobject_required_ok = probe_symbol_table(g_gobject_handle,
+                "libgobject-2.0.so.0",
+                "gobject-required",
+                gobject_required_symbols,
+                sizeof(gobject_required_symbols) / sizeof(gobject_required_symbols[0]),
+                true,
+                &required_ok,
+                &required_missing);
+    }
+
+    if (!wpe_view_required_ok || !glib_required_ok || !gobject_required_ok) {
+        set_wpe_status(state, false,
+                "WPE_SYMBOL_SMOKE_FAIL required_ok=%u required_missing=%u optional_ok=%u optional_missing=%u",
+                required_ok, required_missing, optional_ok, optional_missing);
+        g_wpe_core_handle = core_handle;
+        g_wpe_library_handle = handle;
+        app_log("wpe handles retained after symbol smoke failure webkit=%p core=%p",
+                handle, core_handle);
+        return;
+    }
+
     if (!wpe_loader_init_fn("libWPEBackend-bb10.so")) {
         set_wpe_status(state, false, "wpe_loader_init(libWPEBackend-bb10.so) failed");
-        dlclose(core_handle);
-        dlclose(handle);
+        g_wpe_core_handle = core_handle;
+        g_wpe_library_handle = handle;
+        app_log("wpe handles retained after loader init failure webkit=%p core=%p", handle, core_handle);
         return;
     }
 
@@ -3280,8 +3446,9 @@ static void run_wpe_loader_smoke(app_state_t *state)
     renderer_fd = wpe_renderer_host_create_client_fn();
     if (renderer_fd < 0) {
         set_wpe_status(state, false, "wpe_renderer_host_create_client failed");
-        dlclose(core_handle);
-        dlclose(handle);
+        g_wpe_core_handle = core_handle;
+        g_wpe_library_handle = handle;
+        app_log("wpe handles retained after renderer fd failure webkit=%p core=%p", handle, core_handle);
         return;
     }
     app_log("wpe renderer host client fd=%d", renderer_fd);
@@ -3297,8 +3464,9 @@ static void run_wpe_loader_smoke(app_state_t *state)
             wpe_renderer_backend_egl_destroy_fn(backend);
         }
         close(renderer_fd);
-        dlclose(core_handle);
-        dlclose(handle);
+        g_wpe_core_handle = core_handle;
+        g_wpe_library_handle = handle;
+        app_log("wpe handles retained after backend object failure webkit=%p core=%p", handle, core_handle);
         return;
     }
 
@@ -3313,8 +3481,12 @@ static void run_wpe_loader_smoke(app_state_t *state)
     wpe_renderer_backend_egl_destroy_fn(backend);
     close(renderer_fd);
 
-    set_wpe_status(state, true, "WPE_LOAD_OK symbols=%u backend=%s fd=%d",
-            (unsigned)(sizeof(required_symbols) / sizeof(required_symbols[0])),
+    set_wpe_status(state, true,
+            "WPE_SYMBOL_SMOKE_OK required_ok=%u required_missing=%u optional_ok=%u optional_missing=%u backend=%s fd=%d",
+            required_ok,
+            required_missing,
+            optional_ok,
+            optional_missing,
             loaded_backend ? loaded_backend : "unknown", renderer_fd);
     g_wpe_library_handle = handle;
     g_wpe_core_handle = core_handle;
@@ -3322,6 +3494,10 @@ static void run_wpe_loader_smoke(app_state_t *state)
     app_log("libwpe dlopen handle retained=%p", g_wpe_core_handle);
 
     if (state->wpe_smoke_ok) {
+#if WPE_LOADER_SMOKE_ONLY
+        state->gate = PORT_GATE_WPE;
+        app_log("WPE_LOADER_ONLY_READY webview_create=skipped load_html=skipped load_uri=skipped");
+#else
         run_wpe_local_html_smoke(state, handle, core_handle,
                 wpe_renderer_host_create_client_fn,
                 wpe_renderer_backend_egl_create_fn,
@@ -3331,6 +3507,7 @@ static void run_wpe_loader_smoke(app_state_t *state)
                 wpe_renderer_backend_egl_target_destroy_fn,
                 wpe_renderer_backend_egl_target_initialize_fn,
                 wpe_renderer_backend_egl_target_get_native_window_fn);
+#endif
     }
 
     app_log("wpe load smoke end ok=%d", state->wpe_smoke_ok ? 1 : 0);
@@ -4014,7 +4191,12 @@ int main(int argc, char *argv[])
     app_log("post-jsc frame rendered");
 
     run_wpe_loader_smoke(&g_state);
+#if WPE_LOADER_SMOKE_ONLY
+    set_browser_status(&g_state, "Loader/symbol smoke only");
+    app_log("GATE5_SKIPPED reason=loader-symbol-smoke-only");
+#else
     browser_start_gate5(&g_state);
+#endif
     render_status_counted(&g_state);
     app_log("post-wpe frame rendered");
 
