@@ -154,6 +154,14 @@ if [[ -f "${timing_function}" ]]; then
   fi
 fi
 
+geometry_utilities="${webkit_source}/Source/WebCore/platform/graphics/GeometryUtilities.cpp"
+if [[ -f "${geometry_utilities}" ]]; then
+  if grep -q 'fmod(angle, 360)' "${geometry_utilities}"; then
+    echo "Patching GeometryUtilities.cpp fmod() integer literal argument type for QNX GCC/libstdc++."
+    perl -0pi.bak -e 's|fmod\(angle, 360\)|fmod(angle, 360.0f)|g' "${geometry_utilities}"
+  fi
+fi
+
 page_color_sampler="${webkit_source}/Source/WebCore/page/PageColorSampler.cpp"
 if [[ -f "${page_color_sampler}" ]]; then
   if grep -q 'pow(resolvedRightHandSide.lightness - resolvedLeftHandSide.lightness, 2)' "${page_color_sampler}"; then
