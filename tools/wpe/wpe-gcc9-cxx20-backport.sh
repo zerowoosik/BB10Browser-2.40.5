@@ -1916,4 +1916,51 @@ if [[ -n "${leftover}" ]]; then
   echo "${leftover}" >&2
 fi
 
+# GCC 9.3 does not synthesize operator!= from operator== (a C++20 rewrite added
+# in GCC 10). WebKit 2.42.x relies on it for hundreds of class types, producing
+# ~800 "no match for operator!=" errors across WebCore. Instead of patching every
+# type, inject constrained operator!= templates into the WTF and WebCore
+# namespaces via WebCore/config.h (included first by every WebCore TU). The
+# templates are SFINAE-constrained to class types that have operator==, excluding
+# std::optional/variant/pair/tuple so their own library operator!= keeps winning
+# (their element comparisons still resolve to these templates via ADL).
+webcore_config="${webkit_source}/Source/WebCore/config.h"
+if [[ -f "${webcore_config}" ]] &&
+    ! grep -q 'BB10BROWSER_QNX_GCC9_GENERIC_NOTEQUAL_V1' "${webcore_config}"; then
+  echo "Injecting generic GCC9 operator!= templates into WebCore/config.h"
+  cat >> "${webcore_config}" <<'NEQEOF'
+
+// BB10BROWSER_QNX_GCC9_GENERIC_NOTEQUAL_V1
+#if defined(__QNXNTO__)
+#include <cstddef>
+#include <optional>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+#include <variant>
+namespace WTF {
+namespace BB10NotEqualDetail {
+template<typename> struct IsStd : std::false_type { };
+template<typename U> struct IsStd<std::optional<U>> : std::true_type { };
+template<typename... U> struct IsStd<std::variant<U...>> : std::true_type { };
+template<typename A, typename B> struct IsStd<std::pair<A, B>> : std::true_type { };
+template<typename... U> struct IsStd<std::tuple<U...>> : std::true_type { };
+template<typename T>
+constexpr bool eligible = std::is_class<T>::value && !IsStd<T>::value;
+}
+template<typename T, typename = std::enable_if_t<BB10NotEqualDetail::eligible<T>>>
+inline auto operator!=(const T& a, const T& b) -> decltype(static_cast<bool>(a == b)) { return !(a == b); }
+template<typename T, typename = std::enable_if_t<BB10NotEqualDetail::eligible<T>>>
+inline auto operator!=(const T& a, std::nullptr_t) -> decltype(static_cast<bool>(a == nullptr)) { return !(a == nullptr); }
+}
+namespace WebCore {
+template<typename T, typename = std::enable_if_t<WTF::BB10NotEqualDetail::eligible<T>>>
+inline auto operator!=(const T& a, const T& b) -> decltype(static_cast<bool>(a == b)) { return !(a == b); }
+template<typename T, typename = std::enable_if_t<WTF::BB10NotEqualDetail::eligible<T>>>
+inline auto operator!=(const T& a, std::nullptr_t) -> decltype(static_cast<bool>(a == nullptr)) { return !(a == nullptr); }
+}
+#endif
+NEQEOF
+fi
+
 echo "GCC9 C++20 backport OK: ${webkit_source}"
