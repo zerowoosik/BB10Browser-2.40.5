@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "0.2.1-touch-scroll-rlimit"
+#define APP_VERSION "0.2.2-mem-governor"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -76,6 +76,14 @@
 #define BROWSER_LOAD_TIMEOUT_MS 120000
 #define BROWSER_DOM_PROBE_MAX 6
 #define BROWSER_MEM_GUARD_DEFAULT_MB 650
+/* Staged memory governor: keep usage inside a healthy band instead of letting
+ * the page run until a hard cap kills it. */
+#define BROWSER_GOV_CACHE_CLEAR_MB 800
+#define BROWSER_GOV_SUSPEND_MB 720
+#define BROWSER_GOV_RESUME_MB 780
+#define BROWSER_GOV_CACHE_CLEAR_INTERVAL_MS 30000
+#define BROWSER_RECOVER_WINDOW_MS 60000
+#define BROWSER_RECOVER_MAX_PER_WINDOW 2
 #define BROWSER_MEM_GUARD_MIN_MB 650
 #define BROWSER_WEBPROC_MEM_LIMIT_MB 384
 #define BROWSER_MEM_GUARD_RETRIP_MS 10000
@@ -146,6 +154,7 @@ typedef void *(*WebKitWebViewGetSettingsFn)(void *view);
 typedef void (*WebKitSettingsSetUserAgentFn)(void *settings, const char *user_agent);
 typedef void (*WebKitSettingsSetBoolFn)(void *settings, int enabled);
 typedef void (*WebKitWebContextSetCacheModelFn)(void *context, int cache_model);
+typedef void (*WebKitWebContextClearCacheFn)(void *context);
 typedef void (*WebKitWebViewTerminateWebProcessFn)(void *view);
 typedef void *(*WebKitMemoryPressureSettingsNewFn)(void);
 typedef void (*WebKitMemoryPressureSettingsSetMemoryLimitFn)(void *settings, unsigned int memory_limit_mb);
@@ -315,6 +324,10 @@ typedef struct {
     int browser_touch_last_y;
     int browser_touch_start_x;
     int browser_touch_start_y;
+    bool browser_page_suspended;
+    long long browser_last_cache_clear_ms;
+    long long browser_recover_window_start_ms;
+    int browser_recover_count;
     bool browser_load_committed;
     int browser_last_web_x;
     int browser_last_web_y;
@@ -352,6 +365,9 @@ static void *g_webkit_view_backend;
 static void *g_webkit_context;
 static void *g_webkit_view;
 static GMainContextIterationFn g_main_context_iteration_fn;
+static WebKitWebContextClearCacheFn g_webkit_web_context_clear_cache_fn;
+static WPEViewBackendAddActivityStateFn g_wpe_view_backend_add_activity_state_fn;
+static WPEViewBackendAddActivityStateFn g_wpe_view_backend_remove_activity_state_fn;
 static WPEViewBackendDispatchSetSizeFn g_wpe_view_backend_dispatch_set_size_fn;
 static WPEViewBackendDispatchPointerEventFn g_wpe_view_backend_dispatch_pointer_event_fn;
 static WPEViewBackendDispatchAxisEventFn g_wpe_view_backend_dispatch_axis_event_fn;
@@ -1019,15 +1035,17 @@ static void configure_wpe_child_environment(void)
     /* Keep JS enabled for real pages, but size JSC as a low-memory device so
      * GC starts before Naver's bootstrap can starve the QNX kernel. */
     setenv("JSC_forceRAMSize", "134217728", 1);
-    /* The 1536/768/850 values proved too loose: the kernel still reset during
-     * Naver browsing on 2026-07-08. Cap the WebProcess hard enough that a
-     * runaway burst dies with ENOMEM before kernel resources do. Each value
-     * can be tuned without a rebuild via shared/sandbox config files. */
+    /* Virtual address-space caps (AS/DATA) are disabled: a 32-bit WebProcess
+     * reserves large VA regions at startup, and AS=1024MB made execv itself
+     * fail with ENOMEM (instant crash loop on 2026-07-08). The kernel guard
+     * is RLIMIT_FREEMEM (physical memory share); staying inside it is the
+     * job of the staged memory governor, not of hard caps. Each value can be
+     * tuned without a rebuild via shared/sandbox config files. */
     {
         char rlimit_buf[64];
         const char *rlimit_source = NULL;
-        const char *as_mb = "1024";
-        const char *data_mb = "640";
+        const char *as_mb = "0";
+        const char *data_mb = "0";
         const char *freemem_permille = "350";
         static char as_override[16];
         static char data_override[16];
@@ -2403,13 +2421,34 @@ static void browser_recover_after_web_process_death(const char *cause)
     app_state_t *state = &g_state;
     const char *url = state->browser_committed_url[0] ?
         state->browser_committed_url : BROWSER_DEFAULT_URL;
+    long long now = now_ms();
 
     state->browser_load_in_progress = false;
+    state->browser_page_suspended = false;
+
+    /* Loading the crash page relaunches the WebProcess; if that relaunch also
+     * dies, an unbounded loop respawns the process several times a second.
+     * Allow only a couple of automatic recoveries per minute, then stop and
+     * leave recovery to an explicit user action (R key). */
+    if (state->browser_recover_window_start_ms <= 0 ||
+            now - state->browser_recover_window_start_ms >= BROWSER_RECOVER_WINDOW_MS) {
+        state->browser_recover_window_start_ms = now;
+        state->browser_recover_count = 0;
+    }
+    state->browser_recover_count++;
 
     set_browser_status(state, "WebProcess died (%s)", cause);
-    app_log("WEB_PROCESS_DEAD_FINAL cause=%s url=%s mode=%s freemem_mb=%lld",
+    app_log("WEB_PROCESS_DEAD_FINAL cause=%s url=%s mode=%s freemem_mb=%lld recover_count=%d",
             cause, url, browser_mode_name(state->browser_mode),
-            device_free_memory_mb());
+            device_free_memory_mb(), state->browser_recover_count);
+
+    if (state->browser_recover_count > BROWSER_RECOVER_MAX_PER_WINDOW) {
+        set_browser_status(state, "WebProcess crash loop: press R to retry");
+        app_log("GATE9_RECOVER_BACKOFF count=%d window_ms=%d",
+                state->browser_recover_count, BROWSER_RECOVER_WINDOW_MS);
+        return;
+    }
+
     if (g_webkit_view && g_webkit_web_view_load_html_fn) {
         g_webkit_web_view_load_html_fn(g_webkit_view,
                 "<!doctype html><meta charset='utf-8'>"
@@ -2434,6 +2473,56 @@ static void webkit_web_process_terminated_cb(void *web_view, int reason, void *u
 
     if (g_state.browser_ready && web_view == g_webkit_view) {
         browser_recover_after_web_process_death(reason_name);
+    }
+}
+
+static void browser_governor_suspend_page(app_state_t *state, long long free_mb)
+{
+    if (state->browser_page_suspended || !g_wpe_view_backend ||
+            !g_wpe_view_backend_remove_activity_state_fn) {
+        return;
+    }
+
+    g_wpe_view_backend_remove_activity_state_fn(g_wpe_view_backend,
+            WPE_VIEW_ACTIVITY_STATE_VISIBLE);
+    state->browser_page_suspended = true;
+    set_browser_status(state, "Memory saver: paused (touch to resume)");
+    app_log("GATE9_GOVERNOR_SUSPEND freemem_mb=%lld", free_mb);
+}
+
+static void browser_governor_resume_page(app_state_t *state, const char *reason)
+{
+    if (!state->browser_page_suspended || !g_wpe_view_backend ||
+            !g_wpe_view_backend_add_activity_state_fn) {
+        return;
+    }
+
+    g_wpe_view_backend_add_activity_state_fn(g_wpe_view_backend,
+            WPE_VIEW_ACTIVITY_STATE_VISIBLE);
+    state->browser_page_suspended = false;
+    set_browser_status(state, "Resumed");
+    app_log("GATE9_GOVERNOR_RESUME reason=%s freemem_mb=%lld",
+            reason, device_free_memory_mb());
+}
+
+/* Keep memory usage inside a healthy band instead of running into hard caps:
+ * clear WebKit caches when free RAM narrows, pause page activity (timers,
+ * animations, rendering) when it narrows further, resume with hysteresis. */
+static void browser_run_memory_governor(app_state_t *state, long long free_mb, long long now)
+{
+    if (free_mb < BROWSER_GOV_CACHE_CLEAR_MB &&
+            g_webkit_web_context_clear_cache_fn && g_webkit_context &&
+            (state->browser_last_cache_clear_ms <= 0 ||
+             now - state->browser_last_cache_clear_ms >= BROWSER_GOV_CACHE_CLEAR_INTERVAL_MS)) {
+        state->browser_last_cache_clear_ms = now;
+        g_webkit_web_context_clear_cache_fn(g_webkit_context);
+        app_log("GATE9_GOVERNOR_CLEAR_CACHE freemem_mb=%lld", free_mb);
+    }
+
+    if (!state->browser_page_suspended && free_mb < BROWSER_GOV_SUSPEND_MB) {
+        browser_governor_suspend_page(state, free_mb);
+    } else if (state->browser_page_suspended && free_mb > BROWSER_GOV_RESUME_MB) {
+        browser_governor_resume_page(state, "memory-recovered");
     }
 }
 
@@ -2480,6 +2569,8 @@ static void browser_check_memory_guard(app_state_t *state)
                 state->browser_load_in_progress ? 1 : 0,
                 state->browser_committed_url[0] ? state->browser_committed_url : "(none)");
     }
+
+    browser_run_memory_governor(state, free_mb, now);
 
     if (free_mb < state->browser_mem_guard_mb) {
         trip_reason = "configured-guard";
@@ -2748,6 +2839,19 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     g_wpe_view_backend_dispatch_pointer_event_fn = wpe_view_backend_dispatch_pointer_event_fn;
     g_wpe_view_backend_dispatch_axis_event_fn = wpe_view_backend_dispatch_axis_event_fn;
     g_wpe_view_backend_dispatch_touch_event_fn = wpe_view_backend_dispatch_touch_event_fn;
+    g_wpe_view_backend_add_activity_state_fn = wpe_view_backend_add_activity_state_fn;
+    {
+        void *remove_symbol = NULL;
+        if (resolve_jsc_symbol(wpe_handle, "wpe_view_backend_remove_activity_state",
+                    &remove_symbol, error, sizeof(error))) {
+            g_wpe_view_backend_remove_activity_state_fn =
+                (WPEViewBackendAddActivityStateFn)remove_symbol;
+            app_log("libwpe optional symbol ok wpe_view_backend_remove_activity_state=%p",
+                    remove_symbol);
+        } else {
+            app_log("libwpe optional symbol missing %s", error);
+        }
+    }
     g_webkit_web_view_load_html_fn = webkit_web_view_load_html_fn;
     g_webkit_web_view_load_uri_fn = webkit_web_view_load_uri_fn;
     g_webkit_web_view_get_title_fn = webkit_web_view_get_title_fn;
@@ -2827,6 +2931,9 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_context_set_cache_model_fn,
             WebKitWebContextSetCacheModelFn,
             "webkit_web_context_set_cache_model");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_context_clear_cache_fn,
+            WebKitWebContextClearCacheFn,
+            "webkit_web_context_clear_cache");
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_terminate_web_process_fn,
             WebKitWebViewTerminateWebProcessFn,
             "webkit_web_view_terminate_web_process");
@@ -3794,6 +3901,7 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
                     BROWSER_TOOLBAR_HEIGHT);
             return false;
         }
+        browser_governor_resume_page(state, "touch");
         state->browser_touch_active = true;
         state->browser_touch_moved = false;
         state->browser_touch_start_x = web_x;
