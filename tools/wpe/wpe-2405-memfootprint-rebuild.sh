@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Targeted incremental rebuild of WPE 2.40.5 in the working volume:
+# apply the QNX memoryFootprint patch, recompile WTF, relink libWPEWebKit.
+#
+# Runs INSIDE the build container with:
+#   bb10-gcc9-work volume mounted at /work
+#   bb10browser-workspace volume mounted at /workspace  (2.40.5 tree ONLY)
+#   C:\bb10dev\BB10Browser mounted at /host-project
+#
+# Deliberately does NOT run the general build probe: that script now carries
+# 2.42.x-era patch steps that must not touch the known-good 2.40.5 tree.
+set -euo pipefail
+
+toolchain_root="${BB10_GCC9_ROOT:-/work/tgxbb10-gcc9/root/qnx800}"
+webkit_source="/workspace/.bb10-build/wpewebkit/wpewebkit-2.40.5"
+build_dir="/workspace/.bb10-build/wpe-gcc9/configure-wpe-2.40.5-minimal"
+jobs="${WPE_JOBS:-6}"
+
+export QNX_HOST="${toolchain_root}/x86_64-linux"
+export QNX_TARGET="${toolchain_root}/arm-blackberry-qnx8eabi"
+export QNX_CONFIGURATION="/work/tgxbb10-gcc9/bbndk"
+export QNX_PREBUILT="${QNX_HOST}/arm-blackberry-qnx8eabi"
+export QNX_PREBUILT_GCCLIB="${QNX_HOST}/arm-blackberry-qnx8eabi/lib64/gcc/arm-blackberry-qnx8eabi/9.3.0"
+export QNX_INC="${toolchain_root}/include"
+export LD_LIBRARY_PATH="${QNX_HOST}/arm-blackberry-qnx8eabi/lib64:${LD_LIBRARY_PATH:-}"
+export PATH="${toolchain_root}/bin:${PATH}"
+
+if [[ ! -f "${build_dir}/build.ninja" ]]; then
+  echo "Missing 2.40.5 build.ninja: ${build_dir}" >&2
+  exit 20
+fi
+
+echo "Applying QNX memory footprint patch..."
+WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-webkit-qnx-memfootprint-patch.sh
+grep -q 'BB10BROWSER_QNX_MEMORY_FOOTPRINT_V1' \
+  "${webkit_source}/Source/WTF/wtf/generic/MemoryFootprintGeneric.cpp"
+
+cd "${build_dir}"
+echo "Incremental rebuild with -j${jobs}..."
+ninja -j "${jobs}" WTF
+ninja -j "${jobs}"
+
+lib="$(find "${build_dir}" -name 'libWPEWebKit-1.0.so.3.20.7' | head -1)"
+echo "Relinked: $(ls -l "${lib}")"
+if grep -ac 'BB10BROWSER_QNX_MEMORY_FOOTPRINT_V1' "${lib}" >/dev/null 2>&1; then
+  echo "Marker present in relinked library."
+fi
+echo "MEMFOOTPRINT_BUILD_OK"
