@@ -36,11 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "0.1.11-local-file-uri-smoke"
-#define WPE_LOADER_SMOKE_ONLY 0
-#define WPE_WEBVIEW_CREATE_SMOKE_ONLY 0
-#define WPE_LOCAL_HTML_SMOKE_ONLY 0
-#define WPE_LOCAL_FILE_URI_SMOKE_ONLY 1
+#define APP_VERSION "0.2.0-2405-naver-restore"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -56,7 +52,6 @@
 #define DOM_PROBE_FILE LOG_DIR "/dom-probe.txt"
 #define ALLOW_HEAVY_JS_FILE LOG_DIR "/allow-heavy-js.txt"
 #define MEM_GUARD_FILE LOG_DIR "/mem-guard.txt"
-#define LOCAL_SMOKE_HTML_FILE LOG_DIR "/local-smoke.html"
 #define SANDBOX_START_URL_FILE "data/start-url.txt"
 #define SANDBOX_MODE_FILE "data/mode.txt"
 #define SANDBOX_UA_FILE "data/ua.txt"
@@ -84,9 +79,6 @@
 #define BROWSER_MEM_GUARD_MIN_MB 650
 #define BROWSER_WEBPROC_MEM_LIMIT_MB 384
 #define BROWSER_MEM_GUARD_RETRIP_MS 10000
-#define BROWSER_READY_RENDER_INTERVAL_MS 250
-#define BROWSER_STARTUP_RENDER_INTERVAL_MS 33
-#define BROWSER_MAIN_LOOP_SLEEP_US 10000
 
 #ifndef KEYCODE_RETURN
 #define KEYCODE_RETURN 13
@@ -322,7 +314,6 @@ typedef struct {
     int browser_last_web_x;
     int browser_last_web_y;
     unsigned int browser_dom_probes;
-    long long last_render_ms;
     long long browser_last_dom_probe_ms;
     long long browser_last_heartbeat_ms;
     long long browser_last_memcheck_ms;
@@ -417,7 +408,6 @@ static wpe_html_smoke_state_t g_wpe_html_smoke = {
 };
 
 static long long now_ms(void);
-static void app_log(const char *format, ...);
 static void pump_glib_main_context(const char *reason, unsigned passes);
 
 static void append_crash_signal_to_path(const char *path, int signal_number)
@@ -511,52 +501,6 @@ static int mkdir_if_needed(const char *path)
     }
 
     return -1;
-}
-
-static int path_exists(const char *path)
-{
-    struct stat st;
-
-    if (!path) {
-        return 0;
-    }
-
-    return stat(path, &st) == 0;
-}
-
-static bool write_text_file_for_webkit_smoke(const char *path, const char *text)
-{
-    FILE *file;
-
-    if (!path || !text) {
-        app_log("WPE_LOCAL_FILE_WRITE_FAIL reason=null path=%s", path ? path : "(null)");
-        return false;
-    }
-
-    file = fopen(path, "w");
-    if (!file) {
-        app_log("WPE_LOCAL_FILE_WRITE_FAIL path=%s errno=%d detail=%s",
-                path, errno, strerror(errno));
-        return false;
-    }
-
-    if (fputs(text, file) == EOF) {
-        int saved_errno = errno;
-        fclose(file);
-        app_log("WPE_LOCAL_FILE_WRITE_FAIL path=%s errno=%d detail=%s",
-                path, saved_errno, strerror(saved_errno));
-        return false;
-    }
-
-    if (fclose(file) != 0) {
-        app_log("WPE_LOCAL_FILE_WRITE_FAIL path=%s errno=%d detail=%s",
-                path, errno, strerror(errno));
-        return false;
-    }
-
-    app_log("WPE_LOCAL_FILE_WRITE_OK path=%s bytes=%u",
-            path, (unsigned)strlen(text));
-    return true;
 }
 
 static int copy_file_contents(const char *source_path, const char *dest_path)
@@ -1022,17 +966,16 @@ static void configure_wpe_child_environment(void)
     char injected_bundle[900];
     char dbus_session_address[900];
     char dbus_system_address[900];
-    char app_data_dir[768];
     char xdg_cache_home[768];
     char fontconfig_cache_dir[900];
-    char runtime_dir[900];
-    char tmp_dir[900];
     char wpe_window_group[64];
     char wpe_web_x[16];
     char wpe_web_y[16];
     char wpe_web_width[16];
     char wpe_web_height[16];
     const char *active_locale;
+    int tmp_mkdir_rc;
+    int tmp_mkdir_errno;
 
     if (!package_name) {
         app_log("wpe env skipped: HOME unset");
@@ -1104,28 +1047,18 @@ static void configure_wpe_child_environment(void)
         setenv("LC_CTYPE", "UTF-8", 1);
         active_locale = setlocale(LC_ALL, "");
     }
-    snprintf(app_data_dir, sizeof(app_data_dir), "%s/data", home ? home : ".");
-    snprintf(dbus_session_address, sizeof(dbus_session_address), "unix:path=%s/no-dbus-session", app_data_dir);
-    snprintf(dbus_system_address, sizeof(dbus_system_address), "unix:path=%s/no-dbus-system", app_data_dir);
-    snprintf(xdg_cache_home, sizeof(xdg_cache_home), "%s/cache", app_data_dir);
+    snprintf(dbus_session_address, sizeof(dbus_session_address), "unix:path=%s/data/no-dbus-session", home ? home : ".");
+    snprintf(dbus_system_address, sizeof(dbus_system_address), "unix:path=%s/data/no-dbus-system", home ? home : ".");
+    snprintf(xdg_cache_home, sizeof(xdg_cache_home), "%s/data/cache", home ? home : ".");
     snprintf(fontconfig_cache_dir, sizeof(fontconfig_cache_dir), "%s/fontconfig", xdg_cache_home);
-    snprintf(runtime_dir, sizeof(runtime_dir), "%s/runtime", app_data_dir);
-    snprintf(tmp_dir, sizeof(tmp_dir), "%s/tmp", app_data_dir);
-    mkdir_if_needed(app_data_dir);
     mkdir_if_needed(xdg_cache_home);
     mkdir_if_needed(fontconfig_cache_dir);
-    mkdir_if_needed(runtime_dir);
-    mkdir_if_needed(tmp_dir);
 
     setenv("GIO_USE_VFS", "local", 1);
     setenv("GIO_USE_TLS", "gnutls", 1);
     setenv("GIO_EXTRA_MODULES", gio_modules_dir, 1);
     setenv("GIO_MODULE_DIR", gio_modules_dir, 1);
     setenv("XDG_CACHE_HOME", xdg_cache_home, 1);
-    setenv("XDG_RUNTIME_DIR", runtime_dir, 1);
-    setenv("TMPDIR", tmp_dir, 1);
-    setenv("TMP", tmp_dir, 1);
-    setenv("TEMP", tmp_dir, 1);
     setenv("FONTCONFIG_CACHE_PATH", fontconfig_cache_dir, 1);
     setenv("FC_CACHEDIR", fontconfig_cache_dir, 1);
     errno = 0;
@@ -1142,15 +1075,16 @@ static void configure_wpe_child_environment(void)
     app_log("GATE6_VISUAL_ENV group=%s position=%s,%s size=%sx%s",
             wpe_window_group, wpe_web_x, wpe_web_y, wpe_web_width, wpe_web_height);
 
-    app_log("RUNTIME_TMP_CONFIG tmpdir=%s xdg_runtime=%s tmp_exists=%d runtime_exists=%d",
-            tmp_dir,
-            runtime_dir,
-            path_exists(tmp_dir),
-            path_exists(runtime_dir));
+    errno = 0;
+    tmp_mkdir_rc = mkdir_if_needed("/tmp");
+    tmp_mkdir_errno = errno;
+    app_log("runtime tmp mkdir rc=%d errno=%d", tmp_mkdir_rc, tmp_mkdir_errno);
     ensure_runtime_symlink("data/wpe-lib", wpe_lib_runtime_dir);
     ensure_runtime_symlink("data/wpe-webkit-1.0", wpe_libexec_runtime_dir);
+    ensure_runtime_symlink("/tmp/wpe-lib", wpe_lib_runtime_dir);
+    ensure_runtime_symlink("/tmp/wpe-webkit-1.0", wpe_libexec_runtime_dir);
 
-    app_log("wpe env package=%s native=%s exec=%s old_ld=%s new_ld=%s locale=%s lang=%s lc_all=%s charset=%s gio_vfs=%s gio_tls=%s gio_modules=%s ssl_cert=%s cache=%s runtime=%s tmp=%s fontconfig_cache=%s dbus_session=%s",
+    app_log("wpe env package=%s native=%s exec=%s old_ld=%s new_ld=%s locale=%s lang=%s lc_all=%s charset=%s gio_vfs=%s gio_tls=%s gio_modules=%s ssl_cert=%s cache=%s fontconfig_cache=%s dbus_session=%s",
             package_name,
             native_dir,
             exec_dir,
@@ -1165,8 +1099,6 @@ static void configure_wpe_child_environment(void)
             getenv("GIO_EXTRA_MODULES") ? getenv("GIO_EXTRA_MODULES") : "unset",
             getenv("SSL_CERT_FILE") ? getenv("SSL_CERT_FILE") : "unset",
             getenv("XDG_CACHE_HOME") ? getenv("XDG_CACHE_HOME") : "unset",
-            getenv("XDG_RUNTIME_DIR") ? getenv("XDG_RUNTIME_DIR") : "unset",
-            getenv("TMPDIR") ? getenv("TMPDIR") : "unset",
             getenv("FONTCONFIG_CACHE_PATH") ? getenv("FONTCONFIG_CACHE_PATH") : "unset",
             getenv("DBUS_SESSION_BUS_ADDRESS") ? getenv("DBUS_SESSION_BUS_ADDRESS") : "unset");
     log_path_probe("native", native_dir);
@@ -1174,7 +1106,6 @@ static void configure_wpe_child_environment(void)
     log_path_probe("webprocess", web_process);
     log_path_probe("networkprocess", network_process);
     log_path_probe("injected-bundle", injected_bundle);
-    app_log("WPE_INJECTED_BUNDLE_STATUS path=%s present=%d nonfatal=1", injected_bundle, path_exists(injected_bundle));
     log_path_probe("shared-ca", shared_ca_cert_file);
     probe_random_api();
 }
@@ -1686,7 +1617,6 @@ static bool browser_auto_remote_load_enabled(void)
 {
     char buffer[64];
     const char *source_path = NULL;
-    bool requested;
 
     if (!read_config_text(AUTO_REMOTE_FILE, SANDBOX_AUTO_REMOTE_FILE,
                 buffer, sizeof(buffer), &source_path)) {
@@ -1695,16 +1625,11 @@ static bool browser_auto_remote_load_enabled(void)
         return false;
     }
 
-    requested = browser_text_is_true(buffer);
     app_log("GATE6_REMOTE_AUTOSTART_CONFIG source=%s raw=%s enabled=%d",
             source_path ? source_path : "(unknown)",
             buffer,
-            requested ? 1 : 0);
-
-    if (requested) {
-        app_log("GATE8_REMOTE_AUTOSTART_HELD reason=device-reset-containment manual_key=N");
-    }
-    return false;
+            browser_text_is_true(buffer) ? 1 : 0);
+    return browser_text_is_true(buffer);
 }
 
 static bool browser_remote_dom_probe_enabled(void)
@@ -1912,52 +1837,6 @@ static bool load_jsc_api(void *handle, jsc_api_t *api, char *error, size_t error
 #undef LOAD_JSC_SYMBOL
 
     return true;
-}
-
-static bool probe_symbol_table(void *handle, const char *library_name, const char *group_name,
-        const char *const *symbols, size_t symbol_count, bool required,
-        unsigned *ok_count, unsigned *missing_count)
-{
-    bool all_present = true;
-    size_t i;
-
-    for (i = 0; i < symbol_count; i++) {
-        void *symbol = NULL;
-        char error[256];
-
-        if (resolve_jsc_symbol(handle, symbols[i], &symbol, error, sizeof(error))) {
-            if (ok_count) {
-                (*ok_count)++;
-            }
-            app_log("SYMBOL_SMOKE_OK library=%s group=%s required=%d name=%s ptr=%p",
-                    library_name,
-                    group_name,
-                    required ? 1 : 0,
-                    symbols[i],
-                    symbol);
-        } else {
-            if (missing_count) {
-                (*missing_count)++;
-            }
-            if (required) {
-                all_present = false;
-            }
-            app_log("SYMBOL_SMOKE_MISSING library=%s group=%s required=%d name=%s detail=%s",
-                    library_name,
-                    group_name,
-                    required ? 1 : 0,
-                    symbols[i],
-                    error);
-        }
-    }
-
-    app_log("SYMBOL_SMOKE_SUMMARY library=%s group=%s required=%d count=%u all_present=%d",
-            library_name,
-            group_name,
-            required ? 1 : 0,
-            (unsigned)symbol_count,
-            all_present ? 1 : 0);
-    return all_present;
 }
 
 static void copy_js_string(const jsc_api_t *api, JSStringRef string, char *buffer, size_t buffer_size)
@@ -2446,9 +2325,13 @@ static void browser_show_timeout_page(app_state_t *state)
         "<p>Press R to retry, or edit the URL from the toolbar.</p>"
         "</main>";
 
-    (void)html;
+    if (!g_webkit_view || !g_webkit_web_view_load_html_fn) {
+        return;
+    }
+
+    g_webkit_web_view_load_html_fn(g_webkit_view, html, "about:blank");
     snprintf(state->browser_title, sizeof(state->browser_title), "BB10Browser Load Timeout");
-    app_log("GATE5_TIMEOUT_PAGE_SKIPPED reason=load-html-disabled-on-qnx");
+    app_log("GATE5_TIMEOUT_PAGE_SHOWN");
 }
 
 static void browser_check_load_timeout(app_state_t *state)
@@ -2490,7 +2373,16 @@ static void browser_recover_after_web_process_death(const char *cause)
     app_log("WEB_PROCESS_DEAD_FINAL cause=%s url=%s mode=%s freemem_mb=%lld",
             cause, url, browser_mode_name(state->browser_mode),
             device_free_memory_mb());
-    app_log("WEB_PROCESS_DEAD_HTML_SKIPPED reason=load-html-disabled-on-qnx");
+    if (g_webkit_view && g_webkit_web_view_load_html_fn) {
+        g_webkit_web_view_load_html_fn(g_webkit_view,
+                "<!doctype html><meta charset='utf-8'>"
+                "<title>BB10Browser WebProcess Crash</title>"
+                "<body style='font:26px sans-serif;padding:32px;'>"
+                "<h1 style='color:#b00020;'>Web process crashed</h1>"
+                "<p>JavaScript stayed enabled. "
+                "Press R to retry, or J to change the JavaScript mode manually.</p>",
+                "about:blank");
+    }
 }
 
 static void webkit_web_process_terminated_cb(void *web_view, int reason, void *user_data)
@@ -2727,14 +2619,13 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     char reset_title[128];
     char http_title[128];
     char https_title[128];
-    char local_file_uri[BROWSER_URL_LEN];
     char error[256];
     unsigned wait_pass = 0;
     uint32_t activity_state = WPE_VIEW_ACTIVITY_STATE_VISIBLE |
         WPE_VIEW_ACTIVITY_STATE_FOCUSED |
         WPE_VIEW_ACTIVITY_STATE_IN_WINDOW;
 
-    app_log("wpe webview create smoke start");
+    app_log("wpe local html smoke start");
 
 #define LOAD_LOCAL_WPE_SYMBOL(field, fn_type, exported_name) \
     do { \
@@ -3031,106 +2922,30 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     browser_apply_mobile_user_agent();
     connect_webkit_load_diagnostics(g_webkit_view);
 
-#if WPE_WEBVIEW_CREATE_SMOKE_ONLY
-    state->gate = PORT_GATE_WPE;
-    set_wpe_status(state, true, "WPE_WEBVIEW_CREATE_OK view=%p context=%p renderer_fd=%d",
-            g_webkit_view, g_webkit_context, g_wpe_html_smoke.renderer_fd);
-    app_log("WPE_WEBVIEW_CREATE_OK view=%p context=%p backend=%p renderer_fd=%d load_html=skipped load_uri=skipped",
-            g_webkit_view,
-            g_webkit_context,
-            g_wpe_view_backend,
-            g_wpe_html_smoke.renderer_fd);
-    app_log("WPE_WEBVIEW_CREATE_ONLY_READY webview_create=done load_html=skipped load_uri=skipped");
-    return true;
-#endif
-
-#if WPE_LOCAL_HTML_SMOKE_ONLY
-    app_log("WPE_LOCAL_HTML_START title=BB10Browser Loading base_uri=about:blank");
     webkit_web_view_load_html_fn(g_webkit_view, html, "about:blank");
-    if (!wait_for_webkit_title_contains(webkit_web_view_get_title_fn,
+    app_log("wpe startup placeholder load_html called");
+
+    if (wait_for_webkit_title_contains(webkit_web_view_get_title_fn,
                 g_webkit_view,
                 "BB10Browser Loading",
-                "local-html",
-                1500,
+                "startup-placeholder",
+                120,
                 local_title,
                 sizeof(local_title),
                 &wait_pass)) {
-        set_wpe_status(state, false, "WPE_LOCAL_HTML_FAIL title=%s",
-                local_title[0] ? local_title : "(null)");
-        app_log("WPE_LOCAL_HTML_FAIL wait_pass=%u title=%s",
-                wait_pass,
-                local_title[0] ? local_title : "(null)");
-        copy_shared_debug_tail_to_path(SANDBOX_DEBUG_LOG_FILE);
-        copy_shared_debug_tail_to_path(CWD_DEBUG_LOG_FILE);
-        return false;
-    }
-
-    state->gate = PORT_GATE_WPE;
-    set_wpe_status(state, true, "WPE_LOCAL_HTML_OK title=%s renderer_fd=%d",
-            local_title, g_wpe_html_smoke.renderer_fd);
-    app_log("WPE_LOCAL_HTML_OK wait_pass=%u title=%s view=%p context=%p renderer_fd=%d load_uri=skipped",
-            wait_pass,
-            local_title,
-            g_webkit_view,
-            g_webkit_context,
-            g_wpe_html_smoke.renderer_fd);
-    app_log("WPE_LOCAL_HTML_ONLY_READY webview_create=done load_html=done load_uri=skipped");
-    return true;
-#endif
-
-#if WPE_LOCAL_FILE_URI_SMOKE_ONLY
-    if (!write_text_file_for_webkit_smoke(LOCAL_SMOKE_HTML_FILE, html)) {
-        set_wpe_status(state, false, "WPE_LOCAL_FILE_URI_FAIL write path=%s",
-                LOCAL_SMOKE_HTML_FILE);
-        copy_shared_debug_tail_to_path(SANDBOX_DEBUG_LOG_FILE);
-        copy_shared_debug_tail_to_path(CWD_DEBUG_LOG_FILE);
-        return false;
-    }
-
-    snprintf(local_file_uri, sizeof(local_file_uri), "file://%s", LOCAL_SMOKE_HTML_FILE);
-    app_log("WPE_LOCAL_FILE_URI_START uri=%s title=BB10Browser Loading",
-            local_file_uri);
-    webkit_web_view_load_uri_fn(g_webkit_view, local_file_uri);
-    if (!wait_for_webkit_title_contains(webkit_web_view_get_title_fn,
-                g_webkit_view,
-                "BB10Browser Loading",
-                "local-file-uri",
-                1800,
-                local_title,
-                sizeof(local_title),
-                &wait_pass)) {
-        set_wpe_status(state, false, "WPE_LOCAL_FILE_URI_FAIL title=%s",
-                local_title[0] ? local_title : "(null)");
-        app_log("WPE_LOCAL_FILE_URI_FAIL wait_pass=%u title=%s uri=%s",
+        app_log("GATE6_STARTUP_PLACEHOLDER_LOADED wait_pass=%u title=%s viewport=%dx%d",
                 wait_pass,
                 local_title[0] ? local_title : "(null)",
-                local_file_uri);
-        copy_shared_debug_tail_to_path(SANDBOX_DEBUG_LOG_FILE);
-        copy_shared_debug_tail_to_path(CWD_DEBUG_LOG_FILE);
-        return false;
+                state->browser_view_width,
+                state->browser_view_height);
+    } else {
+        app_log("GATE6_STARTUP_PLACEHOLDER_PENDING wait_pass=%u title=%s viewport=%dx%d",
+                wait_pass,
+                local_title[0] ? local_title : "(null)",
+                state->browser_view_width,
+                state->browser_view_height);
     }
-
-    state->gate = PORT_GATE_WPE;
-    set_wpe_status(state, true, "WPE_LOCAL_FILE_URI_OK title=%s renderer_fd=%d",
-            local_title, g_wpe_html_smoke.renderer_fd);
-    app_log("WPE_LOCAL_FILE_URI_OK wait_pass=%u title=%s view=%p context=%p renderer_fd=%d uri=%s",
-            wait_pass,
-            local_title,
-            g_webkit_view,
-            g_webkit_context,
-            g_wpe_html_smoke.renderer_fd,
-            local_file_uri);
-    app_log("WPE_LOCAL_FILE_URI_ONLY_READY webview_create=done load_html=skipped load_uri=file");
-    return true;
-#endif
-
-    (void)local_title;
-    (void)reset_title;
-    (void)http_title;
-    (void)https_title;
-    (void)local_file_uri;
-    (void)wait_pass;
-    app_log("GATE6_STARTUP_PLACEHOLDER_SKIPPED reason=load-html-aborts-on-qnx");
+    browser_pump_briefly("gate6-startup-placeholder", 2);
 
     state->gate = PORT_GATE_WPE;
     set_wpe_status(state, true, "WPE_HTML_OK view=%p renderer_fd=%d",
@@ -3338,66 +3153,11 @@ static void run_wpe_loader_smoke(app_state_t *state)
         "lib/libwpe-1.0.so.1",
         "app/native/lib/libwpe-1.0.so.1"
     };
-    static const char *webkit_required_symbols[] = {
+    static const char *required_symbols[] = {
         "webkit_web_context_new",
         "webkit_web_view_new",
         "webkit_web_view_new_with_context",
-        "webkit_web_view_backend_new",
-        "webkit_web_view_load_uri",
-        "webkit_web_view_get_title"
-    };
-    static const char *webkit_optional_symbols[] = {
-        "webkit_web_context_new_ephemeral",
-        "webkit_web_context_set_tls_errors_policy",
-        "webkit_web_view_load_html",
-        "webkit_web_view_reload",
-        "webkit_web_view_go_back",
-        "webkit_web_view_go_forward",
-        "webkit_web_view_can_go_back",
-        "webkit_web_view_can_go_forward",
-        "webkit_web_view_get_settings",
-        "webkit_settings_set_user_agent",
-        "webkit_settings_set_enable_javascript",
-        "webkit_settings_set_javascript_can_open_windows_automatically",
-        "webkit_settings_set_enable_webgl",
-        "webkit_settings_set_enable_webaudio",
-        "webkit_settings_set_enable_media_stream",
-        "webkit_settings_set_enable_mediasource",
-        "webkit_settings_set_enable_accelerated_2d_canvas",
-        "webkit_settings_set_enable_html5_database",
-        "webkit_settings_set_enable_html5_local_storage",
-        "webkit_settings_set_enable_offline_web_application_cache",
-        "webkit_settings_set_enable_page_cache",
-        "webkit_settings_set_enable_developer_extras",
-        "webkit_settings_set_enable_write_console_messages_to_stdout",
-        "webkit_web_context_set_cache_model",
-        "webkit_web_view_terminate_web_process",
-        "webkit_web_view_run_javascript",
-        "webkit_web_view_run_javascript_finish",
-        "webkit_javascript_result_get_js_value",
-        "webkit_javascript_result_unref",
-        "jsc_value_to_string",
-        "webkit_memory_pressure_settings_new",
-        "webkit_memory_pressure_settings_set_memory_limit",
-        "webkit_web_context_get_type",
         "webkit_form_submission_step_get_type"
-    };
-    static const char *wpe_view_required_symbols[] = {
-        "wpe_view_backend_create_with_backend_interface",
-        "wpe_view_backend_destroy",
-        "wpe_view_backend_dispatch_set_size",
-        "wpe_view_backend_add_activity_state",
-        "wpe_view_backend_dispatch_pointer_event",
-        "wpe_view_backend_dispatch_axis_event",
-        "wpe_view_backend_dispatch_touch_event"
-    };
-    static const char *glib_required_symbols[] = {
-        "g_main_context_iteration",
-        "g_free"
-    };
-    static const char *gobject_required_symbols[] = {
-        "g_signal_connect_data",
-        "g_object_new"
     };
 
     void *handle = NULL;
@@ -3408,14 +3168,6 @@ static void run_wpe_loader_smoke(app_state_t *state)
     const char *loaded_backend = NULL;
     char error[256];
     int renderer_fd = -1;
-    unsigned required_ok = 0;
-    unsigned required_missing = 0;
-    unsigned optional_ok = 0;
-    unsigned optional_missing = 0;
-    bool webkit_required_ok = false;
-    bool wpe_view_required_ok = false;
-    bool glib_required_ok = false;
-    bool gobject_required_ok = false;
     size_t i;
     WPELoaderInitFn wpe_loader_init_fn = NULL;
     WPELoaderGetLoadedImplementationLibraryNameFn wpe_loader_get_loaded_fn = NULL;
@@ -3449,29 +3201,16 @@ static void run_wpe_loader_smoke(app_state_t *state)
         return;
     }
 
-    webkit_required_ok = probe_symbol_table(handle,
-            "libWPEWebKit-1.0.so.3",
-            "webkit-required",
-            webkit_required_symbols,
-            sizeof(webkit_required_symbols) / sizeof(webkit_required_symbols[0]),
-            true,
-            &required_ok,
-            &required_missing);
-    probe_symbol_table(handle,
-            "libWPEWebKit-1.0.so.3",
-            "webkit-optional-symbol-only",
-            webkit_optional_symbols,
-            sizeof(webkit_optional_symbols) / sizeof(webkit_optional_symbols[0]),
-            false,
-            &optional_ok,
-            &optional_missing);
-    app_log("WPE_SYMBOL_NOTE load_html/load_uri/webview symbols are checked here; active smoke mode decides which calls run");
-    if (!webkit_required_ok) {
-        set_wpe_status(state, false, "WPE_SYMBOL_SMOKE_FAIL webkit required_ok=%u missing=%u",
-                required_ok, required_missing);
-        g_wpe_library_handle = handle;
-        app_log("wpe dlopen handle retained after webkit symbol smoke failure=%p", handle);
-        return;
+    for (i = 0; i < sizeof(required_symbols) / sizeof(required_symbols[0]); i++) {
+        void *symbol = NULL;
+
+        if (!resolve_jsc_symbol(handle, required_symbols[i], &symbol, error, sizeof(error))) {
+            set_wpe_status(state, false, "%s", error);
+            dlclose(handle);
+            return;
+        }
+
+        app_log("wpe symbol ok %s=%p", required_symbols[i], symbol);
     }
 
     for (i = 0; i < sizeof(wpe_core_candidates) / sizeof(wpe_core_candidates[0]); i++) {
@@ -3489,8 +3228,7 @@ static void run_wpe_loader_smoke(app_state_t *state)
 
     if (!core_handle) {
         set_wpe_status(state, false, "libwpe dlopen failed: %s", last_error ? last_error : "unknown");
-        g_wpe_library_handle = handle;
-        app_log("wpe dlopen handle retained after libwpe failure=%p", handle);
+        dlclose(handle);
         return;
     }
 
@@ -3499,9 +3237,8 @@ static void run_wpe_loader_smoke(app_state_t *state)
         void *symbol = NULL; \
         if (!resolve_jsc_symbol(core_handle, exported_name, &symbol, error, sizeof(error))) { \
             set_wpe_status(state, false, "%s", error); \
-            g_wpe_core_handle = core_handle; \
-            g_wpe_library_handle = handle; \
-            app_log("wpe handles retained after libwpe symbol failure webkit=%p core=%p", handle, core_handle); \
+            dlclose(core_handle); \
+            dlclose(handle); \
             return; \
         } \
         field = (fn_type)symbol; \
@@ -3530,69 +3267,10 @@ static void run_wpe_loader_smoke(app_state_t *state)
 
 #undef LOAD_WPE_SYMBOL
 
-    wpe_view_required_ok = probe_symbol_table(core_handle,
-            "libwpe-1.0.so.1",
-            "wpe-view-required",
-            wpe_view_required_symbols,
-            sizeof(wpe_view_required_symbols) / sizeof(wpe_view_required_symbols[0]),
-            true,
-            &required_ok,
-            &required_missing);
-
-    if (!g_glib_handle) {
-        g_glib_handle = dlopen("libglib-2.0.so.0", RTLD_NOW | RTLD_GLOBAL);
-        if (!g_glib_handle) {
-            app_log("LIBRARY_SMOKE_FAIL library=libglib-2.0.so.0 error=%s", dlerror());
-        } else {
-            app_log("LIBRARY_SMOKE_OK library=libglib-2.0.so.0 handle=%p", g_glib_handle);
-        }
-    }
-    if (g_glib_handle) {
-        glib_required_ok = probe_symbol_table(g_glib_handle,
-                "libglib-2.0.so.0",
-                "glib-required",
-                glib_required_symbols,
-                sizeof(glib_required_symbols) / sizeof(glib_required_symbols[0]),
-                true,
-                &required_ok,
-                &required_missing);
-    }
-
-    if (!g_gobject_handle) {
-        g_gobject_handle = dlopen("libgobject-2.0.so.0", RTLD_NOW | RTLD_GLOBAL);
-        if (!g_gobject_handle) {
-            app_log("LIBRARY_SMOKE_FAIL library=libgobject-2.0.so.0 error=%s", dlerror());
-        } else {
-            app_log("LIBRARY_SMOKE_OK library=libgobject-2.0.so.0 handle=%p", g_gobject_handle);
-        }
-    }
-    if (g_gobject_handle) {
-        gobject_required_ok = probe_symbol_table(g_gobject_handle,
-                "libgobject-2.0.so.0",
-                "gobject-required",
-                gobject_required_symbols,
-                sizeof(gobject_required_symbols) / sizeof(gobject_required_symbols[0]),
-                true,
-                &required_ok,
-                &required_missing);
-    }
-
-    if (!wpe_view_required_ok || !glib_required_ok || !gobject_required_ok) {
-        set_wpe_status(state, false,
-                "WPE_SYMBOL_SMOKE_FAIL required_ok=%u required_missing=%u optional_ok=%u optional_missing=%u",
-                required_ok, required_missing, optional_ok, optional_missing);
-        g_wpe_core_handle = core_handle;
-        g_wpe_library_handle = handle;
-        app_log("wpe handles retained after symbol smoke failure webkit=%p core=%p",
-                handle, core_handle);
-        return;
-    }
-
     if (!wpe_loader_init_fn("libWPEBackend-bb10.so")) {
         set_wpe_status(state, false, "wpe_loader_init(libWPEBackend-bb10.so) failed");
-        g_wpe_core_handle = core_handle;
-        g_wpe_library_handle = handle;
-        app_log("wpe handles retained after loader init failure webkit=%p core=%p", handle, core_handle);
+        dlclose(core_handle);
+        dlclose(handle);
         return;
     }
 
@@ -3602,9 +3280,8 @@ static void run_wpe_loader_smoke(app_state_t *state)
     renderer_fd = wpe_renderer_host_create_client_fn();
     if (renderer_fd < 0) {
         set_wpe_status(state, false, "wpe_renderer_host_create_client failed");
-        g_wpe_core_handle = core_handle;
-        g_wpe_library_handle = handle;
-        app_log("wpe handles retained after renderer fd failure webkit=%p core=%p", handle, core_handle);
+        dlclose(core_handle);
+        dlclose(handle);
         return;
     }
     app_log("wpe renderer host client fd=%d", renderer_fd);
@@ -3620,9 +3297,8 @@ static void run_wpe_loader_smoke(app_state_t *state)
             wpe_renderer_backend_egl_destroy_fn(backend);
         }
         close(renderer_fd);
-        g_wpe_core_handle = core_handle;
-        g_wpe_library_handle = handle;
-        app_log("wpe handles retained after backend object failure webkit=%p core=%p", handle, core_handle);
+        dlclose(core_handle);
+        dlclose(handle);
         return;
     }
 
@@ -3637,12 +3313,8 @@ static void run_wpe_loader_smoke(app_state_t *state)
     wpe_renderer_backend_egl_destroy_fn(backend);
     close(renderer_fd);
 
-    set_wpe_status(state, true,
-            "WPE_SYMBOL_SMOKE_OK required_ok=%u required_missing=%u optional_ok=%u optional_missing=%u backend=%s fd=%d",
-            required_ok,
-            required_missing,
-            optional_ok,
-            optional_missing,
+    set_wpe_status(state, true, "WPE_LOAD_OK symbols=%u backend=%s fd=%d",
+            (unsigned)(sizeof(required_symbols) / sizeof(required_symbols[0])),
             loaded_backend ? loaded_backend : "unknown", renderer_fd);
     g_wpe_library_handle = handle;
     g_wpe_core_handle = core_handle;
@@ -3650,10 +3322,6 @@ static void run_wpe_loader_smoke(app_state_t *state)
     app_log("libwpe dlopen handle retained=%p", g_wpe_core_handle);
 
     if (state->wpe_smoke_ok) {
-#if WPE_LOADER_SMOKE_ONLY
-        state->gate = PORT_GATE_WPE;
-        app_log("WPE_LOADER_ONLY_READY webview_create=skipped load_html=skipped load_uri=skipped");
-#else
         run_wpe_local_html_smoke(state, handle, core_handle,
                 wpe_renderer_host_create_client_fn,
                 wpe_renderer_backend_egl_create_fn,
@@ -3663,7 +3331,6 @@ static void run_wpe_loader_smoke(app_state_t *state)
                 wpe_renderer_backend_egl_target_destroy_fn,
                 wpe_renderer_backend_egl_target_initialize_fn,
                 wpe_renderer_backend_egl_target_get_native_window_fn);
-#endif
     }
 
     app_log("wpe load smoke end ok=%d", state->wpe_smoke_ok ? 1 : 0);
@@ -3791,36 +3458,6 @@ static void render_status(const app_state_t *state)
     bbutil_swap();
 }
 
-static bool render_status_due(app_state_t *state, long long now)
-{
-    long long interval;
-
-    if (!state) {
-        return false;
-    }
-
-    interval = state->browser_ready ?
-        BROWSER_READY_RENDER_INTERVAL_MS : BROWSER_STARTUP_RENDER_INTERVAL_MS;
-    if (state->last_render_ms <= 0 || now - state->last_render_ms >= interval) {
-        state->last_render_ms = now;
-        return true;
-    }
-
-    return false;
-}
-
-static void render_status_counted(app_state_t *state)
-{
-    if (!state) {
-        return;
-    }
-
-    query_surface_size(state);
-    render_status(state);
-    state->frames++;
-    state->last_render_ms = now_ms();
-}
-
 static const char *screen_event_type_name(int type)
 {
     switch (type) {
@@ -3925,9 +3562,6 @@ static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int 
     if (ch == 'l' || ch == 'L') {
         state->url_editing = true;
         set_browser_status(state, "Editing URL");
-    } else if (ch == 'n' || ch == 'N') {
-        app_log("GATE8_MANUAL_REMOTE_LOAD_KEY url=%s", state->browser_url);
-        browser_load_url(state, state->browser_url[0] ? state->browser_url : BROWSER_DEFAULT_URL);
     } else if (ch == 'r' || ch == 'R') {
         browser_reload(state);
     } else if (ch == 'b' || ch == 'B') {
@@ -4011,20 +3645,15 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
     int web_x = 0;
     int web_y = 0;
     int effective_touch_id = touch_id >= 0 ? touch_id : 0;
-    static unsigned int missing_backend_skip_count = 0;
 
     if (!state || !g_wpe_view_backend ||
             !g_wpe_view_backend_dispatch_touch_event_fn ||
             !g_wpe_view_backend_dispatch_pointer_event_fn) {
-        missing_backend_skip_count++;
-        if (missing_backend_skip_count <= 3 || missing_backend_skip_count % 50 == 0) {
-            app_log("GATE6_TOUCH_DISPATCH_SKIP reason=missing-backend count=%u type=%d backend=%p touch_fn=%p pointer_fn=%p throttled=1",
-                    missing_backend_skip_count,
-                    screen_event_type,
-                    g_wpe_view_backend,
-                    (void *)g_wpe_view_backend_dispatch_touch_event_fn,
-                    (void *)g_wpe_view_backend_dispatch_pointer_event_fn);
-        }
+        app_log("GATE6_TOUCH_DISPATCH_SKIP reason=missing-backend type=%d backend=%p touch_fn=%p pointer_fn=%p",
+                screen_event_type,
+                g_wpe_view_backend,
+                (void *)g_wpe_view_backend_dispatch_touch_event_fn,
+                (void *)g_wpe_view_backend_dispatch_pointer_event_fn);
         return false;
     }
 
@@ -4344,30 +3973,20 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
-    render_status_counted(&g_state);
+    query_surface_size(&g_state);
+    render_status(&g_state);
+    g_state.frames++;
     app_log("first frame rendered before jsc smoke");
 
     run_jsc_runtime_smoke(&g_state);
-    render_status_counted(&g_state);
+    render_status(&g_state);
+    g_state.frames++;
     app_log("post-jsc frame rendered");
 
     run_wpe_loader_smoke(&g_state);
-#if WPE_LOADER_SMOKE_ONLY
-    set_browser_status(&g_state, "Loader/symbol smoke only");
-    app_log("GATE5_SKIPPED reason=loader-symbol-smoke-only");
-#elif WPE_WEBVIEW_CREATE_SMOKE_ONLY
-    set_browser_status(&g_state, "WebView create smoke only");
-    app_log("GATE5_SKIPPED reason=webview-create-smoke-only");
-#elif WPE_LOCAL_HTML_SMOKE_ONLY
-    set_browser_status(&g_state, "Local HTML smoke only");
-    app_log("GATE5_SKIPPED reason=local-html-smoke-only");
-#elif WPE_LOCAL_FILE_URI_SMOKE_ONLY
-    set_browser_status(&g_state, "Local file URI smoke only");
-    app_log("GATE5_SKIPPED reason=local-file-uri-smoke-only");
-#else
     browser_start_gate5(&g_state);
-#endif
-    render_status_counted(&g_state);
+    render_status(&g_state);
+    g_state.frames++;
     app_log("post-wpe frame rendered");
 
     while (!g_state.exit_requested) {
@@ -4403,10 +4022,9 @@ int main(int argc, char *argv[])
         browser_probe_dom_progress(&g_state);
         browser_check_load_timeout(&g_state);
         browser_check_memory_guard(&g_state);
-        if (render_status_due(&g_state, now_ms())) {
-            render_status_counted(&g_state);
-        }
-        usleep(BROWSER_MAIN_LOOP_SLEEP_US);
+        query_surface_size(&g_state);
+        render_status(&g_state);
+        g_state.frames++;
     }
 
     shutdown_native_shell();
