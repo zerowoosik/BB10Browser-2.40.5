@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b31"
+#define APP_VERSION "b32"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -85,7 +85,7 @@
 #define BROWSER_RECOVER_WINDOW_MS 60000
 #define BROWSER_RECOVER_MAX_PER_WINDOW 2
 #define BROWSER_MEM_GUARD_MIN_MB 650
-#define BROWSER_WEBPROC_MEM_LIMIT_MB 384
+#define BROWSER_WEBPROC_MEM_LIMIT_MB 1024
 #define BROWSER_MEM_GUARD_RETRIP_MS 10000
 
 #ifndef KEYCODE_RETURN
@@ -3035,8 +3035,25 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
             if (pressure_settings) {
                 int kill_disabled = 0;
                 int poll_set = 0;
+                int limit_mb = BROWSER_WEBPROC_MEM_LIMIT_MB;
+                char limit_buf[32];
+                const char *limit_source = NULL;
 
-                mps_set_limit_fn(pressure_settings, BROWSER_WEBPROC_MEM_LIMIT_MB);
+                /* The budget must sit ABOVE the normal working set: with a
+                 * too-small budget the handler enters permanent critical
+                 * pressure and thrashes GC/texture churn from first paint
+                 * (b29/b31 died faster than the blind builds). Tunable via
+                 * config so calibration needs no rebuild. */
+                if (read_config_text(LOG_DIR "/mem-limit-mb.txt", "data/mem-limit-mb.txt",
+                            limit_buf, sizeof(limit_buf), &limit_source)) {
+                    char *end = NULL;
+                    long parsed = strtol(limit_buf, &end, 10);
+                    if (end != limit_buf && parsed >= 128 && parsed <= 1536) {
+                        limit_mb = (int)parsed;
+                    }
+                }
+
+                mps_set_limit_fn(pressure_settings, (unsigned int)limit_mb);
                 if (resolve_jsc_symbol(webkit_handle,
                             "webkit_memory_pressure_settings_set_kill_threshold",
                             (void **)&mps_set_kill_fn, error, sizeof(error))) {
@@ -3046,13 +3063,13 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
                 if (resolve_jsc_symbol(webkit_handle,
                             "webkit_memory_pressure_settings_set_poll_interval",
                             (void **)&mps_set_poll_fn, error, sizeof(error))) {
-                    mps_set_poll_fn(pressure_settings, 5.0);
+                    mps_set_poll_fn(pressure_settings, 30.0);
                     poll_set = 1;
                 }
                 g_webkit_context = gobject_new_fn(context_get_type_fn(),
                         "memory-pressure-settings", pressure_settings, NULL);
-                app_log("GATE7_MEMPRESSURE_CONTEXT limit_mb=%d kill_disabled=%d poll_5s=%d context=%p",
-                        BROWSER_WEBPROC_MEM_LIMIT_MB, kill_disabled, poll_set,
+                app_log("GATE7_MEMPRESSURE_CONTEXT limit_mb=%d kill_disabled=%d poll_30s=%d context=%p",
+                        limit_mb, kill_disabled, poll_set,
                         g_webkit_context);
             } else {
                 app_log("GATE7_MEMPRESSURE_UNAVAILABLE reason=settings-new-null");
