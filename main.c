@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b39"
+#define APP_VERSION "b40"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -327,6 +327,8 @@ typedef struct {
     int browser_touch_start_y;
     bool browser_page_suspended;
     long long browser_last_cache_clear_ms;
+    long long browser_last_memdump_ms;
+    int browser_memdump_seq;
     long long browser_recover_window_start_ms;
     int browser_recover_count;
     bool browser_load_committed;
@@ -1048,7 +1050,10 @@ static void configure_wpe_child_environment(void)
         const char *rlimit_source = NULL;
         const char *as_mb = "0";
         const char *data_mb = "0";
-        const char *freemem_permille = "850";
+        /* b40: default off. The wrapper rlimit never prevented the kernel
+         * resets (they reproduce with it disabled) and it is the only
+         * WebProcess-vs-app environment difference in the GL OOM era. */
+        const char *freemem_permille = "0";
         static char as_override[16];
         static char data_override[16];
         static char freemem_override[16];
@@ -2602,6 +2607,25 @@ static void browser_check_memory_guard(app_state_t *state)
         }
     }
 
+    /* b40: both kernel resets struck while system-wide free RAM was
+     * draining at 1.5-2.5MB/s although every browser process stayed small.
+     * Snapshot per-process memory while the drain is happening so the
+     * post-mortem can name the consumer. Async, rate-limited, 2 rotations. */
+    if ((drop_mb >= 15 || free_mb < 820) &&
+            (state->browser_last_memdump_ms <= 0 ||
+             now - state->browser_last_memdump_ms >= 30000)) {
+        char dump_cmd[160];
+        int dump_rc;
+        state->browser_last_memdump_ms = now;
+        snprintf(dump_cmd, sizeof(dump_cmd),
+                "pidin mem > data/logs/memdump-%d.txt 2>&1 &",
+                state->browser_memdump_seq % 2);
+        dump_rc = system(dump_cmd);
+        app_log("GATE7_MEM_DRAIN_DUMP seq=%d drop_mb=%lld freemem_mb=%lld rc=%d",
+                state->browser_memdump_seq % 2, drop_mb, free_mb, dump_rc);
+        state->browser_memdump_seq++;
+    }
+
     log_interval_ms = state->browser_load_in_progress ? 2000 : 10000;
     if (state->browser_last_memlog_ms <= 0 ||
             now - state->browser_last_memlog_ms >= log_interval_ms) {
@@ -3580,6 +3604,7 @@ static void configure_native_overlay_window(void)
     screen_window_t window = bbutil_screen_window();
     int zorder = 1;
     int visible = 1;
+    int sensitivity = SCREEN_SENSITIVITY_ALWAYS;
 
     if (!window) {
         app_log("GATE6_NATIVE_OVERLAY no bbutil window");
@@ -3590,6 +3615,15 @@ static void configure_native_overlay_window(void)
         app_log("GATE6_NATIVE_OVERLAY_ZORDER_FAIL errno=%d %s", errno, strerror(errno));
     } else {
         app_log("GATE6_NATIVE_OVERLAY_ZORDER zorder=%d", zorder);
+    }
+
+    /* b40: touches over the web content must land on this window once they
+     * pass through the webview child window. The default pixel-alpha hit
+     * test can drop them; ALWAYS removes that variable. */
+    if (screen_set_window_property_iv(window, SCREEN_PROPERTY_SENSITIVITY, &sensitivity) != 0) {
+        app_log("GATE9_APP_WINDOW_SENSITIVITY_FAIL errno=%d %s", errno, strerror(errno));
+    } else {
+        app_log("GATE9_APP_WINDOW_SENSITIVITY sensitivity=%d", sensitivity);
     }
 
     if (screen_set_window_property_iv(window, SCREEN_PROPERTY_VISIBLE, &visible) != 0) {
@@ -4157,6 +4191,35 @@ static void handle_screen_event(bps_event_t *event, app_state_t *state)
         screen_get_event_property_iv(screen_event, SCREEN_PROPERTY_KEY_ALTERNATE_SYM, &key_alternate_sym);
         browser_handle_keyboard(state, key_flags, key_sym, key_cap, key_alternate_sym);
         break;
+    case SCREEN_EVENT_CREATE: {
+        /* b40: a window joined our group (the WebProcess webview). Historic
+         * logs show no touch has EVER reached the app while the webview is
+         * up, despite the backend setting sensitivity NEVER on its side.
+         * Read the effective value back and force it from the group owner. */
+        screen_window_t child_window = NULL;
+        int sens_before = -1;
+        int sens_after = -1;
+        int child_zorder = -1;
+        int set_rc = -1;
+        int never = SCREEN_SENSITIVITY_NEVER;
+
+        if (screen_get_event_property_pv(screen_event, SCREEN_PROPERTY_WINDOW,
+                    (void **)&child_window) != 0 || !child_window) {
+            app_log("GATE9_FOREIGN_WINDOW_CREATE no window handle errno=%d", errno);
+            break;
+        }
+        if (child_window == bbutil_screen_window()) {
+            break;
+        }
+        screen_get_window_property_iv(child_window, SCREEN_PROPERTY_SENSITIVITY, &sens_before);
+        screen_get_window_property_iv(child_window, SCREEN_PROPERTY_ZORDER, &child_zorder);
+        set_rc = screen_set_window_property_iv(child_window, SCREEN_PROPERTY_SENSITIVITY, &never);
+        screen_get_window_property_iv(child_window, SCREEN_PROPERTY_SENSITIVITY, &sens_after);
+        app_log("GATE9_FOREIGN_WINDOW_CREATE window=%p zorder=%d sens_before=%d set_rc=%d errno=%d sens_after=%d",
+                (void *)child_window, child_zorder, sens_before, set_rc,
+                set_rc != 0 ? errno : 0, sens_after);
+        break;
+    }
     default:
         break;
     }

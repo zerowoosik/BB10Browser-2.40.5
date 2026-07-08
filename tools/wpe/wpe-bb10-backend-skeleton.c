@@ -26,6 +26,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include <unistd.h>
 #include <screen/screen.h>
 
 #define __WPE_H_INSIDE__
@@ -545,6 +546,21 @@ static void bb10_renderer_target_egl_frame_rendered(void* data)
     if (!target->have_first_frame) {
         target->first_frame_complete = now;
         target->have_first_frame = 1;
+    } else if (target->min_frame_interval_ms > 0) {
+        /* b40: the configured pacing was logged but never enforced — traces
+         * show sustained ~25ms frames (40fps) even on an idle page, doubling
+         * the GPU/driver load this old SoC has to absorb around the clock.
+         * A bounded sleep here delays only the frame-complete ack, which is
+         * the pacing point; it is not the old unbounded fsync stall. */
+        int64_t since_last_ms =
+            bb10_timespec_diff_ms(&target->last_frame_complete, &now);
+        if (since_last_ms >= 0 && since_last_ms < target->min_frame_interval_ms) {
+            int64_t sleep_ms = target->min_frame_interval_ms - since_last_ms;
+            if (sleep_ms > 100)
+                sleep_ms = 100;
+            usleep((useconds_t)(sleep_ms * 1000));
+            clock_gettime(CLOCK_MONOTONIC, &now);
+        }
     }
     target->last_frame_complete = now;
     target->frame_count++;
