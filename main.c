@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "0.2.2-mem-governor"
+#define APP_VERSION "0.2.3-webkit-selfregulate"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -1035,18 +1035,19 @@ static void configure_wpe_child_environment(void)
     /* Keep JS enabled for real pages, but size JSC as a low-memory device so
      * GC starts before Naver's bootstrap can starve the QNX kernel. */
     setenv("JSC_forceRAMSize", "134217728", 1);
-    /* Virtual address-space caps (AS/DATA) are disabled: a 32-bit WebProcess
-     * reserves large VA regions at startup, and AS=1024MB made execv itself
-     * fail with ENOMEM (instant crash loop on 2026-07-08). The kernel guard
-     * is RLIMIT_FREEMEM (physical memory share); staying inside it is the
-     * job of the staged memory governor, not of hard caps. Each value can be
-     * tuned without a rebuild via shared/sandbox config files. */
+    /* rlimit caps are a last-resort fuse only. AS/DATA stay disabled and
+     * FREEMEM stays at the proven 850: QNX counts the WebProcess's large
+     * startup VA reservations against these limits, so AS=1024 and
+     * FREEMEM=350 both made execv fail with ENOMEM (instant crash loop on
+     * 2026-07-08). Staying inside a healthy band is the job of the staged
+     * governor and of WebKit's own MemoryPressureHandler (with the QNX
+     * memoryFootprint fix), not of hard caps. Tunable via config files. */
     {
         char rlimit_buf[64];
         const char *rlimit_source = NULL;
         const char *as_mb = "0";
         const char *data_mb = "0";
-        const char *freemem_permille = "350";
+        const char *freemem_permille = "850";
         static char as_override[16];
         static char data_override[16];
         static char freemem_override[16];
