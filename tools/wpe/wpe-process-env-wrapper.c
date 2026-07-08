@@ -110,6 +110,28 @@ static long limit_mb_from_env(const char *name, long fallback_mb)
     return parsed;
 }
 
+/* Parse a permille (0.1% units, range 1..1000) env override for
+ * RLIMIT_FREEMEM. 0 disables; malformed/out-of-range values fall back. */
+static long limit_permille_from_env(const char *name, long fallback_permille)
+{
+    const char *value = getenv(name);
+    char *end = NULL;
+    long parsed;
+
+    if (!value || !value[0])
+        return fallback_permille;
+
+    errno = 0;
+    parsed = strtol(value, &end, 10);
+    if (errno != 0 || end == value || (end && *end != '\0'))
+        return fallback_permille;
+    if (parsed == 0)
+        return 0;
+    if (parsed < 0 || parsed > 1000)
+        return fallback_permille;
+    return parsed;
+}
+
 /* Apply a single RLIMIT_* cap in MB. mb == 0 disables (skips) the limit.
  * Never aborts on failure: logs the result to stderr and continues. */
 static void apply_rlimit(int resource, const char *label, long mb)
