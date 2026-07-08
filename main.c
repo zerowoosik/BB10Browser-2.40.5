@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b44"
+#define APP_VERSION "b45"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -343,6 +343,7 @@ typedef struct {
     long long browser_drain_ring_free[8];
     int browser_drain_ring_idx;
     bool browser_drain_policy_terminate;
+    long long browser_last_load_finish_ms;
     long long browser_recover_window_start_ms;
     int browser_recover_count;
     bool browser_load_committed;
@@ -2380,6 +2381,7 @@ static void webkit_load_changed_cb(void *web_view, int load_event, void *user_da
                     device_free_memory_mb());
         } else if (load_event == 3) {
             g_state.browser_load_in_progress = false;
+            g_state.browser_last_load_finish_ms = now_ms();
             g_state.browser_load_timed_out = false;
             g_state.browser_load_committed = true;
             set_browser_status(&g_state, "Loaded %s",
@@ -2629,12 +2631,35 @@ static void browser_run_drain_watchdog(app_state_t *state, long long free_mb, lo
 {
     long long window_ms;
     long long drop_mb;
-    long long threshold_mb = state->browser_load_in_progress ? 90 : 50;
+    long long threshold_mb = 50;
     long long rate_drop_mb = 0;
     bool rate_trip = false;
     int i;
 
     if (!state->browser_ready) {
+        return;
+    }
+
+    /* b45: a legit naver load bursts 90MB/23s (3.9MB/s) — the same signature
+     * as the historical "fatal drains", so rate detection during the load
+     * phase only kills healthy loads (b44 crash loop). While loading (and a
+     * settle window after), stand down entirely; the governor's absolute
+     * floors (<800 cache clear, <720 suspend, <650 guard) still protect the
+     * phone from a load that truly runs away. Idle drains stay covered. */
+    if (state->browser_load_in_progress ||
+            (state->browser_last_load_finish_ms > 0 &&
+             now - state->browser_last_load_finish_ms < 45000)) {
+        state->browser_drain_anchor_free_mb = free_mb;
+        state->browser_drain_anchor_ms = now;
+        for (i = 0; i < 8; i++) {
+            state->browser_drain_ring_ms[i] = 0;
+        }
+        if (state->browser_drain_stage == 1) {
+            app_log("GATE9_DRAIN_WATCHDOG stage=0 action=release-for-load freemem_mb=%lld", free_mb);
+            state->browser_drain_stage = 0;
+            state->browser_drain_hold_until_ms = 0;
+            browser_governor_resume_page(state, "drain-stopped");
+        }
         return;
     }
 
@@ -2673,8 +2698,8 @@ static void browser_run_drain_watchdog(app_state_t *state, long long free_mb, lo
     drop_mb = state->browser_drain_anchor_free_mb - free_mb;
     if (rate_trip && drop_mb < threshold_mb) {
         drop_mb = threshold_mb; /* rate detector overrides the slow path */
-        app_log("GATE9_DRAIN_RATE_TRIP drop12s_mb=%lld freemem_mb=%lld loading=%d",
-                rate_drop_mb, free_mb, state->browser_load_in_progress ? 1 : 0);
+        app_log("GATE9_DRAIN_RATE_TRIP drop12s_mb=%lld freemem_mb=%lld idle=1",
+                rate_drop_mb, free_mb);
     }
 
     if (state->browser_drain_stage == 0) {
@@ -2708,7 +2733,7 @@ static void browser_run_drain_watchdog(app_state_t *state, long long free_mb, lo
         long long since_stage1 = now - state->browser_drain_stage1_ms;
 
         if (free_mb >= state->browser_drain_stage1_free_mb + 20 ||
-                (since_stage1 >= 45000 &&
+                (since_stage1 >= 20000 &&
                  free_mb >= state->browser_drain_stage1_free_mb - 10)) {
             /* Drain stopped after the suspend: rendering-driven consumer. */
             app_log("GATE9_DRAIN_WATCHDOG stage=0 action=recovered freemem_mb=%lld stage1_mb=%lld since_ms=%lld",
