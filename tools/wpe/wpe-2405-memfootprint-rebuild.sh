@@ -37,8 +37,10 @@ grep -q 'BB10BROWSER_QNX_MEMORY_FOOTPRINT_V1' \
 
 cd "${build_dir}"
 echo "Incremental rebuild with -j${jobs}..."
+# Explicit targets only: plain `ninja` (all) pulls in WebCoreTestSupport,
+# which was never part of this tree's working build and fails to compile.
 ninja -j "${jobs}" WTF
-ninja -j "${jobs}"
+ninja -j "${jobs}" WebKit
 
 lib="$(find "${build_dir}" -name 'libWPEWebKit-1.0.so.3.20.7' | head -1)"
 echo "Relinked: $(ls -l "${lib}")"
