@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b38"
+#define APP_VERSION "b39"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -4315,7 +4315,8 @@ static bool run_gl_upload_repro(app_state_t *state)
     full_rect_mode = strcasecmp(config_buf, "full") == 0;
     skip_readpixels = strcasecmp(config_buf, "noread") == 0;
     if (!full_rect_mode && !skip_readpixels && !browser_text_is_true(config_buf) &&
-            strcasecmp(config_buf, "partial") != 0) {
+            strcasecmp(config_buf, "partial") != 0 &&
+            strcasecmp(config_buf, "alloc") != 0) {
         return false;
     }
 
@@ -4326,6 +4327,47 @@ static bool run_gl_upload_repro(app_state_t *state)
             has_unpack, config_buf, full_rect_mode ? 1 : 0, skip_readpixels ? 1 : 0);
     set_browser_status(state, "GL repro running...");
     render_status(state);
+
+    /* alloc mode: the real browser death is glTexImage2D returning 0x505 on
+     * fresh textures once ~29 live — reproduce by allocating many textures
+     * and record the exact live-count / width where allocation starts to
+     * fail, without any WebKit. */
+    if (strcasecmp(config_buf, "alloc") == 0) {
+        static GLuint textures[512];
+        int alloc_widths[] = { 512, 256, 128, 64, 512, 256, 512, 128 };
+        GLint max_tex = 0;
+        int n;
+
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex);
+        app_log("GATE10_ALLOC_START max_texture_size=%d", max_tex);
+        for (n = 0; n < 512 && !state->exit_requested; ++n) {
+            int w = alloc_widths[n % 8];
+            int h = 16 + (n % 500);
+            unsigned err_gen;
+            unsigned err_img;
+
+            glGenTextures(1, &textures[n]);
+            err_gen = glGetError();
+            glBindTexture(GL_TEXTURE_2D, textures[n]);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+            err_img = glGetError();
+            app_log("GATE10_ALLOC n=%d w=%d h=%d id=%u gen_err=0x%x img_err=0x%x",
+                    n, w, h, textures[n], err_gen, err_img);
+            if (err_img != 0) {
+                app_log("GATE10_ALLOC_FIRST_FAIL n=%d w=%d h=%d img_err=0x%x live_before=%d",
+                        n, w, h, err_img, n);
+                break;
+            }
+            usleep(20000);
+        }
+        app_log("GATE10_ALLOC_DONE allocated=%d", n);
+        set_browser_status(state, "GL alloc probe done: %d textures", n);
+        return true;
+    }
 
     for (i = 0; i < sizeof(source_buffer); ++i) {
         source_buffer[i] = (unsigned char)(i * 31u);
