@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b42"
+#define APP_VERSION "b43"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -85,7 +85,11 @@
 #define BROWSER_RECOVER_WINDOW_MS 60000
 #define BROWSER_RECOVER_MAX_PER_WINDOW 2
 #define BROWSER_MEM_GUARD_MIN_MB 650
-#define BROWSER_WEBPROC_MEM_LIMIT_MB 1024
+/* b43: 1024 disabled WebKit's own trims entirely — the phone dies at the
+ * system level long before a footprint reading approaches 1GB. 256MB puts
+ * the conservative/strict trim thresholds where the runaway actually runs
+ * (readings 70-140MB), so the engine self-regulates again. */
+#define BROWSER_WEBPROC_MEM_LIMIT_MB 256
 #define BROWSER_MEM_GUARD_RETRIP_MS 10000
 
 #ifndef KEYCODE_RETURN
@@ -2574,8 +2578,13 @@ static void browser_governor_resume_page(app_state_t *state, const char *reason)
     if (state->browser_drain_hold_until_ms > 0 &&
             now_ms() < state->browser_drain_hold_until_ms &&
             strcmp(reason, "drain-stopped") != 0) {
-        app_log("GATE9_GOVERNOR_RESUME_HELD reason=%s hold_ms_left=%lld",
-                reason, state->browser_drain_hold_until_ms - now_ms());
+        /* b43: this fires on every loop pass while held — log at most 1/5s. */
+        static long long last_held_log_ms;
+        if (now_ms() - last_held_log_ms >= 5000) {
+            last_held_log_ms = now_ms();
+            app_log("GATE9_GOVERNOR_RESUME_HELD reason=%s hold_ms_left=%lld",
+                    reason, state->browser_drain_hold_until_ms - now_ms());
+        }
         return;
     }
 
@@ -2709,7 +2718,7 @@ static void browser_run_drain_watchdog(app_state_t *state, long long free_mb, lo
             state->browser_drain_anchor_free_mb = free_mb;
             state->browser_drain_anchor_ms = now;
             browser_governor_resume_page(state, "drain-stopped");
-        } else if (since_stage1 >= 45000 &&
+        } else if (since_stage1 >= 15000 &&
                 free_mb < state->browser_drain_stage1_free_mb - 20) {
             /* Still draining with the page frozen: shed the WebProcess. */
             state->browser_drain_hold_until_ms = now + 120000;
