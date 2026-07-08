@@ -110,31 +110,6 @@ static long limit_mb_from_env(const char *name, long fallback_mb)
     return parsed;
 }
 
-#if defined(RLIMIT_FREEMEM)
-/* Read an env var as a permille (0.1%) value in the range 1..1000, falling back
- * to fallback_permille when unset or malformed. A value of 0 means "disable
- * this limit" and is returned as-is. Out-of-range values fall back. */
-static long limit_permille_from_env(const char *name, long fallback_permille)
-{
-    const char *value = getenv(name);
-    char *end = NULL;
-    long parsed;
-
-    if (!value || !value[0])
-        return fallback_permille;
-
-    errno = 0;
-    parsed = strtol(value, &end, 10);
-    if (errno != 0 || end == value || (end && *end != '\0'))
-        return fallback_permille;
-    if (parsed == 0)
-        return 0;
-    if (parsed < 1 || parsed > 1000)
-        return fallback_permille;
-    return parsed;
-}
-#endif
-
 /* Apply a single RLIMIT_* cap in MB. mb == 0 disables (skips) the limit.
  * Never aborts on failure: logs the result to stderr and continues. */
 static void apply_rlimit(int resource, const char *label, long mb)
@@ -264,26 +239,22 @@ int main(int argc, char **argv)
     if (strcmp(base, "WPEWebProcess") == 0) {
 #if defined(RLIMIT_AS)
         apply_rlimit(RLIMIT_AS, "AS",
-            limit_mb_from_env("BB10_WPE_RLIMIT_AS_MB", 1536));
+            limit_mb_from_env("BB10_WPE_RLIMIT_AS_MB", 1024));
 #elif defined(RLIMIT_VMEM)
         apply_rlimit(RLIMIT_VMEM, "AS",
-            limit_mb_from_env("BB10_WPE_RLIMIT_AS_MB", 1536));
+            limit_mb_from_env("BB10_WPE_RLIMIT_AS_MB", 1024));
 #else
         fprintf(stderr, "wpe-wrapper: rlimit AS unsupported on this platform\n");
 #endif
 #if defined(RLIMIT_DATA)
         apply_rlimit(RLIMIT_DATA, "DATA",
-            limit_mb_from_env("BB10_WPE_RLIMIT_DATA_MB", 768));
+            limit_mb_from_env("BB10_WPE_RLIMIT_DATA_MB", 640));
 #else
         fprintf(stderr, "wpe-wrapper: rlimit DATA unsupported on this platform\n");
 #endif
 #if defined(RLIMIT_FREEMEM)
         {
-            /* QNX-specific: this caps total system memory usage visible to this
-             * process, not only the process's own usage. Keep it above normal
-             * boot/app usage, while failing runaway page allocations before
-             * the kernel is starved. Unit is 0.1% of total RAM, so 850 = 85%. */
-            long permille = limit_permille_from_env("BB10_WPE_RLIMIT_FREEMEM_PERMILLE", 850);
+            long permille = limit_permille_from_env("BB10_WPE_RLIMIT_FREEMEM_PERMILLE", 350);
             if (permille > 0) {
                 struct rlimit lim;
                 lim.rlim_cur = (rlim_t)permille;
