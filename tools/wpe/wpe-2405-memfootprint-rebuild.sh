@@ -32,6 +32,9 @@ fi
 
 echo "Applying QNX memory footprint patch..."
 WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-webkit-qnx-memfootprint-patch.sh
+
+echo "Applying GPU texture pool patch..."
+WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-webkit-qnx-texturepool-patch.sh
 grep -q 'BB10BROWSER_QNX_MEMORY_FOOTPRINT_V1' \
   "${webkit_source}/Source/WTF/wtf/generic/MemoryFootprintGeneric.cpp"
 
