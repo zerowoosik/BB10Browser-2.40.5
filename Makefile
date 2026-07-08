@@ -79,7 +79,7 @@ prepare-wpe-runtime: prepare-jsc-runtime
 	@if exist "$(WPE_RUNTIME_LIBEXEC_SRC)" xcopy /E /I /Y "$(WPE_RUNTIME_LIBEXEC_SRC)" "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\"
 	@if not exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPEWebProcess.bin" (echo Missing packaged WPEWebProcess.bin from $(WPE_RUNTIME_LIBEXEC_SRC) & exit /B 1)
 	@if not exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPENetworkProcess.bin" (echo Missing packaged WPENetworkProcess.bin from $(WPE_RUNTIME_LIBEXEC_SRC) & exit /B 1)
-	$(QCC) -Vgcc_ntoarmv7le -std=gnu99 -O2 -Wall -o "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPEWebProcess" tools\wpe\wpe-process-env-wrapper.c
+	$(QCC) -Vgcc_ntoarmv7le -Wc,-std=gnu99 -O2 -Wall -o "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPEWebProcess" tools\wpe\wpe-process-env-wrapper.c
 	@copy /Y "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPEWebProcess" "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPENetworkProcess"
 	@if exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0" $(QCC) -Vgcc_ntoarmv7le -O2 -Wall -o "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPEWebProcess" tools\wpe\wpe-process-env-wrapper.c
 	@if exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0" copy /Y "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPEWebProcess" "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPENetworkProcess"
