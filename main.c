@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b36"
+#define APP_VERSION "b37"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -4300,16 +4300,30 @@ static bool run_gl_upload_repro(app_state_t *state)
     unsigned iteration = 0;
     size_t i;
 
+    bool full_rect_mode;
+    bool skip_readpixels;
+
     if (!read_config_text(LOG_DIR "/gl-repro.txt", "data/gl-repro.txt",
-                config_buf, sizeof(config_buf), &config_source) ||
-            !browser_text_is_true(config_buf)) {
+                config_buf, sizeof(config_buf), &config_source)) {
+        return false;
+    }
+    /* Modes isolate the driver-kill ingredient:
+     *   on/partial : sub-rect uploads (+unpack ext) + readpixels  [proven fatal]
+     *   full       : full-tile uploads only, same rate — if this SURVIVES,
+     *                the sub-rect destination is the killer
+     *   noread     : sub-rect uploads without readpixels — isolates readback */
+    full_rect_mode = strcasecmp(config_buf, "full") == 0;
+    skip_readpixels = strcasecmp(config_buf, "noread") == 0;
+    if (!full_rect_mode && !skip_readpixels && !browser_text_is_true(config_buf) &&
+            strcasecmp(config_buf, "partial") != 0) {
         return false;
     }
 
     extensions = glGetString(GL_EXTENSIONS);
     has_unpack = extensions &&
         strstr((const char *)extensions, "GL_EXT_unpack_subimage") != NULL;
-    app_log("GATE10_GLREPRO_START unpack_ext=%d", has_unpack);
+    app_log("GATE10_GLREPRO_START unpack_ext=%d mode=%s full_rect=%d skip_read=%d",
+            has_unpack, config_buf, full_rect_mode ? 1 : 0, skip_readpixels ? 1 : 0);
     set_browser_status(state, "GL repro running...");
     render_status(state);
 
@@ -4331,30 +4345,32 @@ static bool run_gl_upload_repro(app_state_t *state)
             glCheckFramebufferStatus(GL_FRAMEBUFFER), glGetError());
 
     for (iteration = 0; iteration < 20000 && !state->exit_requested; ++iteration) {
-        int width = widths[iteration % 8];
-        int height = 16 + (int)(iteration % 64);
+        int width = full_rect_mode ? 512 : widths[iteration % 8];
+        int height = full_rect_mode ? 512 : 16 + (int)(iteration % 64);
         int stride_px = (int)(((unsigned)(width * 4) + 31u) & ~31u) / 4;
-        int x = (int)(iteration % 400);
-        int y = (int)((iteration * 7) % 400);
-        int skip_rows = (int)(iteration % 3);
-        int skip_pixels = (int)(iteration % 5);
+        int x = full_rect_mode ? 0 : (int)(iteration % 400);
+        int y = full_rect_mode ? 0 : (int)((iteration * 7) % 400);
+        int skip_rows = full_rect_mode ? 0 : (int)(iteration % 3);
+        int skip_pixels = full_rect_mode ? 0 : (int)(iteration % 5);
         unsigned char pixel[4] = { 0, 0, 0, 0 };
         unsigned gl_error;
 
-        if (has_unpack) {
+        if (has_unpack && !full_rect_mode) {
             glPixelStorei(GL_UNPACK_ROW_LENGTH_EXT, stride_px);
             glPixelStorei(GL_UNPACK_SKIP_ROWS_EXT, skip_rows);
             glPixelStorei(GL_UNPACK_SKIP_PIXELS_EXT, skip_pixels);
         }
         glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, width, height,
                 GL_RGBA, GL_UNSIGNED_BYTE, source_buffer);
-        if (has_unpack) {
+        if (has_unpack && !full_rect_mode) {
             glPixelStorei(GL_UNPACK_ROW_LENGTH_EXT, 0);
             glPixelStorei(GL_UNPACK_SKIP_ROWS_EXT, 0);
             glPixelStorei(GL_UNPACK_SKIP_PIXELS_EXT, 0);
         }
-        /* Force the driver to actually resolve the upload. */
-        glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+        if (!skip_readpixels) {
+            /* Force the driver to actually resolve the upload. */
+            glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+        }
         gl_error = glGetError();
 
         if (gl_error != 0 || iteration < 200 || (iteration % 100) == 0) {
