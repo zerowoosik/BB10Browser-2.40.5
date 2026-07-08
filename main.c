@@ -1108,6 +1108,26 @@ static void configure_wpe_child_environment(void)
         setenv("BB10_WPE_MIN_FRAME_MS", min_frame_ms, 1);
         app_log("GATE9_FRAME_CAP min_frame_ms=%s", min_frame_ms);
     }
+    /* GPU live-texture budget for the WebKit backpressure patch: over this,
+     * prefetch tiles wait and pooled textures are shed until memory frees. */
+    {
+        char budget_buf[32];
+        const char *budget_source = NULL;
+        const char *budget_mb = "64";
+        static char budget_override[16];
+
+        if (read_config_text(LOG_DIR "/texture-budget-mb.txt", "data/texture-budget-mb.txt",
+                    budget_buf, sizeof(budget_buf), &budget_source)) {
+            char *end = NULL;
+            long parsed = strtol(budget_buf, &end, 10);
+            if (end != budget_buf && parsed >= 8 && parsed <= 512) {
+                snprintf(budget_override, sizeof(budget_override), "%ld", parsed);
+                budget_mb = budget_override;
+            }
+        }
+        setenv("BB10_WPE_TEXTURE_BUDGET_MB", budget_mb, 1);
+        app_log("GATE9_TEXTURE_BUDGET mb=%s", budget_mb);
+    }
     setenv("LANG", "en_US.UTF-8", 1);
     setenv("LC_ALL", "en_US.UTF-8", 1);
     setenv("LC_CTYPE", "en_US.UTF-8", 1);
