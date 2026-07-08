@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b41"
+#define APP_VERSION "b42"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -335,6 +335,10 @@ typedef struct {
     long long browser_drain_stage1_ms;
     long long browser_drain_stage1_free_mb;
     int browser_drain_stage;
+    long long browser_drain_ring_ms[8];
+    long long browser_drain_ring_free[8];
+    int browser_drain_ring_idx;
+    bool browser_drain_policy_terminate;
     long long browser_recover_window_start_ms;
     int browser_recover_count;
     bool browser_load_committed;
@@ -1414,6 +1418,18 @@ static void browser_load_config(app_state_t *state)
     } else {
         app_log("GATE7_MEM_GUARD_CONFIG source=default guard_mb=%d missing=%s,%s errno=%d",
                 state->browser_mem_guard_mb, MEM_GUARD_FILE, SANDBOX_MEM_GUARD_FILE, errno);
+    }
+
+    state->browser_drain_policy_terminate = false;
+    if (read_config_text(LOG_DIR "/drain-policy.txt", "data/drain-policy.txt",
+                buffer, sizeof(buffer), &source_path)) {
+        state->browser_drain_policy_terminate =
+                strcasecmp(buffer, "terminate") == 0;
+        app_log("GATE9_DRAIN_POLICY source=%s raw=%s terminate=%d",
+                source_path ? source_path : "(unknown)", buffer,
+                state->browser_drain_policy_terminate ? 1 : 0);
+    } else {
+        app_log("GATE9_DRAIN_POLICY source=default policy=suspend");
     }
 }
 
@@ -2605,9 +2621,32 @@ static void browser_run_drain_watchdog(app_state_t *state, long long free_mb, lo
     long long window_ms;
     long long drop_mb;
     long long threshold_mb = state->browser_load_in_progress ? 90 : 50;
+    long long rate_drop_mb = 0;
+    bool rate_trip = false;
+    int i;
 
     if (!state->browser_ready) {
         return;
+    }
+
+    /* Rate detector: healthy naver loads drain <1MB/s sustained, the fatal
+     * drains run 2.5-3.1MB/s. A >=20MB fall inside 12s (~1.7MB/s) separates
+     * them cleanly and trips ~14s into a runaway instead of ~29s. */
+    {
+        int ring = state->browser_drain_ring_idx % 8;
+        state->browser_drain_ring_ms[ring] = now;
+        state->browser_drain_ring_free[ring] = free_mb;
+        state->browser_drain_ring_idx++;
+        for (i = 0; i < 8; i++) {
+            if (state->browser_drain_ring_ms[i] <= 0 ||
+                    now - state->browser_drain_ring_ms[i] > 12000) {
+                continue;
+            }
+            if (state->browser_drain_ring_free[i] - free_mb > rate_drop_mb) {
+                rate_drop_mb = state->browser_drain_ring_free[i] - free_mb;
+            }
+        }
+        rate_trip = rate_drop_mb >= 20;
     }
 
     if (state->browser_drain_anchor_free_mb <= 0 ||
@@ -2623,6 +2662,11 @@ static void browser_run_drain_watchdog(app_state_t *state, long long free_mb, lo
         window_ms = 0;
     }
     drop_mb = state->browser_drain_anchor_free_mb - free_mb;
+    if (rate_trip && drop_mb < threshold_mb) {
+        drop_mb = threshold_mb; /* rate detector overrides the slow path */
+        app_log("GATE9_DRAIN_RATE_TRIP drop12s_mb=%lld freemem_mb=%lld loading=%d",
+                rate_drop_mb, free_mb, state->browser_load_in_progress ? 1 : 0);
+    }
 
     if (state->browser_drain_stage == 0) {
         if (drop_mb >= threshold_mb && window_ms <= 150000) {
@@ -2631,10 +2675,22 @@ static void browser_run_drain_watchdog(app_state_t *state, long long free_mb, lo
             state->browser_drain_stage1_free_mb = free_mb;
             state->browser_drain_hold_until_ms = now + 90000;
             state->browser_last_memdump_ms = 0; /* dump on next tick */
-            app_log("GATE9_DRAIN_WATCHDOG stage=1 action=suspend drop_mb=%lld window_ms=%lld freemem_mb=%lld loading=%d",
+            app_log("GATE9_DRAIN_WATCHDOG stage=1 action=%s drop_mb=%lld window_ms=%lld freemem_mb=%lld loading=%d",
+                    state->browser_drain_policy_terminate ? "terminate" : "suspend",
                     drop_mb, window_ms, free_mb,
                     state->browser_load_in_progress ? 1 : 0);
-            browser_governor_suspend_page(state, free_mb);
+            if (state->browser_drain_policy_terminate) {
+                /* drain-policy.txt=terminate: skip the suspend experiment and
+                 * shed the WebProcess the moment a runaway drain is seen. */
+                state->browser_drain_stage = 0;
+                state->browser_drain_anchor_free_mb = 0;
+                state->browser_drain_hold_until_ms = now + 120000;
+                if (g_webkit_view && g_webkit_web_view_terminate_web_process_fn) {
+                    g_webkit_web_view_terminate_web_process_fn(g_webkit_view);
+                }
+            } else {
+                browser_governor_suspend_page(state, free_mb);
+            }
         }
         return;
     }
@@ -2705,8 +2761,8 @@ static void browser_check_memory_guard(app_state_t *state)
      * draining at 1.5-2.5MB/s although every browser process stayed small.
      * Snapshot per-process memory while the drain is happening so the
      * post-mortem can name the consumer. Async, rate-limited, 2 rotations. */
-    if ((drop_mb >= 15 || free_mb < 820) &&
-            (state->browser_last_memdump_ms <= 0 ||
+    if (state->browser_last_memdump_ms <= 0 ||
+            ((drop_mb >= 15 || free_mb < 820) &&
              now - state->browser_last_memdump_ms >= 30000)) {
         char dump_cmd[160];
         int dump_rc;
