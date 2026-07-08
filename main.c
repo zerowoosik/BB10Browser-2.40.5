@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b40"
+#define APP_VERSION "b41"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -329,6 +329,12 @@ typedef struct {
     long long browser_last_cache_clear_ms;
     long long browser_last_memdump_ms;
     int browser_memdump_seq;
+    long long browser_drain_anchor_ms;
+    long long browser_drain_anchor_free_mb;
+    long long browser_drain_hold_until_ms;
+    long long browser_drain_stage1_ms;
+    long long browser_drain_stage1_free_mb;
+    int browser_drain_stage;
     long long browser_recover_window_start_ms;
     int browser_recover_count;
     bool browser_load_committed;
@@ -2546,6 +2552,17 @@ static void browser_governor_resume_page(app_state_t *state, const char *reason)
         return;
     }
 
+    /* b41: while the drain watchdog holds the page down, neither the memory
+     * governor's hysteresis nor a touch may resume it — the resets strike at
+     * 800-900MB free, far above the governor's resume threshold. */
+    if (state->browser_drain_hold_until_ms > 0 &&
+            now_ms() < state->browser_drain_hold_until_ms &&
+            strcmp(reason, "drain-stopped") != 0) {
+        app_log("GATE9_GOVERNOR_RESUME_HELD reason=%s hold_ms_left=%lld",
+                reason, state->browser_drain_hold_until_ms - now_ms());
+        return;
+    }
+
     g_wpe_view_backend_add_activity_state_fn(g_wpe_view_backend,
             WPE_VIEW_ACTIVITY_STATE_VISIBLE);
     state->browser_page_suspended = false;
@@ -2572,6 +2589,83 @@ static void browser_run_memory_governor(app_state_t *state, long long free_mb, l
         browser_governor_suspend_page(state, free_mb);
     } else if (state->browser_page_suspended && free_mb > BROWSER_GOV_RESUME_MB) {
         browser_governor_resume_page(state, "memory-recovered");
+    }
+}
+
+/* b41 drain watchdog. Both kernel resets struck while system-wide free RAM
+ * drained at 1.5-2.5MB/s with every browser process small (71MB) and free
+ * memory still at 799-865MB — the phone dies long before any absolute
+ * threshold. Protect the PHONE first: on a sustained drain stop page
+ * activity; if RAM keeps draining anyway, drop the WebProcess. The page may
+ * degrade; the phone must survive. The suspend doubles as the discriminating
+ * experiment: drain stops => the eater is driven by our rendering path;
+ * drain continues => it lives outside the page's control. */
+static void browser_run_drain_watchdog(app_state_t *state, long long free_mb, long long now)
+{
+    long long window_ms;
+    long long drop_mb;
+    long long threshold_mb = state->browser_load_in_progress ? 90 : 50;
+
+    if (!state->browser_ready) {
+        return;
+    }
+
+    if (state->browser_drain_anchor_free_mb <= 0 ||
+            free_mb > state->browser_drain_anchor_free_mb) {
+        state->browser_drain_anchor_free_mb = free_mb;
+        state->browser_drain_anchor_ms = now;
+    }
+    window_ms = now - state->browser_drain_anchor_ms;
+    if (window_ms > 180000) {
+        /* Re-anchor so ordinary slow growth never accumulates into a trip. */
+        state->browser_drain_anchor_free_mb = free_mb;
+        state->browser_drain_anchor_ms = now;
+        window_ms = 0;
+    }
+    drop_mb = state->browser_drain_anchor_free_mb - free_mb;
+
+    if (state->browser_drain_stage == 0) {
+        if (drop_mb >= threshold_mb && window_ms <= 150000) {
+            state->browser_drain_stage = 1;
+            state->browser_drain_stage1_ms = now;
+            state->browser_drain_stage1_free_mb = free_mb;
+            state->browser_drain_hold_until_ms = now + 90000;
+            state->browser_last_memdump_ms = 0; /* dump on next tick */
+            app_log("GATE9_DRAIN_WATCHDOG stage=1 action=suspend drop_mb=%lld window_ms=%lld freemem_mb=%lld loading=%d",
+                    drop_mb, window_ms, free_mb,
+                    state->browser_load_in_progress ? 1 : 0);
+            browser_governor_suspend_page(state, free_mb);
+        }
+        return;
+    }
+
+    if (state->browser_drain_stage == 1) {
+        long long since_stage1 = now - state->browser_drain_stage1_ms;
+
+        if (free_mb >= state->browser_drain_stage1_free_mb + 20 ||
+                (since_stage1 >= 45000 &&
+                 free_mb >= state->browser_drain_stage1_free_mb - 10)) {
+            /* Drain stopped after the suspend: rendering-driven consumer. */
+            app_log("GATE9_DRAIN_WATCHDOG stage=0 action=recovered freemem_mb=%lld stage1_mb=%lld since_ms=%lld",
+                    free_mb, state->browser_drain_stage1_free_mb, since_stage1);
+            state->browser_drain_stage = 0;
+            state->browser_drain_hold_until_ms = 0;
+            state->browser_drain_anchor_free_mb = free_mb;
+            state->browser_drain_anchor_ms = now;
+            browser_governor_resume_page(state, "drain-stopped");
+        } else if (since_stage1 >= 45000 &&
+                free_mb < state->browser_drain_stage1_free_mb - 20) {
+            /* Still draining with the page frozen: shed the WebProcess. */
+            state->browser_drain_hold_until_ms = now + 120000;
+            state->browser_last_memdump_ms = 0;
+            app_log("GATE9_DRAIN_WATCHDOG stage=2 action=terminate-webprocess freemem_mb=%lld stage1_mb=%lld",
+                    free_mb, state->browser_drain_stage1_free_mb);
+            state->browser_drain_stage = 0;
+            state->browser_drain_anchor_free_mb = 0;
+            if (g_webkit_view && g_webkit_web_view_terminate_web_process_fn) {
+                g_webkit_web_view_terminate_web_process_fn(g_webkit_view);
+            }
+        }
     }
 }
 
@@ -2639,6 +2733,7 @@ static void browser_check_memory_guard(app_state_t *state)
     }
 
     browser_run_memory_governor(state, free_mb, now);
+    browser_run_drain_watchdog(state, free_mb, now);
 
     if (free_mb < state->browser_mem_guard_mb) {
         trip_reason = "configured-guard";
