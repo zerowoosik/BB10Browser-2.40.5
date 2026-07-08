@@ -344,6 +344,7 @@ typedef struct {
     int browser_drain_ring_idx;
     bool browser_drain_policy_terminate;
     long long browser_last_load_finish_ms;
+    bool browser_auto_recover;
     long long browser_recover_window_start_ms;
     int browser_recover_count;
     bool browser_load_committed;
@@ -1467,6 +1468,13 @@ static void browser_load_config(app_state_t *state)
     } else {
         app_log("GATE9_DRAIN_POLICY source=default policy=suspend");
     }
+
+    state->browser_auto_recover = false;
+    if (read_config_text(LOG_DIR "/auto-recover.txt", "data/auto-recover.txt",
+                buffer, sizeof(buffer), &source_path)) {
+        state->browser_auto_recover = strcasecmp(buffer, "on") == 0;
+    }
+    app_log("GATE9_AUTO_RECOVER enabled=%d", state->browser_auto_recover ? 1 : 0);
 }
 
 static void browser_set_bool_setting(void *settings,
@@ -2554,6 +2562,18 @@ static void browser_recover_after_web_process_death(const char *cause)
         set_browser_status(state, "WebProcess crash loop: press R to retry");
         app_log("GATE9_RECOVER_BACKOFF count=%d window_ms=%d",
                 state->browser_recover_count, BROWSER_RECOVER_WINDOW_MS);
+        return;
+    }
+
+    /* b47: the overnight logs show the phone kernel-resets at the moment a
+     * REPLACEMENT WebProcess brings up its GL context against the driver the
+     * previous process just poisoned (the 02:07 run died mid
+     * ProcessLauncher::create). Never respawn automatically after a crash:
+     * park with a status line and let the user decide (R). auto-recover.txt
+     * = on restores the old behavior. */
+    if (!state->browser_auto_recover) {
+        set_browser_status(state, "Web engine stopped (%s) - press R to reload", cause);
+        app_log("GATE9_RECOVER_PARKED cause=%s (auto-recover off; press R)", cause);
         return;
     }
 
