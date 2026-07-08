@@ -19,9 +19,7 @@ fi
 
 if grep -q 'BB10BROWSER_QNX_MEMORY_FOOTPRINT_V1' "${footprint}"; then
   echo "QNX memory footprint patch already applied."
-  exit 0
-fi
-
+else
 python3 - "${footprint}" <<'PY'
 import sys
 
@@ -113,6 +111,7 @@ with open(path, 'w', encoding='utf-8') as f:
 
 print("Patched MemoryFootprintGeneric.cpp with QNX implementation.")
 PY
+fi
 
 echo "QNX memory footprint patch done: ${footprint}"
 
