@@ -38,6 +38,9 @@ WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-webkit-qnx-tex
 
 echo "Applying GPU texture budget backpressure patch..."
 WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-webkit-qnx-texbudget-patch.sh
+
+echo "Applying no-unpack-subimage patch..."
+WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-webkit-qnx-nounpack-patch.sh
 grep -q 'BB10BROWSER_QNX_MEMORY_FOOTPRINT_V1' \
   "${webkit_source}/Source/WTF/wtf/generic/MemoryFootprintGeneric.cpp"
 
