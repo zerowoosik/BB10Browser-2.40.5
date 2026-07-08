@@ -115,3 +115,43 @@ print("Patched MemoryFootprintGeneric.cpp with QNX implementation.")
 PY
 
 echo "QNX memory footprint patch done: ${footprint}"
+
+# V2: log measured footprint to stderr so device child logs show real numbers.
+if ! grep -q 'BB10BROWSER_QNX_MEMORY_FOOTPRINT_LOG_V2' "${footprint}"; then
+  python3 - "${footprint}" <<'PY'
+import sys
+
+path = sys.argv[1]
+with open(path, 'r', encoding='utf-8') as f:
+    text = f.read()
+
+anchor = """    free(maps);
+    return static_cast<size_t>(total);
+"""
+replacement = """    free(maps);
+    // BB10BROWSER_QNX_MEMORY_FOOTPRINT_LOG_V2
+    {
+        static unsigned callCount = 0;
+        if (callCount < 5 || (callCount % 12) == 0)
+            fprintf(stderr, "[WEBKIT] bb10 memoryFootprint=%lluMB maps=%d\\n",
+                (unsigned long long)(total >> 20), filled);
+        callCount++;
+    }
+    return static_cast<size_t>(total);
+"""
+if anchor not in text:
+    raise SystemExit("V2 anchor not found in MemoryFootprintGeneric.cpp")
+text = text.replace(anchor, replacement, 1)
+
+include_anchor = "#include <stdlib.h>\n"
+if "#include <stdio.h>" not in text:
+    text = text.replace(include_anchor, include_anchor + "#include <stdio.h>\n", 1)
+
+with open(path, 'w', encoding='utf-8') as f:
+    f.write(text)
+
+print("Added footprint stderr logging (V2).")
+PY
+else
+  echo "Footprint logging V2 already applied."
+fi
