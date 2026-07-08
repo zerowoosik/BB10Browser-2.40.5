@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b32"
+#define APP_VERSION "b33"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -1086,6 +1086,28 @@ static void configure_wpe_child_environment(void)
     setenv("BB10_WPE_WEB_Y", wpe_web_y, 1);
     setenv("BB10_WPE_WEB_WIDTH", wpe_web_width, 1);
     setenv("BB10_WPE_WEB_HEIGHT", wpe_web_height, 1);
+    /* Compositor frame pacing (backend BB10_WPE_MIN_FRAME_MS): naver's
+     * JS animation storm right after commit is the prime suspect for the
+     * GPU-side kernel resets, so cap rendering at 20fps by default.
+     * Tunable via min-frame-ms.txt without a rebuild. */
+    {
+        char frame_buf[32];
+        const char *frame_source = NULL;
+        const char *min_frame_ms = "50";
+        static char frame_override[16];
+
+        if (read_config_text(LOG_DIR "/min-frame-ms.txt", "data/min-frame-ms.txt",
+                    frame_buf, sizeof(frame_buf), &frame_source)) {
+            char *end = NULL;
+            long parsed = strtol(frame_buf, &end, 10);
+            if (end != frame_buf && parsed >= 0 && parsed <= 200) {
+                snprintf(frame_override, sizeof(frame_override), "%ld", parsed);
+                min_frame_ms = frame_override;
+            }
+        }
+        setenv("BB10_WPE_MIN_FRAME_MS", min_frame_ms, 1);
+        app_log("GATE9_FRAME_CAP min_frame_ms=%s", min_frame_ms);
+    }
     setenv("LANG", "en_US.UTF-8", 1);
     setenv("LC_ALL", "en_US.UTF-8", 1);
     setenv("LC_CTYPE", "en_US.UTF-8", 1);
