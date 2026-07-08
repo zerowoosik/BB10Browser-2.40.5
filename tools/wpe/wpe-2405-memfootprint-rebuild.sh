@@ -44,6 +44,9 @@ WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-webkit-qnx-nou
 
 echo "Applying chunked-upload patch..."
 WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-webkit-qnx-chunked-upload-patch.sh
+
+echo "Applying no-rounded-clip patch..."
+WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-webkit-qnx-noroundclip-patch.sh
 grep -q 'BB10BROWSER_QNX_MEMORY_FOOTPRINT_V1' \
   "${webkit_source}/Source/WTF/wtf/generic/MemoryFootprintGeneric.cpp"
 
