@@ -82,6 +82,7 @@ static void bb10LogTextureEvent(const char* what, int width, int height, unsigne
         fprintf(stderr, "[WEBKIT] bb10 texGL %s seq=%u size=%dx%d live=%d liveMB=%lld err=0x%x\\n",
             what, bb10TextureAllocSeq, width, height, bb10LiveTextureCount,
             bb10LiveTextureBytes >> 20, glError);
+        fflush(stderr); // survive the hard reset: child stderr is block-buffered
     }
 }
 """
