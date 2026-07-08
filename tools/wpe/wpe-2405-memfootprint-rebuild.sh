@@ -62,4 +62,12 @@ echo "Relinked: $(ls -l "${lib}")"
 if grep -ac 'BB10BROWSER_QNX_MEMORY_FOOTPRINT_V1' "${lib}" >/dev/null 2>&1; then
   echo "Marker present in relinked library."
 fi
+# Guard: a dep without SONAME gets linked by absolute container path and the
+# device dlopen then fails with a bare "Library cannot be found" (b43 libz).
+if readelf -d "${lib}" 2>/dev/null | grep NEEDED | grep -q '/workspace'; then
+  echo "FATAL: relinked lib carries absolute /workspace NEEDED entries:" >&2
+  readelf -d "${lib}" | grep NEEDED | grep '/workspace' >&2
+  echo "Fix the dep's SONAME or patchelf --replace-needed before bundling." >&2
+  exit 21
+fi
 echo "MEMFOOTPRINT_BUILD_OK"
