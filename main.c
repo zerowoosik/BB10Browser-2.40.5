@@ -4269,6 +4269,109 @@ static void shutdown_native_shell(void)
     }
 }
 
+/* GLES2 core lacks these; values match GL_EXT_unpack_subimage. */
+#ifndef GL_UNPACK_ROW_LENGTH_EXT
+#define GL_UNPACK_ROW_LENGTH_EXT 0x0CF2
+#endif
+#ifndef GL_UNPACK_SKIP_ROWS_EXT
+#define GL_UNPACK_SKIP_ROWS_EXT 0x0CF3
+#endif
+#ifndef GL_UNPACK_SKIP_PIXELS_EXT
+#define GL_UNPACK_SKIP_PIXELS_EXT 0x0CF4
+#endif
+
+/* Controlled reproduction of the suspected GPU-driver kill: partial-rect
+ * glTexSubImage2D uploads with cairo-style padded strides through
+ * GL_EXT_unpack_subimage, exercised from the app's own GL context with no
+ * WebKit involved. Enabled via gl-repro.txt=on; every step is fsync-logged,
+ * so if the device resets, the last logged iteration bounds the killing
+ * parameters. Surviving 20k iterations argues against the driver bug.
+ * Returns true when the repro ran (browser startup is skipped). */
+static bool run_gl_upload_repro(app_state_t *state)
+{
+    static unsigned char source_buffer[600 * 4 * 640];
+    static const int widths[] = { 37, 101, 253, 509, 511, 127, 63, 255 };
+    char config_buf[64];
+    const char *config_source = NULL;
+    const unsigned char *extensions;
+    int has_unpack;
+    GLuint texture = 0;
+    GLuint fbo = 0;
+    unsigned iteration = 0;
+    size_t i;
+
+    if (!read_config_text(LOG_DIR "/gl-repro.txt", "data/gl-repro.txt",
+                config_buf, sizeof(config_buf), &config_source) ||
+            !browser_text_is_true(config_buf)) {
+        return false;
+    }
+
+    extensions = glGetString(GL_EXTENSIONS);
+    has_unpack = extensions &&
+        strstr((const char *)extensions, "GL_EXT_unpack_subimage") != NULL;
+    app_log("GATE10_GLREPRO_START unpack_ext=%d", has_unpack);
+    set_browser_status(state, "GL repro running...");
+    render_status(state);
+
+    for (i = 0; i < sizeof(source_buffer); ++i) {
+        source_buffer[i] = (unsigned char)(i * 31u);
+    }
+
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 512, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+    app_log("GATE10_GLREPRO_SETUP fbo_status=0x%x err=0x%x",
+            glCheckFramebufferStatus(GL_FRAMEBUFFER), glGetError());
+
+    for (iteration = 0; iteration < 20000 && !state->exit_requested; ++iteration) {
+        int width = widths[iteration % 8];
+        int height = 16 + (int)(iteration % 64);
+        int stride_px = (int)(((unsigned)(width * 4) + 31u) & ~31u) / 4;
+        int x = (int)(iteration % 400);
+        int y = (int)((iteration * 7) % 400);
+        int skip_rows = (int)(iteration % 3);
+        int skip_pixels = (int)(iteration % 5);
+        unsigned char pixel[4] = { 0, 0, 0, 0 };
+        unsigned gl_error;
+
+        if (has_unpack) {
+            glPixelStorei(GL_UNPACK_ROW_LENGTH_EXT, stride_px);
+            glPixelStorei(GL_UNPACK_SKIP_ROWS_EXT, skip_rows);
+            glPixelStorei(GL_UNPACK_SKIP_PIXELS_EXT, skip_pixels);
+        }
+        glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, width, height,
+                GL_RGBA, GL_UNSIGNED_BYTE, source_buffer);
+        if (has_unpack) {
+            glPixelStorei(GL_UNPACK_ROW_LENGTH_EXT, 0);
+            glPixelStorei(GL_UNPACK_SKIP_ROWS_EXT, 0);
+            glPixelStorei(GL_UNPACK_SKIP_PIXELS_EXT, 0);
+        }
+        /* Force the driver to actually resolve the upload. */
+        glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+        gl_error = glGetError();
+
+        if (gl_error != 0 || iteration < 200 || (iteration % 100) == 0) {
+            app_log("GATE10_GLREPRO iter=%u w=%d h=%d stride_px=%d skip=%d,%d err=0x%x px=%02x%02x%02x%02x",
+                    iteration, width, height, stride_px, skip_rows, skip_pixels,
+                    gl_error, pixel[0], pixel[1], pixel[2], pixel[3]);
+        }
+    }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &texture);
+    app_log("GATE10_GLREPRO_DONE iterations=%u survived=1", iteration);
+    set_browser_status(state, "GL repro survived %u iterations", iteration);
+    return true;
+}
+
 int main(int argc, char *argv[])
 {
     (void)argc;
@@ -4291,6 +4394,13 @@ int main(int argc, char *argv[])
     g_state.frames++;
     app_log("first frame rendered before jsc smoke");
 
+    if (run_gl_upload_repro(&g_state)) {
+        /* Pure-GL driver reproduction ran instead of the browser: keep the
+         * shell alive so the operator can read the on-screen verdict. */
+        render_status(&g_state);
+        g_state.frames++;
+    } else {
+
     run_jsc_runtime_smoke(&g_state);
     render_status(&g_state);
     g_state.frames++;
@@ -4298,6 +4408,7 @@ int main(int argc, char *argv[])
 
     run_wpe_loader_smoke(&g_state);
     browser_start_gate5(&g_state);
+    }
     render_status(&g_state);
     g_state.frames++;
     app_log("post-wpe frame rendered");
