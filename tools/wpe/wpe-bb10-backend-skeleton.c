@@ -376,29 +376,51 @@ static void bb10_renderer_target_egl_initialize(void* data, void* backend_data, 
         goto fail;
     }
 
-    size[0] = (int)width;
-    size[1] = (int)height;
-    source_size[0] = size[0];
-    source_size[1] = size[1];
-    position[0] = target->x;
-    position[1] = target->y;
-    if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_BUFFER_SIZE, size) != 0) {
-        bb10_log("SCREEN_PROPERTY_BUFFER_SIZE failed %dx%d errno=%d %s",
-                size[0], size[1], errno, strerror(errno));
-        fail_step = "buffer-size";
-        goto fail;
-    }
-    if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_SOURCE_SIZE, source_size) != 0) {
-        bb10_log("SCREEN_PROPERTY_SOURCE_SIZE failed %dx%d errno=%d %s",
-                source_size[0], source_size[1], errno, strerror(errno));
-        fail_step = "source-size";
-        goto fail;
-    }
-    if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_SIZE, size) != 0) {
-        bb10_log("SCREEN_PROPERTY_SIZE failed %dx%d errno=%d %s",
-                size[0], size[1], errno, strerror(errno));
-        fail_step = "window-size";
-        goto fail;
+    /* b46: BB10_WPE_RENDER_DOWNSCALE=N renders the page into a 1/N-size
+     * buffer and lets the screen compositor upscale it to the display rect.
+     * The 2012 driver dies under full-resolution tile churn (upload failures
+     * explode minutes after a heavy page settles); a half-resolution buffer
+     * cuts the per-tile upload volume and the compositor's pixel load 4x —
+     * the same strategy proven on this hardware by other WPE ports. WebKit
+     * already lays the page out at the reduced size (the app shrinks the
+     * view), so the BUFFER stays at view size; only the DISPLAYED rect
+     * scales up. */
+    {
+        int downscale = bb10_env_int("BB10_WPE_RENDER_DOWNSCALE", 1);
+        int display_size[2];
+        if (downscale < 1)
+            downscale = 1;
+        if (downscale > 4)
+            downscale = 4;
+        size[0] = (int)width;
+        size[1] = (int)height;
+        display_size[0] = (int)width * downscale;
+        display_size[1] = (int)height * downscale;
+        if (downscale > 1)
+            bb10_log("render-downscale factor=%d buffer=%ux%u display=%dx%d",
+                    downscale, width, height, display_size[0], display_size[1]);
+        source_size[0] = (int)width;
+        source_size[1] = (int)height;
+        position[0] = target->x;
+        position[1] = target->y;
+        if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_BUFFER_SIZE, size) != 0) {
+            bb10_log("SCREEN_PROPERTY_BUFFER_SIZE failed %dx%d errno=%d %s",
+                    size[0], size[1], errno, strerror(errno));
+            fail_step = "buffer-size";
+            goto fail;
+        }
+        if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_SOURCE_SIZE, source_size) != 0) {
+            bb10_log("SCREEN_PROPERTY_SOURCE_SIZE failed %dx%d errno=%d %s",
+                    source_size[0], source_size[1], errno, strerror(errno));
+            fail_step = "source-size";
+            goto fail;
+        }
+        if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_SIZE, display_size) != 0) {
+            bb10_log("SCREEN_PROPERTY_SIZE failed %dx%d errno=%d %s",
+                    display_size[0], display_size[1], errno, strerror(errno));
+            fail_step = "window-size";
+            goto fail;
+        }
     }
     if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_POSITION, position) != 0) {
         bb10_log("SCREEN_PROPERTY_POSITION failed %d,%d errno=%d %s",
@@ -465,16 +487,24 @@ static void bb10_renderer_target_egl_resize(void* data, uint32_t width, uint32_t
     target->width = width;
     target->height = height;
     if (target->screen_window) {
+        int downscale = bb10_env_int("BB10_WPE_RENDER_DOWNSCALE", 1);
         int size[2] = { (int)width, (int)height };
+        int display_size[2];
         int source_size[2] = { (int)width, (int)height };
         int position[2] = { target->x, target->y };
+        if (downscale < 1)
+            downscale = 1;
+        if (downscale > 4)
+            downscale = 4;
+        display_size[0] = (int)width * downscale;
+        display_size[1] = (int)height * downscale;
         if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_BUFFER_SIZE, size) != 0)
             bb10_log("resize SCREEN_PROPERTY_BUFFER_SIZE failed %ux%u errno=%d %s",
                     width, height, errno, strerror(errno));
         if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_SOURCE_SIZE, source_size) != 0)
             bb10_log("resize SCREEN_PROPERTY_SOURCE_SIZE failed %ux%u errno=%d %s",
                     width, height, errno, strerror(errno));
-        if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_SIZE, size) != 0)
+        if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_SIZE, display_size) != 0)
             bb10_log("resize SCREEN_PROPERTY_SIZE failed %ux%u errno=%d %s",
                     width, height, errno, strerror(errno));
         if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_POSITION, position) != 0)

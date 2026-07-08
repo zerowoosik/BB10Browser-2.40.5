@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b45"
+#define APP_VERSION "b46"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -986,6 +986,12 @@ static const char *package_name_from_home(const char *home)
     return slash + 1;
 }
 
+/* b46: render at 1/N resolution and let screen upscale the webview window.
+ * Full-resolution tile churn poisons the 2012 GL driver minutes after a
+ * heavy page settles (upload-fail storm -> reset); quarter pixel volume is
+ * the mitigation proven on this hardware. render-downscale.txt overrides. */
+static int g_render_downscale = 2;
+
 static void configure_wpe_child_environment(void)
 {
     const char *home = getenv("HOME");
@@ -1096,11 +1102,31 @@ static void configure_wpe_child_environment(void)
         app_log("GATE8_WPE_RLIMIT_ENV as_mb=%s data_mb=%s freemem_permille=%s",
                 as_mb, data_mb, freemem_permille);
     }
+    {
+        char ds_buf[16];
+        const char *ds_source = NULL;
+        static char ds_env[8];
+
+        if (read_config_text(LOG_DIR "/render-downscale.txt", "data/render-downscale.txt",
+                    ds_buf, sizeof(ds_buf), &ds_source)) {
+            char *end = NULL;
+            long parsed = strtol(ds_buf, &end, 10);
+            if (end != ds_buf && parsed >= 1 && parsed <= 4) {
+                g_render_downscale = (int)parsed;
+            }
+        }
+        snprintf(ds_env, sizeof(ds_env), "%d", g_render_downscale);
+        setenv("BB10_WPE_RENDER_DOWNSCALE", ds_env, 1);
+        app_log("GATE9_RENDER_DOWNSCALE factor=%d source=%s view=%dx%d",
+                g_render_downscale, ds_source ? ds_source : "default",
+                BROWSER_DEFAULT_VIEW_WIDTH / g_render_downscale,
+                BROWSER_DEFAULT_VIEW_HEIGHT / g_render_downscale);
+    }
     snprintf(wpe_window_group, sizeof(wpe_window_group), "%ld", (long)getpid());
     snprintf(wpe_web_x, sizeof(wpe_web_x), "%d", 0);
     snprintf(wpe_web_y, sizeof(wpe_web_y), "%d", BROWSER_TOOLBAR_HEIGHT);
-    snprintf(wpe_web_width, sizeof(wpe_web_width), "%d", BROWSER_DEFAULT_VIEW_WIDTH);
-    snprintf(wpe_web_height, sizeof(wpe_web_height), "%d", BROWSER_DEFAULT_VIEW_HEIGHT);
+    snprintf(wpe_web_width, sizeof(wpe_web_width), "%d", BROWSER_DEFAULT_VIEW_WIDTH / g_render_downscale);
+    snprintf(wpe_web_height, sizeof(wpe_web_height), "%d", BROWSER_DEFAULT_VIEW_HEIGHT / g_render_downscale);
     setenv("BB10_WPE_WINDOW_GROUP", wpe_window_group, 1);
     setenv("BB10_WPE_WEB_X", wpe_web_x, 1);
     setenv("BB10_WPE_WEB_Y", wpe_web_y, 1);
@@ -1310,21 +1336,26 @@ static void set_browser_status(app_state_t *state, const char *format, ...)
 
 static int browser_profile_size(int profile)
 {
+    int width;
     switch (profile) {
     case 1:
-        return 540;
+        width = 540;
+        break;
     case 2:
-        return 420;
+        width = 420;
+        break;
     case 0:
     default:
-        return 720;
+        width = 720;
+        break;
     }
+    return width / g_render_downscale;
 }
 
 static int browser_profile_height(int profile)
 {
     if (profile == 0) {
-        return BROWSER_DEFAULT_VIEW_HEIGHT;
+        return BROWSER_DEFAULT_VIEW_HEIGHT / g_render_downscale;
     }
 
     return browser_profile_size(profile);
@@ -3739,8 +3770,8 @@ static void run_wpe_loader_smoke(app_state_t *state)
     }
 
     wpe_renderer_backend_egl_target_initialize_fn(target, backend,
-            (uint32_t)BROWSER_DEFAULT_VIEW_WIDTH,
-            (uint32_t)BROWSER_DEFAULT_VIEW_HEIGHT);
+            (uint32_t)(BROWSER_DEFAULT_VIEW_WIDTH / g_render_downscale),
+            (uint32_t)(BROWSER_DEFAULT_VIEW_HEIGHT / g_render_downscale));
     app_log("wpe backend egl display=%p window=%p",
             (void *)wpe_renderer_backend_egl_get_native_display_fn(backend),
             (void *)wpe_renderer_backend_egl_target_get_native_window_fn(target));
@@ -4062,9 +4093,9 @@ static bool browser_screen_to_web_point(app_state_t *state, int screen_x, int sc
         return false;
     }
 
-    local_x = screen_x;
-    local_y = screen_y - BROWSER_TOOLBAR_HEIGHT;
-    if (local_x < 0 || local_y < 0 ||
+    local_x = screen_x / g_render_downscale;
+    local_y = (screen_y - BROWSER_TOOLBAR_HEIGHT) / g_render_downscale;
+    if (local_x < 0 || screen_y < BROWSER_TOOLBAR_HEIGHT ||
             local_x >= state->browser_view_width ||
             local_y >= state->browser_view_height) {
         return false;
@@ -4220,8 +4251,8 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
         if (!state->browser_touch_active) {
             return false;
         }
-        web_x = clamp_int(screen_x, 0, state->browser_view_width - 1);
-        web_y = clamp_int(screen_y - BROWSER_TOOLBAR_HEIGHT, 0, state->browser_view_height - 1);
+        web_x = clamp_int(screen_x / g_render_downscale, 0, state->browser_view_width - 1);
+        web_y = clamp_int((screen_y - BROWSER_TOOLBAR_HEIGHT) / g_render_downscale, 0, state->browser_view_height - 1);
         delta_x = web_x - state->browser_touch_last_x;
         delta_y = web_y - state->browser_touch_last_y;
 
@@ -4246,8 +4277,8 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
         if (!state->browser_touch_active) {
             return false;
         }
-        web_x = clamp_int(screen_x, 0, state->browser_view_width - 1);
-        web_y = clamp_int(screen_y - BROWSER_TOOLBAR_HEIGHT, 0, state->browser_view_height - 1);
+        web_x = clamp_int(screen_x / g_render_downscale, 0, state->browser_view_width - 1);
+        web_y = clamp_int((screen_y - BROWSER_TOOLBAR_HEIGHT) / g_render_downscale, 0, state->browser_view_height - 1);
         browser_dispatch_touch_point(state, WPE_INPUT_TOUCH_EVENT_TYPE_UP,
                 web_x, web_y, effective_touch_id, event_time);
         if (!state->browser_touch_moved) {
