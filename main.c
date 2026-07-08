@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "0.2.3-webkit-selfregulate"
+#define APP_VERSION "b30"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -158,6 +158,7 @@ typedef void (*WebKitWebContextClearCacheFn)(void *context);
 typedef void (*WebKitWebViewTerminateWebProcessFn)(void *view);
 typedef void *(*WebKitMemoryPressureSettingsNewFn)(void);
 typedef void (*WebKitMemoryPressureSettingsSetMemoryLimitFn)(void *settings, unsigned int memory_limit_mb);
+typedef void (*WebKitMemoryPressureSettingsSetDoubleFn)(void *settings, double value);
 typedef unsigned long (*WebKitWebContextGetTypeFn)(void);
 typedef void *(*GObjectNewFn)(unsigned long object_type, const char *first_property_name, ...);
 typedef void (*GAsyncReadyCallbackCompatFn)(void *source_object, void *result, void *user_data);
@@ -3004,10 +3005,16 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     app_log("wpe html context create call mode=default optional_ephemeral=%p",
             (void *)webkit_web_context_new_ephemeral_fn);
     {
-        /* Cap the WebProcess so a heavy page kills only the web process
-         * instead of exhausting system memory and rebooting the device. */
+        /* Let the WebProcess trim its own memory (caches, GC, compositor
+         * texture pool) against the budget, but never let the pressure
+         * handler KILL the process: the fresh QNX memoryFootprint counts
+         * lazy VA reservations too, so absolute readings can exceed the
+         * budget from the start. Trims scale with the reading; the kill
+         * switch would fire instantly. kill_threshold=0 disables it. */
         WebKitMemoryPressureSettingsNewFn mps_new_fn = NULL;
         WebKitMemoryPressureSettingsSetMemoryLimitFn mps_set_limit_fn = NULL;
+        WebKitMemoryPressureSettingsSetDoubleFn mps_set_kill_fn = NULL;
+        WebKitMemoryPressureSettingsSetDoubleFn mps_set_poll_fn = NULL;
         WebKitWebContextGetTypeFn context_get_type_fn = NULL;
         GObjectNewFn gobject_new_fn = NULL;
 
@@ -3026,11 +3033,27 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
             void *pressure_settings = mps_new_fn();
 
             if (pressure_settings) {
+                int kill_disabled = 0;
+                int poll_set = 0;
+
                 mps_set_limit_fn(pressure_settings, BROWSER_WEBPROC_MEM_LIMIT_MB);
+                if (resolve_jsc_symbol(webkit_handle,
+                            "webkit_memory_pressure_settings_set_kill_threshold",
+                            (void **)&mps_set_kill_fn, error, sizeof(error))) {
+                    mps_set_kill_fn(pressure_settings, 0.0);
+                    kill_disabled = 1;
+                }
+                if (resolve_jsc_symbol(webkit_handle,
+                            "webkit_memory_pressure_settings_set_poll_interval",
+                            (void **)&mps_set_poll_fn, error, sizeof(error))) {
+                    mps_set_poll_fn(pressure_settings, 5.0);
+                    poll_set = 1;
+                }
                 g_webkit_context = gobject_new_fn(context_get_type_fn(),
                         "memory-pressure-settings", pressure_settings, NULL);
-                app_log("GATE7_MEMPRESSURE_CONTEXT limit_mb=%d context=%p",
-                        BROWSER_WEBPROC_MEM_LIMIT_MB, g_webkit_context);
+                app_log("GATE7_MEMPRESSURE_CONTEXT limit_mb=%d kill_disabled=%d poll_5s=%d context=%p",
+                        BROWSER_WEBPROC_MEM_LIMIT_MB, kill_disabled, poll_set,
+                        g_webkit_context);
             } else {
                 app_log("GATE7_MEMPRESSURE_UNAVAILABLE reason=settings-new-null");
             }
@@ -3548,7 +3571,7 @@ static void render_status(const app_state_t *state)
         glDisable(GL_SCISSOR_TEST);
 
         snprintf(line, sizeof(line), "%s %s P%dx%d %s",
-                state->url_editing ? "EDIT" : "BB10Browser",
+                state->url_editing ? "EDIT" : ("BB10 " APP_VERSION),
                 browser_mode_name(state->browser_mode),
                 state->browser_view_width,
                 state->browser_view_height,
