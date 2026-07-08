@@ -115,37 +115,10 @@ fi
 
 echo "QNX memory footprint patch done: ${footprint}"
 
-# V3: count shared anonymous mappings too. The GL driver allocates texture
-# and command memory as shared anon segments inside the WebProcess; excluding
-# them hid roughly half of real usage (pidin data 136MB vs footprint 71MB),
-# so MemoryPressureHandler stayed asleep while the runaway ran.
-if ! grep -q 'BB10BROWSER_QNX_MEMORY_FOOTPRINT_V3' "${footprint}"; then
-  python3 - "${footprint}" <<'PY'
-import sys
-
-path = sys.argv[1]
-with open(path, 'r', encoding='utf-8') as f:
-    text = f.read()
-
-old = """        if ((maps[i].flags & MAP_ANON) && !(maps[i].flags & MAP_SHARED))
-            total += maps[i].size;
-"""
-new = """        // BB10BROWSER_QNX_MEMORY_FOOTPRINT_V3: shared anon segments are the
-        // GL driver's texture/command memory living in this process; they are
-        // real usage and must count toward pressure decisions.
-        if (maps[i].flags & MAP_ANON)
-            total += maps[i].size;
-"""
-if old not in text:
-    raise SystemExit("V3 anchor not found in MemoryFootprintGeneric.cpp")
-text = text.replace(old, new, 1)
-with open(path, 'w', encoding='utf-8') as f:
-    f.write(text)
-print("Footprint now counts shared anon (GL) mappings (V3).")
-PY
-else
-  echo "Footprint V3 already applied."
-fi
+# V3 (count shared anon) was REVERTED by the audit: shared anon = GL driver
+# memory WebKit can never free; feeding it into MemoryPressureHandler pinned
+# the handler critical and re-upload-stormed the backing stores. The revert
+# lives in wpe-webkit-qnx-audit-fixes-patch.sh (Fix4); do not reintroduce.
 
 # V2: log measured footprint to stderr so device child logs show real numbers.
 if ! grep -q 'BB10BROWSER_QNX_MEMORY_FOOTPRINT_LOG_V2' "${footprint}"; then
