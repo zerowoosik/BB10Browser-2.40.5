@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "0.2.0-2405-naver-restore"
+#define APP_VERSION "0.2.1-touch-scroll-rlimit"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -310,6 +310,11 @@ typedef struct {
     bool browser_mode_configured;
     bool browser_ua_configured;
     bool browser_touch_active;
+    bool browser_touch_moved;
+    int browser_touch_last_x;
+    int browser_touch_last_y;
+    int browser_touch_start_x;
+    int browser_touch_start_y;
     bool browser_load_committed;
     int browser_last_web_x;
     int browser_last_web_y;
@@ -1014,11 +1019,43 @@ static void configure_wpe_child_environment(void)
     /* Keep JS enabled for real pages, but size JSC as a low-memory device so
      * GC starts before Naver's bootstrap can starve the QNX kernel. */
     setenv("JSC_forceRAMSize", "134217728", 1);
-    setenv("BB10_WPE_RLIMIT_AS_MB", "1536", 1);
-    setenv("BB10_WPE_RLIMIT_DATA_MB", "768", 1);
-    setenv("BB10_WPE_RLIMIT_FREEMEM_PERMILLE", "850", 1);
-    app_log("GATE8_JSC_RAM_CAP bytes=134217728");
-    app_log("GATE8_WPE_RLIMIT_ENV as_mb=1536 data_mb=768 freemem_permille=850");
+    /* The 1536/768/850 values proved too loose: the kernel still reset during
+     * Naver browsing on 2026-07-08. Cap the WebProcess hard enough that a
+     * runaway burst dies with ENOMEM before kernel resources do. Each value
+     * can be tuned without a rebuild via shared/sandbox config files. */
+    {
+        char rlimit_buf[64];
+        const char *rlimit_source = NULL;
+        const char *as_mb = "1024";
+        const char *data_mb = "640";
+        const char *freemem_permille = "350";
+        static char as_override[16];
+        static char data_override[16];
+        static char freemem_override[16];
+
+        if (read_config_text(LOG_DIR "/rlimit-as-mb.txt", "data/rlimit-as-mb.txt",
+                    rlimit_buf, sizeof(rlimit_buf), &rlimit_source)) {
+            snprintf(as_override, sizeof(as_override), "%s", rlimit_buf);
+            as_mb = as_override;
+        }
+        if (read_config_text(LOG_DIR "/rlimit-data-mb.txt", "data/rlimit-data-mb.txt",
+                    rlimit_buf, sizeof(rlimit_buf), &rlimit_source)) {
+            snprintf(data_override, sizeof(data_override), "%s", rlimit_buf);
+            data_mb = data_override;
+        }
+        if (read_config_text(LOG_DIR "/rlimit-freemem-permille.txt", "data/rlimit-freemem-permille.txt",
+                    rlimit_buf, sizeof(rlimit_buf), &rlimit_source)) {
+            snprintf(freemem_override, sizeof(freemem_override), "%s", rlimit_buf);
+            freemem_permille = freemem_override;
+        }
+
+        setenv("BB10_WPE_RLIMIT_AS_MB", as_mb, 1);
+        setenv("BB10_WPE_RLIMIT_DATA_MB", data_mb, 1);
+        setenv("BB10_WPE_RLIMIT_FREEMEM_PERMILLE", freemem_permille, 1);
+        app_log("GATE8_JSC_RAM_CAP bytes=134217728");
+        app_log("GATE8_WPE_RLIMIT_ENV as_mb=%s data_mb=%s freemem_permille=%s",
+                as_mb, data_mb, freemem_permille);
+    }
     snprintf(wpe_window_group, sizeof(wpe_window_group), "%ld", (long)getpid());
     snprintf(wpe_web_x, sizeof(wpe_web_x), "%d", 0);
     snprintf(wpe_web_y, sizeof(wpe_web_y), "%d", BROWSER_TOOLBAR_HEIGHT);
@@ -3633,14 +3670,106 @@ static bool browser_screen_to_web_point(app_state_t *state, int screen_x, int sc
     return true;
 }
 
-static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_type,
-        int screen_x, int screen_y, int touch_id)
+/* Movement below this many pixels stays a tap (click); beyond it the gesture
+ * becomes a scroll drag. */
+#define BROWSER_TOUCH_TAP_SLOP_PX 12
+
+static int browser_scroll_direction(void)
+{
+    static int cached; /* 0 unknown, 1 natural, -1 inverted */
+    char buffer[32];
+    const char *source_path = NULL;
+
+    if (cached) {
+        return cached;
+    }
+
+    cached = 1;
+    if (read_config_text(LOG_DIR "/scroll-invert.txt", "data/scroll-invert.txt",
+                buffer, sizeof(buffer), &source_path) &&
+            browser_text_is_true(buffer)) {
+        cached = -1;
+    }
+    app_log("GATE9_SCROLL_DIRECTION %s", cached == 1 ? "natural" : "inverted");
+    return cached;
+}
+
+static void browser_dispatch_touch_point(app_state_t *state,
+        enum wpe_input_touch_event_type touch_type, int web_x, int web_y,
+        int touch_id, uint32_t event_time)
 {
     struct wpe_input_touch_event_raw raw_touch;
     struct wpe_input_touch_event touch_event;
+
+    (void)state;
+    memset(&raw_touch, 0, sizeof(raw_touch));
+    raw_touch.type = touch_type;
+    raw_touch.time = event_time;
+    raw_touch.id = touch_id;
+    raw_touch.x = web_x;
+    raw_touch.y = web_y;
+
+    memset(&touch_event, 0, sizeof(touch_event));
+    touch_event.touchpoints = &raw_touch;
+    touch_event.touchpoints_length = 1;
+    touch_event.type = touch_type;
+    touch_event.id = touch_id;
+    touch_event.time = event_time;
+    touch_event.modifiers = 0;
+
+    g_wpe_view_backend_dispatch_touch_event_fn(g_wpe_view_backend, &touch_event);
+}
+
+static void browser_dispatch_click(int web_x, int web_y, uint32_t event_time)
+{
     struct wpe_input_pointer_event pointer_event;
-    enum wpe_input_touch_event_type touch_type = WPE_INPUT_TOUCH_EVENT_TYPE_NULL;
-    enum wpe_input_pointer_event_type pointer_type = WPE_INPUT_POINTER_EVENT_TYPE_MOTION;
+
+    /* Move the pointer to the tap position first so hover/hit state matches. */
+    memset(&pointer_event, 0, sizeof(pointer_event));
+    pointer_event.type = WPE_INPUT_POINTER_EVENT_TYPE_MOTION;
+    pointer_event.time = event_time;
+    pointer_event.x = web_x;
+    pointer_event.y = web_y;
+    g_wpe_view_backend_dispatch_pointer_event_fn(g_wpe_view_backend, &pointer_event);
+
+    pointer_event.type = WPE_INPUT_POINTER_EVENT_TYPE_BUTTON;
+    pointer_event.button = 1;
+    pointer_event.state = 1;
+    pointer_event.modifiers = WPE_INPUT_POINTER_MODIFIER_BUTTON1;
+    g_wpe_view_backend_dispatch_pointer_event_fn(g_wpe_view_backend, &pointer_event);
+
+    pointer_event.state = 0;
+    pointer_event.modifiers = 0;
+    g_wpe_view_backend_dispatch_pointer_event_fn(g_wpe_view_backend, &pointer_event);
+}
+
+static void browser_dispatch_scroll(int web_x, int web_y, int delta_x, int delta_y,
+        uint32_t event_time)
+{
+    struct wpe_input_axis_event axis_event;
+    int direction = browser_scroll_direction();
+
+    memset(&axis_event, 0, sizeof(axis_event));
+    axis_event.type = WPE_INPUT_AXIS_EVENT_TYPE_MOTION_SMOOTH;
+    axis_event.time = event_time;
+    axis_event.x = web_x;
+    axis_event.y = web_y;
+
+    if (delta_y != 0) {
+        axis_event.axis = 0;
+        axis_event.value = direction * delta_y;
+        g_wpe_view_backend_dispatch_axis_event_fn(g_wpe_view_backend, &axis_event);
+    }
+    if (delta_x != 0) {
+        axis_event.axis = 1;
+        axis_event.value = direction * delta_x;
+        g_wpe_view_backend_dispatch_axis_event_fn(g_wpe_view_backend, &axis_event);
+    }
+}
+
+static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_type,
+        int screen_x, int screen_y, int touch_id)
+{
     uint32_t event_time = (uint32_t)(now_ms() & 0xffffffffu);
     int web_x = 0;
     int web_y = 0;
@@ -3648,12 +3777,10 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
 
     if (!state || !g_wpe_view_backend ||
             !g_wpe_view_backend_dispatch_touch_event_fn ||
-            !g_wpe_view_backend_dispatch_pointer_event_fn) {
-        app_log("GATE6_TOUCH_DISPATCH_SKIP reason=missing-backend type=%d backend=%p touch_fn=%p pointer_fn=%p",
-                screen_event_type,
-                g_wpe_view_backend,
-                (void *)g_wpe_view_backend_dispatch_touch_event_fn,
-                (void *)g_wpe_view_backend_dispatch_pointer_event_fn);
+            !g_wpe_view_backend_dispatch_pointer_event_fn ||
+            !g_wpe_view_backend_dispatch_axis_event_fn) {
+        app_log("GATE6_TOUCH_DISPATCH_SKIP reason=missing-backend type=%d backend=%p",
+                screen_event_type, g_wpe_view_backend);
         return false;
     }
 
@@ -3668,72 +3795,67 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
             return false;
         }
         state->browser_touch_active = true;
-        touch_type = WPE_INPUT_TOUCH_EVENT_TYPE_DOWN;
-        pointer_type = WPE_INPUT_POINTER_EVENT_TYPE_BUTTON;
+        state->browser_touch_moved = false;
+        state->browser_touch_start_x = web_x;
+        state->browser_touch_start_y = web_y;
+        state->browser_touch_last_x = web_x;
+        state->browser_touch_last_y = web_y;
+        browser_dispatch_touch_point(state, WPE_INPUT_TOUCH_EVENT_TYPE_DOWN,
+                web_x, web_y, effective_touch_id, event_time);
+        app_log("GATE9_TOUCH_DOWN web=%d,%d id=%d", web_x, web_y, effective_touch_id);
     } else if (screen_event_type == SCREEN_EVENT_MTOUCH_MOVE) {
+        int delta_x;
+        int delta_y;
+
         if (!state->browser_touch_active) {
             return false;
         }
         web_x = clamp_int(screen_x, 0, state->browser_view_width - 1);
         web_y = clamp_int(screen_y - BROWSER_TOOLBAR_HEIGHT, 0, state->browser_view_height - 1);
-        touch_type = WPE_INPUT_TOUCH_EVENT_TYPE_MOTION;
-        pointer_type = WPE_INPUT_POINTER_EVENT_TYPE_MOTION;
+        delta_x = web_x - state->browser_touch_last_x;
+        delta_y = web_y - state->browser_touch_last_y;
+
+        if (!state->browser_touch_moved) {
+            int total_x = web_x - state->browser_touch_start_x;
+            int total_y = web_y - state->browser_touch_start_y;
+            if (total_x * total_x + total_y * total_y <
+                    BROWSER_TOUCH_TAP_SLOP_PX * BROWSER_TOUCH_TAP_SLOP_PX) {
+                return true; /* still a potential tap; ignore jitter */
+            }
+            state->browser_touch_moved = true;
+        }
+
+        state->browser_touch_last_x = web_x;
+        state->browser_touch_last_y = web_y;
+        browser_dispatch_touch_point(state, WPE_INPUT_TOUCH_EVENT_TYPE_MOTION,
+                web_x, web_y, effective_touch_id, event_time);
+        /* A finger drag is a scroll, not a mouse drag: send wheel-style axis
+         * motion so the page scrolls instead of selecting text. */
+        browser_dispatch_scroll(web_x, web_y, delta_x, delta_y, event_time);
     } else if (screen_event_type == SCREEN_EVENT_MTOUCH_RELEASE) {
         if (!state->browser_touch_active) {
             return false;
         }
         web_x = clamp_int(screen_x, 0, state->browser_view_width - 1);
         web_y = clamp_int(screen_y - BROWSER_TOOLBAR_HEIGHT, 0, state->browser_view_height - 1);
-        touch_type = WPE_INPUT_TOUCH_EVENT_TYPE_UP;
-        pointer_type = WPE_INPUT_POINTER_EVENT_TYPE_BUTTON;
+        browser_dispatch_touch_point(state, WPE_INPUT_TOUCH_EVENT_TYPE_UP,
+                web_x, web_y, effective_touch_id, event_time);
+        if (!state->browser_touch_moved) {
+            browser_dispatch_click(state->browser_touch_start_x,
+                    state->browser_touch_start_y, event_time);
+            app_log("GATE9_TOUCH_TAP_CLICK web=%d,%d", state->browser_touch_start_x,
+                    state->browser_touch_start_y);
+        } else {
+            app_log("GATE9_TOUCH_SCROLL_END web=%d,%d", web_x, web_y);
+        }
+        state->browser_touch_active = false;
+        state->browser_touch_moved = false;
     } else {
         return false;
     }
 
-    memset(&raw_touch, 0, sizeof(raw_touch));
-    raw_touch.type = touch_type;
-    raw_touch.time = event_time;
-    raw_touch.id = effective_touch_id;
-    raw_touch.x = web_x;
-    raw_touch.y = web_y;
-
-    memset(&touch_event, 0, sizeof(touch_event));
-    touch_event.touchpoints = &raw_touch;
-    touch_event.touchpoints_length = 1;
-    touch_event.type = touch_type;
-    touch_event.id = effective_touch_id;
-    touch_event.time = event_time;
-    touch_event.modifiers = 0;
-
-    memset(&pointer_event, 0, sizeof(pointer_event));
-    pointer_event.type = pointer_type;
-    pointer_event.time = event_time;
-    pointer_event.x = web_x;
-    pointer_event.y = web_y;
-    pointer_event.button = pointer_type == WPE_INPUT_POINTER_EVENT_TYPE_BUTTON ? 1 : 0;
-    pointer_event.state = screen_event_type == SCREEN_EVENT_MTOUCH_RELEASE ?
-        0 : WPE_INPUT_POINTER_MODIFIER_BUTTON1;
-    pointer_event.modifiers = pointer_event.state;
-
-    g_wpe_view_backend_dispatch_touch_event_fn(g_wpe_view_backend, &touch_event);
-    g_wpe_view_backend_dispatch_pointer_event_fn(g_wpe_view_backend, &pointer_event);
-
     state->browser_last_web_x = web_x;
     state->browser_last_web_y = web_y;
-    if (screen_event_type == SCREEN_EVENT_MTOUCH_RELEASE) {
-        state->browser_touch_active = false;
-    }
-
-    app_log("GATE6_TOUCH_DISPATCH screen_type=%d screen=%d,%d web=%d,%d id=%d touch_type=%d pointer_type=%d state=0x%x",
-            screen_event_type,
-            screen_x,
-            screen_y,
-            web_x,
-            web_y,
-            effective_touch_id,
-            (int)touch_type,
-            (int)pointer_type,
-            pointer_event.state);
     return true;
 }
 
