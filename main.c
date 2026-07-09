@@ -993,10 +993,11 @@ static const char *package_name_from_home(const char *home)
  * Full-resolution tile churn poisons the 2012 GL driver minutes after a
  * heavy page settles (upload-fail storm -> reset); quarter pixel volume is
  * the mitigation proven on this hardware. render-downscale.txt overrides. */
-/* b49: default OFF — the half-res display path is unproven on this
- * compositor and the b48 deaths could not be attributed while the frame
- * pacing regression was live. Enable deliberately via render-downscale.txt. */
-static int g_render_downscale = 1;
+/* b56: percent render zoom — 100 native, 150 = 1.5x bigger UI, 200 = 2x.
+ * The page renders smaller and screen upscales the webview: bigger elements
+ * and less GPU pixel load in one knob. render-downscale.txt accepts a legacy
+ * factor (1-4) or a percent (100-400). */
+static int g_render_scale_pct = 100;
 
 static void configure_wpe_child_environment(void)
 {
@@ -1054,14 +1055,31 @@ static void configure_wpe_child_environment(void)
     setenv("LD_LIBRARY_PATH", library_path, 1);
     setenv("WEBKIT_EXEC_PATH", exec_dir, 1);
     setenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1", 0);
-    setenv("JSC_useJIT", "false", 1);
-    setenv("JSC_useBaselineJIT", "false", 1);
-    setenv("JSC_useDFGJIT", "false", 1);
-    setenv("JSC_useFTLJIT", "false", 1);
-    setenv("JSC_useOMGJIT", "false", 1);
-    setenv("JSC_useRegExpJIT", "false", 1);
-    setenv("JSC_useConcurrentJIT", "false", 1);
-    setenv("JSC_useWebAssembly", "false", 1);
+    /* b56: baseline JIT on by default — the 31s naver loads are interpreter
+     * cost, and the same phone runs another WPE port with exactly this flag
+     * set (baseline only, no DFG/FTL, no concurrency, polling traps).
+     * jsc-jit.txt=off restores the interpreter if it misbehaves. */
+    {
+        char jit_buf[16];
+        const char *jit_source = NULL;
+        bool jit_on = true;
+
+        if (read_config_text(LOG_DIR "/jsc-jit.txt", "data/jsc-jit.txt",
+                    jit_buf, sizeof(jit_buf), &jit_source)) {
+            if (strcasecmp(jit_buf, "off") == 0 || jit_buf[0] == '0')
+                jit_on = false;
+        }
+        setenv("JSC_useJIT", jit_on ? "true" : "false", 1);
+        setenv("JSC_useBaselineJIT", jit_on ? "true" : "false", 1);
+        setenv("JSC_usePollingTraps", jit_on ? "true" : "false", 1);
+        setenv("JSC_useDFGJIT", "false", 1);
+        setenv("JSC_useFTLJIT", "false", 1);
+        setenv("JSC_useOMGJIT", "false", 1);
+        setenv("JSC_useRegExpJIT", "false", 1);
+        setenv("JSC_useConcurrentJIT", "false", 1);
+        setenv("JSC_useWebAssembly", "false", 1);
+        app_log("GATE8_JSC_JIT baseline=%d (jsc-jit.txt=off to disable)", jit_on ? 1 : 0);
+    }
     /* Keep JS enabled for real pages, but size JSC as a low-memory device so
      * GC starts before Naver's bootstrap can starve the QNX kernel. */
     setenv("JSC_forceRAMSize", "134217728", 1);
@@ -1118,21 +1136,23 @@ static void configure_wpe_child_environment(void)
             char *end = NULL;
             long parsed = strtol(ds_buf, &end, 10);
             if (end != ds_buf && parsed >= 1 && parsed <= 4) {
-                g_render_downscale = (int)parsed;
+                g_render_scale_pct = (int)parsed * 100; /* legacy factor */
+            } else if (end != ds_buf && parsed >= 100 && parsed <= 400) {
+                g_render_scale_pct = (int)parsed;
             }
         }
-        snprintf(ds_env, sizeof(ds_env), "%d", g_render_downscale);
-        setenv("BB10_WPE_RENDER_DOWNSCALE", ds_env, 1);
-        app_log("GATE9_RENDER_DOWNSCALE factor=%d source=%s view=%dx%d",
-                g_render_downscale, ds_source ? ds_source : "default",
-                BROWSER_DEFAULT_VIEW_WIDTH / g_render_downscale,
-                BROWSER_DEFAULT_VIEW_HEIGHT / g_render_downscale);
+        snprintf(ds_env, sizeof(ds_env), "%d", g_render_scale_pct);
+        setenv("BB10_WPE_RENDER_SCALE_PCT", ds_env, 1);
+        app_log("GATE9_RENDER_SCALE pct=%d source=%s view=%dx%d",
+                g_render_scale_pct, ds_source ? ds_source : "default",
+                BROWSER_DEFAULT_VIEW_WIDTH * 100 / g_render_scale_pct,
+                BROWSER_DEFAULT_VIEW_HEIGHT * 100 / g_render_scale_pct);
     }
     snprintf(wpe_window_group, sizeof(wpe_window_group), "%ld", (long)getpid());
     snprintf(wpe_web_x, sizeof(wpe_web_x), "%d", 0);
     snprintf(wpe_web_y, sizeof(wpe_web_y), "%d", BROWSER_TOOLBAR_HEIGHT);
-    snprintf(wpe_web_width, sizeof(wpe_web_width), "%d", BROWSER_DEFAULT_VIEW_WIDTH / g_render_downscale);
-    snprintf(wpe_web_height, sizeof(wpe_web_height), "%d", BROWSER_DEFAULT_VIEW_HEIGHT / g_render_downscale);
+    snprintf(wpe_web_width, sizeof(wpe_web_width), "%d", BROWSER_DEFAULT_VIEW_WIDTH * 100 / g_render_scale_pct);
+    snprintf(wpe_web_height, sizeof(wpe_web_height), "%d", BROWSER_DEFAULT_VIEW_HEIGHT * 100 / g_render_scale_pct);
     setenv("BB10_WPE_WINDOW_GROUP", wpe_window_group, 1);
     setenv("BB10_WPE_WEB_X", wpe_web_x, 1);
     setenv("BB10_WPE_WEB_Y", wpe_web_y, 1);
@@ -1371,13 +1391,13 @@ static int browser_profile_size(int profile)
         width = 720;
         break;
     }
-    return width / g_render_downscale;
+    return width * 100 / g_render_scale_pct;
 }
 
 static int browser_profile_height(int profile)
 {
     if (profile == 0) {
-        return BROWSER_DEFAULT_VIEW_HEIGHT / g_render_downscale;
+        return BROWSER_DEFAULT_VIEW_HEIGHT * 100 / g_render_scale_pct;
     }
 
     return browser_profile_size(profile);
@@ -3922,8 +3942,8 @@ static void run_wpe_loader_smoke(app_state_t *state)
     }
 
     wpe_renderer_backend_egl_target_initialize_fn(target, backend,
-            (uint32_t)(BROWSER_DEFAULT_VIEW_WIDTH / g_render_downscale),
-            (uint32_t)(BROWSER_DEFAULT_VIEW_HEIGHT / g_render_downscale));
+            (uint32_t)(BROWSER_DEFAULT_VIEW_WIDTH * 100 / g_render_scale_pct),
+            (uint32_t)(BROWSER_DEFAULT_VIEW_HEIGHT * 100 / g_render_scale_pct));
     app_log("wpe backend egl display=%p window=%p",
             (void *)wpe_renderer_backend_egl_get_native_display_fn(backend),
             (void *)wpe_renderer_backend_egl_target_get_native_window_fn(target));
@@ -4245,8 +4265,8 @@ static bool browser_screen_to_web_point(app_state_t *state, int screen_x, int sc
         return false;
     }
 
-    local_x = screen_x / g_render_downscale;
-    local_y = (screen_y - BROWSER_TOOLBAR_HEIGHT) / g_render_downscale;
+    local_x = screen_x * 100 / g_render_scale_pct;
+    local_y = (screen_y - BROWSER_TOOLBAR_HEIGHT) * 100 / g_render_scale_pct;
     if (local_x < 0 || screen_y < BROWSER_TOOLBAR_HEIGHT ||
             local_x >= state->browser_view_width ||
             local_y >= state->browser_view_height) {
@@ -4438,8 +4458,8 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
         if (!state->browser_touch_active) {
             return false;
         }
-        web_x = clamp_int(screen_x / g_render_downscale, 0, state->browser_view_width - 1);
-        web_y = clamp_int((screen_y - BROWSER_TOOLBAR_HEIGHT) / g_render_downscale, 0, state->browser_view_height - 1);
+        web_x = clamp_int(screen_x * 100 / g_render_scale_pct, 0, state->browser_view_width - 1);
+        web_y = clamp_int((screen_y - BROWSER_TOOLBAR_HEIGHT) * 100 / g_render_scale_pct, 0, state->browser_view_height - 1);
         delta_x = web_x - state->browser_touch_last_x;
         delta_y = web_y - state->browser_touch_last_y;
 
@@ -4464,8 +4484,8 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
         if (!state->browser_touch_active) {
             return false;
         }
-        web_x = clamp_int(screen_x / g_render_downscale, 0, state->browser_view_width - 1);
-        web_y = clamp_int((screen_y - BROWSER_TOOLBAR_HEIGHT) / g_render_downscale, 0, state->browser_view_height - 1);
+        web_x = clamp_int(screen_x * 100 / g_render_scale_pct, 0, state->browser_view_width - 1);
+        web_y = clamp_int((screen_y - BROWSER_TOOLBAR_HEIGHT) * 100 / g_render_scale_pct, 0, state->browser_view_height - 1);
         browser_dispatch_touch_point(state, WPE_INPUT_TOUCH_EVENT_TYPE_UP,
                 web_x, web_y, effective_touch_id, event_time);
         if (!state->browser_touch_moved) {

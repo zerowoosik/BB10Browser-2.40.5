@@ -386,19 +386,19 @@ static void bb10_renderer_target_egl_initialize(void* data, void* backend_data, 
      * view), so the BUFFER stays at view size; only the DISPLAYED rect
      * scales up. */
     {
-        int downscale = bb10_env_int("BB10_WPE_RENDER_DOWNSCALE", 1);
+        int scale_pct = bb10_env_int("BB10_WPE_RENDER_SCALE_PCT", 100);
         int display_size[2];
-        if (downscale < 1)
-            downscale = 1;
-        if (downscale > 4)
-            downscale = 4;
+        if (scale_pct < 100)
+            scale_pct = 100;
+        if (scale_pct > 400)
+            scale_pct = 400;
         size[0] = (int)width;
         size[1] = (int)height;
-        display_size[0] = (int)width * downscale;
-        display_size[1] = (int)height * downscale;
-        if (downscale > 1)
-            bb10_log("render-downscale factor=%d buffer=%ux%u display=%dx%d",
-                    downscale, width, height, display_size[0], display_size[1]);
+        display_size[0] = (int)width * scale_pct / 100;
+        display_size[1] = (int)height * scale_pct / 100;
+        if (scale_pct != 100)
+            bb10_log("render-scale pct=%d buffer=%ux%u display=%dx%d",
+                    scale_pct, width, height, display_size[0], display_size[1]);
         source_size[0] = (int)width;
         source_size[1] = (int)height;
         position[0] = target->x;
@@ -487,17 +487,17 @@ static void bb10_renderer_target_egl_resize(void* data, uint32_t width, uint32_t
     target->width = width;
     target->height = height;
     if (target->screen_window) {
-        int downscale = bb10_env_int("BB10_WPE_RENDER_DOWNSCALE", 1);
+        int scale_pct = bb10_env_int("BB10_WPE_RENDER_SCALE_PCT", 100);
         int size[2] = { (int)width, (int)height };
         int display_size[2];
         int source_size[2] = { (int)width, (int)height };
         int position[2] = { target->x, target->y };
-        if (downscale < 1)
-            downscale = 1;
-        if (downscale > 4)
-            downscale = 4;
-        display_size[0] = (int)width * downscale;
-        display_size[1] = (int)height * downscale;
+        if (scale_pct < 100)
+            scale_pct = 100;
+        if (scale_pct > 400)
+            scale_pct = 400;
+        display_size[0] = (int)width * scale_pct / 100;
+        display_size[1] = (int)height * scale_pct / 100;
         if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_BUFFER_SIZE, size) != 0)
             bb10_log("resize SCREEN_PROPERTY_BUFFER_SIZE failed %ux%u errno=%d %s",
                     width, height, errno, strerror(errno));
