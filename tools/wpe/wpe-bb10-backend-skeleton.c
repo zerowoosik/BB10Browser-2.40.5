@@ -642,6 +642,22 @@ static void bb10_renderer_target_egl_frame_rendered(void* data)
     target->last_frame_complete = now;
     target->frame_count++;
 
+    /* b60: adaptive pacing — the app writes 100 (idle, 10fps) or 33 (active,
+     * 30fps) into min-frame-dynamic.txt; pick it up every ~5s of frames so
+     * long-idle GPU traffic drops without a restart. */
+    if ((target->frame_count % 150) == 0) {
+        FILE* dyn = fopen("/accounts/1000/shared/misc/BB10browser/min-frame-dynamic.txt", "r");
+        if (dyn) {
+            int v = -1;
+            if (fscanf(dyn, "%d", &v) == 1 && v >= 0 && v <= 200 &&
+                    v != target->min_frame_interval_ms) {
+                target->min_frame_interval_ms = v;
+                bb10_log("adaptive-pacing min_frame_ms=%d", v);
+            }
+            fclose(dyn);
+        }
+    }
+
     /* Keep the render callback non-blocking. The previous fsync/sleep path made
      * heavy pages block inside WPE's frame-completion path. */
     if (target->frame_count == 1 || (target->frame_count % 90) == 0) {

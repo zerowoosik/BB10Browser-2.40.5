@@ -10,6 +10,7 @@
 #include <bps/bps.h>
 #include <bps/event.h>
 #include <bps/navigator.h>
+#include <bps/virtualkeyboard.h>
 #include <bps/screen.h>
 #include <screen/screen.h>
 
@@ -36,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b59"
+#define APP_VERSION "b60"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -358,6 +359,14 @@ typedef struct {
     bool browser_repaint_nudge_pending;
     long long browser_poison_last_check_ms;
     bool browser_poison_declared;
+    long long browser_last_touch_ms;
+    bool browser_idle_paced;
+    int browser_poison_prev_fails;
+    long long browser_storm_window_start_ms;
+    int browser_storm_window_base;
+    long long browser_storm_suspend_until_ms;
+    int browser_storm_count;
+    long long browser_vkb_resume_ms;
     bool browser_auto_recover;
     long long browser_recover_window_start_ms;
     int browser_recover_count;
@@ -3047,6 +3056,111 @@ static void browser_check_poisoned_session(app_state_t *state)
     }
 }
 
+/* b60: idle auto-pacing. With no touch for 10s (and no load in flight) the
+ * compositor drops to 10fps via min-frame-dynamic.txt, which the backend
+ * re-reads periodically; a touch restores 30fps instantly. Long-idle GPU
+ * traffic falls to a third - the 'phone dies if left on' context. */
+static void browser_update_idle_pacing(app_state_t *state)
+{
+    bool want_idle;
+    FILE *dyn;
+
+    if (!state || !state->browser_ready) {
+        return;
+    }
+
+    want_idle = !state->browser_load_in_progress &&
+            state->browser_last_load_finish_ms > 0 &&
+            now_ms() - state->browser_last_load_finish_ms > 10000 &&
+            (state->browser_last_touch_ms <= 0 ||
+             now_ms() - state->browser_last_touch_ms > 10000);
+
+    if (want_idle == state->browser_idle_paced) {
+        return;
+    }
+    state->browser_idle_paced = want_idle;
+    dyn = fopen(LOG_DIR "/min-frame-dynamic.txt", "w");
+    if (dyn) {
+        fprintf(dyn, "%d\n", want_idle ? 100 : 33);
+        fclose(dyn);
+    }
+    app_log("GATE9_IDLE_PACING %s", want_idle ? "10fps" : "30fps");
+}
+
+/* b60: mid-session GL failure storms escalate to watchdog resets. On a
+ * burst (>=25 new 0x505s inside 60s), rest the renderer 20s and resume; a
+ * second storm within the session parks with a reboot notice. */
+static void browser_check_storm(app_state_t *state)
+{
+    long long now;
+    FILE *child_log;
+    static char storm_buf[32768];
+    size_t got;
+    int fail_count = 0;
+    const char *cursor;
+
+    if (!state || !state->browser_ready || state->browser_poison_declared) {
+        return;
+    }
+
+    now = now_ms();
+    if (state->browser_storm_suspend_until_ms > 0) {
+        if (now >= state->browser_storm_suspend_until_ms) {
+            state->browser_storm_suspend_until_ms = 0;
+            state->browser_drain_hold_until_ms = 0;
+            browser_governor_resume_page(state, "drain-stopped");
+            app_log("GATE9_STORM_REST_OVER resuming");
+        }
+        return;
+    }
+    if (state->browser_storm_window_start_ms > 0 &&
+            now - state->browser_storm_window_start_ms < 5000) {
+        return;
+    }
+
+    child_log = fopen(SANDBOX_LOG_DIR "/wpe-child-0-9.stderr.log", "r");
+    if (!child_log) {
+        return;
+    }
+    fseek(child_log, -(long)(sizeof(storm_buf) - 1), SEEK_END);
+    got = fread(storm_buf, 1, sizeof(storm_buf) - 1, child_log);
+    fclose(child_log);
+    storm_buf[got] = 0;
+
+    cursor = storm_buf;
+    while ((cursor = strstr(cursor, "err=0x505")) != NULL) {
+        fail_count++;
+        cursor += 9;
+    }
+
+    if (state->browser_storm_window_start_ms <= 0 ||
+            now - state->browser_storm_window_start_ms > 60000) {
+        state->browser_storm_window_start_ms = now;
+        state->browser_storm_window_base = fail_count;
+        return;
+    }
+
+    if (fail_count - state->browser_storm_window_base >= 25) {
+        state->browser_storm_count++;
+        state->browser_storm_window_start_ms = 0;
+        if (state->browser_storm_count >= 2) {
+            state->browser_poison_declared = true;
+            state->browser_drain_hold_until_ms = now + 600000;
+            browser_governor_suspend_page(state, device_free_memory_mb());
+            set_browser_status(state, "GPU unstable - REBOOT PHONE to fix");
+            app_log("GATE9_STORM_PARKED storms=%d - reboot required",
+                    state->browser_storm_count);
+        } else {
+            state->browser_storm_suspend_until_ms = now + 20000;
+            state->browser_drain_hold_until_ms = now + 20000;
+            browser_governor_suspend_page(state, device_free_memory_mb());
+            set_browser_status(state, "GPU resting 20s...");
+            app_log("GATE9_STORM_REST fails_in_window=%d",
+                    fail_count - state->browser_storm_window_base);
+        }
+    }
+}
+
 static void browser_check_memory_guard(app_state_t *state)
 {
     long long now;
@@ -4523,6 +4637,7 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
             return false;
         }
         browser_governor_resume_page(state, "touch");
+        state->browser_last_touch_ms = now_ms();
         state->browser_touch_active = true;
         state->browser_touch_moved = false;
         state->browser_touch_start_x = web_x;
@@ -4795,6 +4910,12 @@ static int initialize_native_shell(app_state_t *state)
         return EXIT_FAILURE;
     }
     app_log("navigator events requested");
+
+    if (virtualkeyboard_request_events(0) != BPS_SUCCESS) {
+        app_log("virtualkeyboard_request_events failed (continuing)");
+    } else {
+        app_log("virtualkeyboard events requested");
+    }
 
     navigator_rotation_lock(false);
     app_log("rotation unlocked");
@@ -5094,6 +5215,16 @@ int main(int argc, char *argv[])
 
             if (domain == screen_get_domain()) {
                 handle_screen_event(event, &g_state);
+            } else if (domain == virtualkeyboard_get_domain()) {
+                /* b60: the system keyboard is another GL client; pause our
+                 * compositor while it animates so the driver never juggles
+                 * both under load (the search-box-tap death). */
+                if (code == VIRTUALKEYBOARD_EVENT_VISIBLE ||
+                        code == VIRTUALKEYBOARD_EVENT_HIDDEN) {
+                    app_log("GATE9_VKB_EVENT code=%d quiesce=800ms", code);
+                    browser_governor_suspend_page(&g_state, device_free_memory_mb());
+                    g_state.browser_vkb_resume_ms = now_ms() + 800;
+                }
             } else if (domain == navigator_get_domain()) {
                 app_log("NAVIGATOR_EVENT code=%d", code);
                 if (code == NAVIGATOR_EXIT) {
@@ -5131,6 +5262,12 @@ int main(int argc, char *argv[])
         }
         browser_check_load_timeout(&g_state);
         browser_check_poisoned_session(&g_state);
+        browser_check_storm(&g_state);
+        browser_update_idle_pacing(&g_state);
+        if (g_state.browser_vkb_resume_ms > 0 && now_ms() >= g_state.browser_vkb_resume_ms) {
+            g_state.browser_vkb_resume_ms = 0;
+            browser_governor_resume_page(&g_state, "drain-stopped");
+        }
         browser_check_memory_guard(&g_state);
         query_surface_size(&g_state);
         render_status(&g_state);
