@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b58"
+#define APP_VERSION "b59"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -356,6 +356,8 @@ typedef struct {
     long long browser_last_load_finish_ms;
     unsigned browser_post_load_probes;
     bool browser_repaint_nudge_pending;
+    long long browser_poison_last_check_ms;
+    bool browser_poison_declared;
     bool browser_auto_recover;
     long long browser_recover_window_start_ms;
     int browser_recover_count;
@@ -2993,6 +2995,58 @@ static void browser_run_drain_watchdog(app_state_t *state, long long free_mb, lo
     }
 }
 
+/* b59: a session inheriting a wedged driver fails even 1x1 texture
+ * allocations from birth; continuing to submit GL escalates to a watchdog
+ * phone reset. Detect the poisoned signature early (0x505 in the child log
+ * within 25s of browser start) and stand the renderer down instead. */
+static void browser_check_poisoned_session(app_state_t *state)
+{
+    long long now;
+    FILE *child_log;
+    static char poison_buf[16384];
+    size_t got;
+    int fail_count = 0;
+    const char *cursor;
+
+    if (!state || !state->browser_ready || state->browser_poison_declared ||
+            state->browser_load_started_ms <= 0) {
+        return;
+    }
+
+    now = now_ms();
+    if (now - state->browser_load_started_ms > 25000) {
+        return; /* window passed - transient fails later self-heal instead */
+    }
+    if (state->browser_poison_last_check_ms > 0 &&
+            now - state->browser_poison_last_check_ms < 3000) {
+        return;
+    }
+    state->browser_poison_last_check_ms = now;
+
+    child_log = fopen(SANDBOX_LOG_DIR "/wpe-child-0-9.stderr.log", "r");
+    if (!child_log) {
+        return;
+    }
+    got = fread(poison_buf, 1, sizeof(poison_buf) - 1, child_log);
+    fclose(child_log);
+    poison_buf[got] = 0;
+
+    cursor = poison_buf;
+    while ((cursor = strstr(cursor, "err=0x505")) != NULL) {
+        fail_count++;
+        cursor += 9;
+    }
+
+    if (fail_count >= 3) {
+        state->browser_poison_declared = true;
+        state->browser_drain_hold_until_ms = now + 600000;
+        browser_governor_suspend_page(state, device_free_memory_mb());
+        set_browser_status(state, "GPU driver poisoned - REBOOT PHONE to fix");
+        app_log("GATE9_POISONED_SESSION fails=%d - renderer stood down; phone reboot required",
+                fail_count);
+    }
+}
+
 static void browser_check_memory_guard(app_state_t *state)
 {
     long long now;
@@ -5076,16 +5130,28 @@ int main(int argc, char *argv[])
             app_log("GATE9_REPAINT_NUDGE zoom_pct=%d", zoom_pct2);
         }
         browser_check_load_timeout(&g_state);
+        browser_check_poisoned_session(&g_state);
         browser_check_memory_guard(&g_state);
         query_surface_size(&g_state);
         render_status(&g_state);
         g_state.frames++;
     }
 
-    /* b58: the b54 'graceful teardown' is gone — it sometimes killed the
-     * phone mid-exit (watchdog reset 0.5s into the unref pump) and did not
-     * prevent next-session corruption. Plain exit; the relaunch corruption
-     * is healed by the post-load repaint nudge instead. */
+    /* b59: quiesce before exit — stop the compositor (activity-state) and
+     * drain briefly so less in-flight GL is orphaned when the process dies.
+     * Unlike the removed b54 unref-teardown this uses only the suspend path
+     * that has run safely hundreds of times. */
+    if (g_state.browser_ready) {
+        browser_governor_suspend_page(&g_state, device_free_memory_mb());
+        {
+            long long quiesce_start = now_ms();
+            while (now_ms() - quiesce_start < 400) {
+                pump_glib_main_context("exit-quiesce", 2);
+                usleep(50000);
+            }
+        }
+        app_log("GATE9_EXIT_QUIESCE done");
+    }
     shutdown_native_shell();
     close_app_logs();
     return EXIT_SUCCESS;
