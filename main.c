@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b64"
+#define APP_VERSION "b65"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -1094,25 +1094,34 @@ static void configure_wpe_child_environment(void)
      * set (baseline only, no DFG/FTL, no concurrency, polling traps).
      * jsc-jit.txt=off restores the interpreter if it misbehaves. */
     {
+        /* b65: jsc-jit.txt now takes off | on (baseline, default) | dfg.
+         * dfg adds the optimizing tier for hydration-heavy pages (naver's
+         * buttons/indices are JS output); still no FTL/concurrency, polling
+         * traps stay on, and JSC_watchdog bounds runaway scripts. */
         char jit_buf[16];
         const char *jit_source = NULL;
         bool jit_on = true;
+        bool jit_dfg = false;
 
         if (read_config_text(LOG_DIR "/jsc-jit.txt", "data/jsc-jit.txt",
                     jit_buf, sizeof(jit_buf), &jit_source)) {
             if (strcasecmp(jit_buf, "off") == 0 || jit_buf[0] == '0')
                 jit_on = false;
+            else if (strcasecmp(jit_buf, "dfg") == 0)
+                jit_dfg = true;
         }
         setenv("JSC_useJIT", jit_on ? "true" : "false", 1);
         setenv("JSC_useBaselineJIT", jit_on ? "true" : "false", 1);
         setenv("JSC_usePollingTraps", jit_on ? "true" : "false", 1);
-        setenv("JSC_useDFGJIT", "false", 1);
+        setenv("JSC_useDFGJIT", (jit_on && jit_dfg) ? "true" : "false", 1);
         setenv("JSC_useFTLJIT", "false", 1);
         setenv("JSC_useOMGJIT", "false", 1);
         setenv("JSC_useRegExpJIT", "false", 1);
         setenv("JSC_useConcurrentJIT", "false", 1);
         setenv("JSC_useWebAssembly", "false", 1);
-        app_log("GATE8_JSC_JIT baseline=%d (jsc-jit.txt=off to disable)", jit_on ? 1 : 0);
+        setenv("JSC_watchdog", "8000", 0);
+        app_log("GATE8_JSC_JIT baseline=%d dfg=%d (jsc-jit.txt: off|on|dfg)",
+                jit_on ? 1 : 0, (jit_on && jit_dfg) ? 1 : 0);
     }
     /* Keep JS enabled for real pages, but size JSC as a low-memory device so
      * GC starts before Naver's bootstrap can starve the QNX kernel. */
@@ -1241,17 +1250,28 @@ static void configure_wpe_child_environment(void)
      * driver hang is queue-depth sensitive; this keeps at most one frame in
      * flight so throughput scales with real GPU speed. gpu-fence.txt=0 off. */
     {
+        /* b65: pass the fence INTERVAL through (the backend has supported
+         * 0=off/1=every frame/N=every Nth since b54, but this only ever sent
+         * 0 or 1 — gpu-fence.txt=3 silently ran as glFinish-every-frame,
+         * serializing every hydration repaint against the GPU). With the b64
+         * upload drain valve bounding queue depth at the source, default to
+         * every 3rd frame. */
         char fence_buf[16];
         const char *fence_source = NULL;
-        const char *fence = "1";
+        static char fence_env[8];
+        int fence_interval = 3;
 
         if (read_config_text(LOG_DIR "/gpu-fence.txt", "data/gpu-fence.txt",
                     fence_buf, sizeof(fence_buf), &fence_source)) {
-            if (fence_buf[0] == '0')
-                fence = "0";
+            char *end = NULL;
+            long parsed = strtol(fence_buf, &end, 10);
+            if (end != fence_buf && parsed >= 0 && parsed <= 30)
+                fence_interval = (int)parsed;
         }
-        setenv("BB10_WPE_GPU_FENCE", fence, 1);
-        app_log("GATE9_GPU_FENCE enabled=%s", fence);
+        snprintf(fence_env, sizeof(fence_env), "%d", fence_interval);
+        setenv("BB10_WPE_GPU_FENCE", fence_env, 1);
+        app_log("GATE9_GPU_FENCE interval=%d source=%s", fence_interval,
+                fence_source ? fence_source : "default");
     }
     /* GPU live-texture budget for the WebKit backpressure patch: over this,
      * prefetch tiles wait and pooled textures are shed until memory frees. */
@@ -1685,8 +1705,21 @@ static void browser_apply_mobile_user_agent(void)
                 "enable-html5-database", 0);
         browser_set_bool_setting(settings, g_webkit_settings_set_enable_offline_web_application_cache_fn,
                 "enable-offline-web-application-cache", 0);
-        browser_set_bool_setting(settings, g_webkit_settings_set_enable_page_cache_fn,
-                "enable-page-cache", 0);
+        {
+            /* b65: page-cache.txt=on re-enables the back/forward cache in
+             * compat mode — instant back navigation at the cost of
+             * WebProcess RAM. Safer than flipping to full-js, which would
+             * also open WebGL (the Adreno 2xx EGL-sync crash path). */
+            char pc_buf[8];
+            const char *pc_src = NULL;
+            bool page_cache_on = false;
+
+            if (read_config_text(LOG_DIR "/page-cache.txt", "data/page-cache.txt",
+                        pc_buf, sizeof(pc_buf), &pc_src))
+                page_cache_on = browser_text_is_true(pc_buf);
+            browser_set_bool_setting(settings, g_webkit_settings_set_enable_page_cache_fn,
+                    "enable-page-cache", page_cache_on ? 1 : 0);
+        }
         if (g_state.browser_mode == BROWSER_MODE_SAFE_JS_OFF) {
             browser_set_bool_setting(settings, g_webkit_settings_set_enable_html5_local_storage_fn,
                     "enable-html5-local-storage", 0);
