@@ -586,11 +586,13 @@ static void bb10_renderer_target_egl_frame_rendered(void* data)
             bb10_timespec_diff_ms(&target->last_frame_complete, &now);
         if (since_last_ms >= 0 && since_last_ms < target->min_frame_interval_ms) {
             int64_t sleep_ms = target->min_frame_interval_ms - since_last_ms;
-            /* audit: this blocks the compositor RunLoop before the
-             * frame-complete ack; with only 2 window buffers a long hold can
-             * stall the swap chain. Cap the pacing debt at 8ms per frame. */
-            if (sleep_ms > 8)
-                sleep_ms = 8;
+            /* b49: the 8ms cap suggested by the audit effectively disabled
+             * the 20fps throttle (50ms debt could never be paid) and b48
+             * died seconds into the naver first-paint storm at full frame
+             * rate. The full pacing sleep is load-bearing on this driver:
+             * b44/b45 survived entire loads with it. Restore it. */
+            if (sleep_ms > 100)
+                sleep_ms = 100;
             usleep((useconds_t)(sleep_ms * 1000));
             clock_gettime(CLOCK_MONOTONIC, &now);
         }

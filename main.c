@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b48"
+#define APP_VERSION "b49"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -991,7 +991,10 @@ static const char *package_name_from_home(const char *home)
  * Full-resolution tile churn poisons the 2012 GL driver minutes after a
  * heavy page settles (upload-fail storm -> reset); quarter pixel volume is
  * the mitigation proven on this hardware. render-downscale.txt overrides. */
-static int g_render_downscale = 2;
+/* b49: default OFF — the half-res display path is unproven on this
+ * compositor and the b48 deaths could not be attributed while the frame
+ * pacing regression was live. Enable deliberately via render-downscale.txt. */
+static int g_render_downscale = 1;
 
 static void configure_wpe_child_environment(void)
 {
