@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b54"
+#define APP_VERSION "b55"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -4286,6 +4286,32 @@ static int browser_scroll_direction(void)
     return cached;
 }
 
+/* b55: finger deltas were amplified downstream (a light flick flew to the
+ * bottom of the page). Scale axis deltas by scroll-scale.txt percent,
+ * default 35%. */
+static int browser_scroll_scale_percent(void)
+{
+    static int cached; /* 0 unknown */
+    char buffer[32];
+    const char *source_path = NULL;
+
+    if (cached) {
+        return cached;
+    }
+
+    cached = 35;
+    if (read_config_text(LOG_DIR "/scroll-scale.txt", "data/scroll-scale.txt",
+                buffer, sizeof(buffer), &source_path)) {
+        char *end = NULL;
+        long parsed = strtol(buffer, &end, 10);
+        if (end != buffer && parsed >= 5 && parsed <= 400) {
+            cached = (int)parsed;
+        }
+    }
+    app_log("GATE9_SCROLL_SCALE percent=%d", cached);
+    return cached;
+}
+
 static void browser_dispatch_touch_point(app_state_t *state,
         enum wpe_input_touch_event_type touch_type, int web_x, int web_y,
         int touch_id, uint32_t event_time)
@@ -4340,6 +4366,15 @@ static void browser_dispatch_scroll(int web_x, int web_y, int delta_x, int delta
 {
     struct wpe_input_axis_event axis_event;
     int direction = browser_scroll_direction();
+    int scale = browser_scroll_scale_percent();
+    int scaled_y = (delta_y * scale) / 100;
+    int scaled_x = (delta_x * scale) / 100;
+
+    /* keep at least one unit of motion so slow drags still scroll */
+    if (delta_y != 0 && scaled_y == 0)
+        scaled_y = delta_y > 0 ? 1 : -1;
+    if (delta_x != 0 && scaled_x == 0)
+        scaled_x = delta_x > 0 ? 1 : -1;
 
     memset(&axis_event, 0, sizeof(axis_event));
     axis_event.type = WPE_INPUT_AXIS_EVENT_TYPE_MOTION_SMOOTH;
@@ -4347,14 +4382,14 @@ static void browser_dispatch_scroll(int web_x, int web_y, int delta_x, int delta
     axis_event.x = web_x;
     axis_event.y = web_y;
 
-    if (delta_y != 0) {
+    if (scaled_y != 0) {
         axis_event.axis = 0;
-        axis_event.value = direction * delta_y;
+        axis_event.value = direction * scaled_y;
         g_wpe_view_backend_dispatch_axis_event_fn(g_wpe_view_backend, &axis_event);
     }
-    if (delta_x != 0) {
+    if (scaled_x != 0) {
         axis_event.axis = 1;
-        axis_event.value = direction * delta_x;
+        axis_event.value = direction * scaled_x;
         g_wpe_view_backend_dispatch_axis_event_fn(g_wpe_view_backend, &axis_event);
     }
 }
