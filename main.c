@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b65"
+#define APP_VERSION "b66"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -1120,7 +1120,9 @@ static void configure_wpe_child_environment(void)
         setenv("JSC_useRegExpJIT", "false", 1);
         setenv("JSC_useConcurrentJIT", "false", 1);
         setenv("JSC_useWebAssembly", "false", 1);
-        setenv("JSC_watchdog", "8000", 0);
+        /* b66: JSC_watchdog removed - it armed an 8s timer in the APP
+         * process's smoke-test VM too, which fired into the idle VM and
+         * segfaulted the app ~9.8s after launch (b65 was unlaunchable). */
         app_log("GATE8_JSC_JIT baseline=%d dfg=%d (jsc-jit.txt: off|on|dfg)",
                 jit_on ? 1 : 0, (jit_on && jit_dfg) ? 1 : 0);
     }
