@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b67"
+#define APP_VERSION "b68"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -345,6 +345,7 @@ typedef struct {
     bool browser_touch_moved;
     int browser_touch_last_x;
     int browser_touch_last_y;
+    long long browser_touch_start_ms;
     int browser_touch_start_x;
     int browser_touch_start_y;
     bool browser_page_suspended;
@@ -1257,12 +1258,13 @@ static void configure_wpe_child_environment(void)
          * 0=off/1=every frame/N=every Nth since b54, but this only ever sent
          * 0 or 1 — gpu-fence.txt=3 silently ran as glFinish-every-frame,
          * serializing every hydration repaint against the GPU). With the b64
-         * upload drain valve bounding queue depth at the source, default to
-         * every 3rd frame. */
+         * upload drain valve bounding queue depth at the source we tried 3;
+         * b67 (first real-JIT session) died mid-hydration under it, so the
+         * default returns to the b64-proven every-frame fence. */
         char fence_buf[16];
         const char *fence_source = NULL;
         static char fence_env[8];
-        int fence_interval = 3;
+        int fence_interval = 1;
 
         if (read_config_text(LOG_DIR "/gpu-fence.txt", "data/gpu-fence.txt",
                     fence_buf, sizeof(fence_buf), &fence_source)) {
@@ -4563,7 +4565,8 @@ static bool browser_screen_to_web_point(app_state_t *state, int screen_x, int sc
 
 /* Movement below this many pixels stays a tap (click); beyond it the gesture
  * becomes a scroll drag. */
-#define BROWSER_TOUCH_TAP_SLOP_PX 12
+#define BROWSER_TOUCH_TAP_SLOP_PX 20
+#define BROWSER_TOUCH_TAP_MAX_MS 350
 
 static int browser_scroll_direction(void)
 {
@@ -4719,6 +4722,7 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
         state->browser_touch_moved = false;
         state->browser_touch_start_x = web_x;
         state->browser_touch_start_y = web_y;
+        state->browser_touch_start_ms = now_ms();
         state->browser_touch_last_x = web_x;
         state->browser_touch_last_y = web_y;
         browser_dispatch_touch_point(state, WPE_INPUT_TOUCH_EVENT_TYPE_DOWN,
@@ -4761,11 +4765,16 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
         web_y = clamp_int((screen_y - BROWSER_TOOLBAR_HEIGHT) * 100 / g_render_scale_pct, 0, state->browser_view_height - 1);
         browser_dispatch_touch_point(state, WPE_INPUT_TOUCH_EVENT_TYPE_UP,
                 web_x, web_y, effective_touch_id, event_time);
-        if (!state->browser_touch_moved) {
+        if (!state->browser_touch_moved &&
+                now_ms() - state->browser_touch_start_ms <= BROWSER_TOUCH_TAP_MAX_MS) {
             browser_dispatch_click(state->browser_touch_start_x,
                     state->browser_touch_start_y, event_time);
             app_log("GATE9_TOUCH_TAP_CLICK web=%d,%d", state->browser_touch_start_x,
                     state->browser_touch_start_y);
+        } else if (!state->browser_touch_moved) {
+            app_log("GATE9_TOUCH_LONG_IGNORED web=%d,%d held_ms=%lld",
+                    state->browser_touch_start_x, state->browser_touch_start_y,
+                    now_ms() - state->browser_touch_start_ms);
         } else {
             app_log("GATE9_TOUCH_SCROLL_END web=%d,%d", web_x, web_y);
         }
