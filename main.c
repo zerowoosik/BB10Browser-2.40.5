@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b57"
+#define APP_VERSION "b58"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -355,6 +355,7 @@ typedef struct {
     bool browser_drain_policy_suspend;
     long long browser_last_load_finish_ms;
     unsigned browser_post_load_probes;
+    bool browser_repaint_nudge_pending;
     bool browser_auto_recover;
     long long browser_recover_window_start_ms;
     int browser_recover_count;
@@ -2594,6 +2595,7 @@ static void webkit_load_changed_cb(void *web_view, int load_event, void *user_da
         } else if (load_event == 3) {
             g_state.browser_load_in_progress = false;
             g_state.browser_last_load_finish_ms = now_ms();
+            g_state.browser_repaint_nudge_pending = true;
             g_state.browser_post_load_probes = 0;
             g_state.browser_load_timed_out = false;
             g_state.browser_load_committed = true;
@@ -5052,6 +5054,27 @@ int main(int argc, char *argv[])
         browser_log_loading_heartbeat(&g_state);
         browser_probe_dom_progress(&g_state);
         browser_probe_dom_post_load(&g_state);
+        /* b58: one forced full repaint shortly after load settles — heals
+         * first-paint tiles whose uploads failed (no damage = no retry). */
+        if (g_state.browser_repaint_nudge_pending &&
+                g_state.browser_last_load_finish_ms > 0 &&
+                now_ms() - g_state.browser_last_load_finish_ms >= 2000 &&
+                g_webkit_view && g_webkit_web_view_set_zoom_level_fn) {
+            char zoom_buf2[16];
+            const char *zoom_src2 = NULL;
+            int zoom_pct2 = 150;
+            if (read_config_text(LOG_DIR "/zoom-level.txt", "data/zoom-level.txt",
+                        zoom_buf2, sizeof(zoom_buf2), &zoom_src2)) {
+                char *zend2 = NULL;
+                long zp2 = strtol(zoom_buf2, &zend2, 10);
+                if (zend2 != zoom_buf2 && zp2 >= 50 && zp2 <= 300)
+                    zoom_pct2 = (int)zp2;
+            }
+            g_state.browser_repaint_nudge_pending = false;
+            g_webkit_web_view_set_zoom_level_fn(g_webkit_view, (double)zoom_pct2 / 100.0 + 0.001);
+            g_webkit_web_view_set_zoom_level_fn(g_webkit_view, (double)zoom_pct2 / 100.0);
+            app_log("GATE9_REPAINT_NUDGE zoom_pct=%d", zoom_pct2);
+        }
         browser_check_load_timeout(&g_state);
         browser_check_memory_guard(&g_state);
         query_surface_size(&g_state);
@@ -5059,33 +5082,10 @@ int main(int argc, char *argv[])
         g_state.frames++;
     }
 
-    /* b54: graceful engine teardown. Exiting while the WebProcess still owns
-     * a live GL context is what poisons the driver for the NEXT session (the
-     * corrupted-screen-after-multitask-close symptom). Drop our WebKit refs
-     * and pump the loop so the WebProcess tears its context down and exits
-     * before the app dies. */
-    if (g_state.browser_ready && g_webkit_view && g_gobject_handle) {
-        void (*unref_fn)(void *) =
-                (void (*)(void *))(uintptr_t)dlsym(g_gobject_handle, "g_object_unref");
-        app_log("GATE9_GRACEFUL_TEARDOWN begin unref=%p", (void *)(uintptr_t)unref_fn);
-        if (unref_fn) {
-            unref_fn(g_webkit_view);
-            g_webkit_view = NULL;
-            if (g_webkit_context) {
-                unref_fn(g_webkit_context);
-                g_webkit_context = NULL;
-            }
-            {
-                long long teardown_start = now_ms();
-                while (now_ms() - teardown_start < 1500) {
-                    pump_glib_main_context("teardown", 4);
-                    usleep(50000);
-                }
-            }
-        }
-        app_log("GATE9_GRACEFUL_TEARDOWN done");
-    }
-
+    /* b58: the b54 'graceful teardown' is gone — it sometimes killed the
+     * phone mid-exit (watchdog reset 0.5s into the unref pump) and did not
+     * prevent next-session corruption. Plain exit; the relaunch corruption
+     * is healed by the post-load repaint nudge instead. */
     shutdown_native_shell();
     close_app_logs();
     return EXIT_SUCCESS;
