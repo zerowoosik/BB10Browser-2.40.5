@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b60"
+#define APP_VERSION "b61"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -143,6 +143,14 @@ typedef void (*WPEViewBackendAddActivityStateFn)(void *backend, uint32_t flags);
 typedef void (*WPEViewBackendDispatchPointerEventFn)(void *backend, struct wpe_input_pointer_event *event);
 typedef void (*WPEViewBackendDispatchAxisEventFn)(void *backend, struct wpe_input_axis_event *event);
 typedef void (*WPEViewBackendDispatchTouchEventFn)(void *backend, struct wpe_input_touch_event *event);
+struct wpe_input_keyboard_event {
+    uint32_t time;
+    uint32_t key_code;
+    uint32_t hardware_key_code;
+    bool pressed;
+    uint32_t modifiers;
+};
+typedef void (*WPEViewBackendDispatchKeyboardEventFn)(void *backend, struct wpe_input_keyboard_event *event);
 typedef void *(*WebKitWebViewBackendNewFn)(void *wpe_backend, void *notify, void *data);
 typedef void *(*WebKitWebContextNewFn)(void);
 typedef void (*WebKitWebContextSetTLSErrorsPolicyFn)(void *context, int policy);
@@ -414,6 +422,7 @@ static WPEViewBackendDispatchSetSizeFn g_wpe_view_backend_dispatch_set_size_fn;
 static WPEViewBackendDispatchPointerEventFn g_wpe_view_backend_dispatch_pointer_event_fn;
 static WPEViewBackendDispatchAxisEventFn g_wpe_view_backend_dispatch_axis_event_fn;
 static WPEViewBackendDispatchTouchEventFn g_wpe_view_backend_dispatch_touch_event_fn;
+static WPEViewBackendDispatchKeyboardEventFn g_wpe_view_backend_dispatch_keyboard_event_fn;
 static WebKitWebViewLoadHTMLFn g_webkit_web_view_load_html_fn;
 static WebKitWebViewLoadURIFn g_webkit_web_view_load_uri_fn;
 static WebKitWebViewGetTitleFn g_webkit_web_view_get_title_fn;
@@ -3390,6 +3399,7 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     WPEViewBackendDispatchPointerEventFn wpe_view_backend_dispatch_pointer_event_fn = NULL;
     WPEViewBackendDispatchAxisEventFn wpe_view_backend_dispatch_axis_event_fn = NULL;
     WPEViewBackendDispatchTouchEventFn wpe_view_backend_dispatch_touch_event_fn = NULL;
+    WPEViewBackendDispatchKeyboardEventFn wpe_view_backend_dispatch_keyboard_event_fn = NULL;
     WebKitWebViewBackendNewFn webkit_web_view_backend_new_fn = NULL;
     WebKitWebContextNewFn webkit_web_context_new_fn = NULL;
     WebKitWebContextNewFn webkit_web_context_new_ephemeral_fn = NULL;
@@ -3453,6 +3463,13 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     LOAD_LOCAL_WPE_SYMBOL(wpe_view_backend_dispatch_touch_event_fn,
             WPEViewBackendDispatchTouchEventFn,
             "wpe_view_backend_dispatch_touch_event");
+    if (resolve_jsc_symbol(wpe_handle, "wpe_view_backend_dispatch_keyboard_event",
+                (void **)&wpe_view_backend_dispatch_keyboard_event_fn, error, sizeof(error))) {
+        app_log("wpe symbol ok wpe_view_backend_dispatch_keyboard_event=%p",
+                (void *)wpe_view_backend_dispatch_keyboard_event_fn);
+    } else {
+        app_log("wpe optional symbol missing %s", error);
+    }
 
     LOAD_LOCAL_WEBKIT_SYMBOL(webkit_web_view_backend_new_fn,
             WebKitWebViewBackendNewFn,
@@ -3494,6 +3511,7 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     g_wpe_view_backend_dispatch_pointer_event_fn = wpe_view_backend_dispatch_pointer_event_fn;
     g_wpe_view_backend_dispatch_axis_event_fn = wpe_view_backend_dispatch_axis_event_fn;
     g_wpe_view_backend_dispatch_touch_event_fn = wpe_view_backend_dispatch_touch_event_fn;
+    g_wpe_view_backend_dispatch_keyboard_event_fn = wpe_view_backend_dispatch_keyboard_event_fn;
     g_wpe_view_backend_add_activity_state_fn = wpe_view_backend_add_activity_state_fn;
     {
         void *remove_symbol = NULL;
@@ -4410,40 +4428,23 @@ static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int 
         return;
     }
 
-    if (ch == 'l' || ch == 'L') {
-        state->url_editing = true;
-        set_browser_status(state, "Editing URL");
-    } else if (ch == 'r' || ch == 'R') {
-        browser_reload(state);
-    } else if (ch == 'b' || ch == 'B') {
-        browser_go_back(state);
-    } else if (ch == 'f' || ch == 'F') {
-        browser_go_forward(state);
-    } else if (ch == 'j' || ch == 'J') {
-        if (state->browser_mode == BROWSER_MODE_FULL_JS) {
-            state->browser_mode = BROWSER_MODE_COMPAT_JS;
-        } else if (state->browser_mode == BROWSER_MODE_COMPAT_JS) {
-            state->browser_mode = BROWSER_MODE_SAFE_JS_OFF;
-        } else {
-            state->browser_mode = BROWSER_MODE_FULL_JS;
-        }
-        state->browser_mode_configured = true;
-        state->browser_auto_safe_attempted = false;
-        browser_apply_mobile_user_agent();
-        set_browser_status(state, "Mode %s", browser_mode_name(state->browser_mode));
-        app_log("GATE5_MODE_TOGGLE mode=%s", browser_mode_name(state->browser_mode));
-    } else if (ch == '7') {
-        browser_apply_profile(state, 0);
-        set_browser_status(state, "Profile 720");
-    } else if (ch == '5') {
-        browser_apply_profile(state, 1);
-        set_browser_status(state, "Profile 540");
-    } else if (ch == '4') {
-        browser_apply_profile(state, 2);
-        set_browser_status(state, "Profile 420");
-    } else if (is_enter_key(sym, cap)) {
-        state->url_editing = true;
-        set_browser_status(state, "Editing URL");
+    /* b61: physical keys are TEXT for the focused web page, not app
+     * shortcuts. The old single-letter shortcuts ('f' go-forward, 'j'
+     * mode-toggle, 'b' go-back) reloaded the page mid-session and crashed
+     * the driver — that was the search-box-tap phone death. Forward every
+     * key to WebKit and drop the destructive shortcuts entirely. */
+    if (g_wpe_view_backend && g_wpe_view_backend_dispatch_keyboard_event_fn) {
+        struct wpe_input_keyboard_event kev;
+        memset(&kev, 0, sizeof(kev));
+        kev.time = (uint32_t)(now_ms() & 0xffffffffu);
+        kev.key_code = (uint32_t)sym;
+        kev.hardware_key_code = (uint32_t)cap;
+        kev.pressed = true;
+        kev.modifiers = 0;
+        g_wpe_view_backend_dispatch_keyboard_event_fn(g_wpe_view_backend, &kev);
+        kev.pressed = false;
+        g_wpe_view_backend_dispatch_keyboard_event_fn(g_wpe_view_backend, &kev);
+        app_log("GATE9_KEY_TO_WEB sym=%d cap=%d ch=%c", sym, cap, ch ? ch : '.');
     }
 }
 
