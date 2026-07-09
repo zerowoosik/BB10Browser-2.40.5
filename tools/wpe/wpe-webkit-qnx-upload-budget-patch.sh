@@ -77,7 +77,9 @@ replacement2 = """                // BB10BROWSER_UPLOAD_BUDGET_V1: drain the dri
                 bb10UploadedSinceDrain += (long long)rows * targetRect.width() * bytesPerPixel;
                 if (bb10UploadDrainBudget() > 0 && bb10UploadedSinceDrain >= bb10UploadDrainBudget()) {
                     glFinish();
-                    bb10LogTextureEvent("upload-drain", (int)(bb10UploadedSinceDrain >> 10), 0, 0);
+                    fprintf(stderr, "[WEBKIT] bb10 texGL upload-drain kb=%lld live=%d liveMB=%lld\\n",
+                        bb10UploadedSinceDrain >> 10, bb10LiveTextureCount.load(),
+                        bb10LiveTextureBytes.load() >> 20); // BB10BROWSER_UPLOAD_BUDGET_V2: unconditional
                     bb10UploadedSinceDrain = 0;
                 }
                 chunkY += rows;
