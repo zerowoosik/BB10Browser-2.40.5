@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b51"
+#define APP_VERSION "b52"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -343,6 +343,7 @@ typedef struct {
     long long browser_drain_ring_free[8];
     int browser_drain_ring_idx;
     bool browser_drain_policy_terminate;
+    bool browser_drain_policy_suspend;
     long long browser_last_load_finish_ms;
     bool browser_auto_recover;
     long long browser_recover_window_start_ms;
@@ -1476,17 +1477,23 @@ static void browser_load_config(app_state_t *state)
                 state->browser_mem_guard_mb, MEM_GUARD_FILE, SANDBOX_MEM_GUARD_FILE, errno);
     }
 
+    /* b52: default observe-only. With the GPU fence keeping GL clean and
+     * crash-parking keeping the phone alive, the watchdog's remaining job is
+     * telemetry: the b51 endurance run proved it kills healthy sessions
+     * (naver post-load growth ~180MB real, well under what the same phone
+     * survives). drain-policy.txt: observe|suspend|terminate. */
     state->browser_drain_policy_terminate = false;
+    state->browser_drain_policy_suspend = false;
     if (read_config_text(LOG_DIR "/drain-policy.txt", "data/drain-policy.txt",
                 buffer, sizeof(buffer), &source_path)) {
         state->browser_drain_policy_terminate =
                 strcasecmp(buffer, "terminate") == 0;
-        app_log("GATE9_DRAIN_POLICY source=%s raw=%s terminate=%d",
-                source_path ? source_path : "(unknown)", buffer,
-                state->browser_drain_policy_terminate ? 1 : 0);
-    } else {
-        app_log("GATE9_DRAIN_POLICY source=default policy=suspend");
+        state->browser_drain_policy_suspend =
+                strcasecmp(buffer, "suspend") == 0;
     }
+    app_log("GATE9_DRAIN_POLICY terminate=%d suspend=%d (default observe-only)",
+            state->browser_drain_policy_terminate ? 1 : 0,
+            state->browser_drain_policy_suspend ? 1 : 0);
 
     state->browser_auto_recover = false;
     if (read_config_text(LOG_DIR "/auto-recover.txt", "data/auto-recover.txt",
@@ -2248,6 +2255,59 @@ static void browser_dom_probe_finished_cb(void *source_object, void *result, voi
     }
 }
 
+/* b52: save the full JS-rendered DOM to a file so it can be pulled to a PC
+ * and opened — direct proof of what the engine actually built. */
+static void browser_dom_dump_finished_cb(void *source_object, void *result, void *user_data)
+{
+    g_error_compat_t *error = NULL;
+    void *javascript_result = NULL;
+    void *value = NULL;
+    char *text = NULL;
+
+    (void)user_data;
+    if (!g_webkit_web_view_run_javascript_finish_fn ||
+            !g_webkit_javascript_result_get_js_value_fn ||
+            !g_jsc_value_to_string_fn) {
+        return;
+    }
+
+    javascript_result = g_webkit_web_view_run_javascript_finish_fn(
+            source_object, result, (void **)&error);
+    if (!javascript_result) {
+        app_log("GATE6_DOM_DUMP_FAIL error_code=%d message=%s",
+                error ? error->code : 0,
+                (error && error->message) ? error->message : "(null)");
+        return;
+    }
+
+    value = g_webkit_javascript_result_get_js_value_fn(javascript_result);
+    if (value) {
+        text = g_jsc_value_to_string_fn(value);
+    }
+
+    if (text && text[0]) {
+        FILE *dump = fopen("data/logs/dom-dump.html", "w");
+        if (dump) {
+            size_t len = strlen(text);
+            size_t written = fwrite(text, 1, len, dump);
+            fclose(dump);
+            app_log("GATE6_DOM_DUMP_SAVED path=data/logs/dom-dump.html bytes=%zu of %zu",
+                    written, len);
+        } else {
+            app_log("GATE6_DOM_DUMP_FAIL fopen errno=%d", errno);
+        }
+    } else {
+        app_log("GATE6_DOM_DUMP_FAIL reason=empty-html");
+    }
+
+    if (text && g_g_free_fn) {
+        g_g_free_fn(text);
+    }
+    if (g_webkit_javascript_result_unref_fn) {
+        g_webkit_javascript_result_unref_fn(javascript_result);
+    }
+}
+
 static void browser_probe_dom(const char *reason)
 {
     static const char *script =
@@ -2322,6 +2382,16 @@ static void browser_probe_dom(const char *reason)
             NULL,
             browser_dom_probe_finished_cb,
             g_browser_dom_probe_reason);
+
+    /* b52: alongside the diag, capture the full rendered DOM to a file
+     * (load-finished and later probes only, so the page had time to build). */
+    if (strcmp(reason, "load-finished") == 0 || strncmp(reason, "progress-3", 10) == 0) {
+        g_webkit_web_view_run_javascript_fn(g_webkit_view,
+                "document.documentElement?document.documentElement.outerHTML:''",
+                NULL,
+                browser_dom_dump_finished_cb,
+                NULL);
+    }
 }
 
 static void browser_probe_dom_progress(app_state_t *state)
@@ -2777,24 +2847,26 @@ static void browser_run_drain_watchdog(app_state_t *state, long long free_mb, lo
             state->browser_drain_stage = 1;
             state->browser_drain_stage1_ms = now;
             state->browser_drain_stage1_free_mb = free_mb;
-            state->browser_drain_hold_until_ms = now + 90000;
             state->browser_last_memdump_ms = 0; /* dump on next tick */
             app_log("GATE9_DRAIN_WATCHDOG stage=1 action=%s drop_mb=%lld window_ms=%lld freemem_mb=%lld loading=%d",
-                    state->browser_drain_policy_terminate ? "terminate" : "suspend",
+                    state->browser_drain_policy_terminate ? "terminate" :
+                    (state->browser_drain_policy_suspend ? "suspend" : "observe"),
                     drop_mb, window_ms, free_mb,
                     state->browser_load_in_progress ? 1 : 0);
             if (state->browser_drain_policy_terminate) {
-                /* drain-policy.txt=terminate: skip the suspend experiment and
-                 * shed the WebProcess the moment a runaway drain is seen. */
+                /* drain-policy.txt=terminate: shed the WebProcess the moment
+                 * a runaway drain is seen. */
                 state->browser_drain_stage = 0;
                 state->browser_drain_anchor_free_mb = 0;
                 state->browser_drain_hold_until_ms = now + 120000;
                 if (g_webkit_view && g_webkit_web_view_terminate_web_process_fn) {
                     g_webkit_web_view_terminate_web_process_fn(g_webkit_view);
                 }
-            } else {
+            } else if (state->browser_drain_policy_suspend) {
+                state->browser_drain_hold_until_ms = now + 90000;
                 browser_governor_suspend_page(state, free_mb);
             }
+            /* default: observe-only — telemetry logged, page untouched. */
         }
         return;
     }
@@ -2815,15 +2887,20 @@ static void browser_run_drain_watchdog(app_state_t *state, long long free_mb, lo
             browser_governor_resume_page(state, "drain-stopped");
         } else if (since_stage1 >= 15000 &&
                 free_mb < state->browser_drain_stage1_free_mb - 20) {
-            /* Still draining with the page frozen: shed the WebProcess. */
-            state->browser_drain_hold_until_ms = now + 120000;
             state->browser_last_memdump_ms = 0;
-            app_log("GATE9_DRAIN_WATCHDOG stage=2 action=terminate-webprocess freemem_mb=%lld stage1_mb=%lld",
+            app_log("GATE9_DRAIN_WATCHDOG stage=2 action=%s freemem_mb=%lld stage1_mb=%lld",
+                    state->browser_drain_policy_suspend ? "terminate-webprocess" : "observe",
                     free_mb, state->browser_drain_stage1_free_mb);
             state->browser_drain_stage = 0;
             state->browser_drain_anchor_free_mb = 0;
-            if (g_webkit_view && g_webkit_web_view_terminate_web_process_fn) {
-                g_webkit_web_view_terminate_web_process_fn(g_webkit_view);
+            /* b52: escalate to termination only when the operator opted into
+             * active policies; observe-only never touches a healthy session.
+             * The absolute mem-guard floor (650MB) still covers real OOM. */
+            if (state->browser_drain_policy_suspend || state->browser_drain_policy_terminate) {
+                state->browser_drain_hold_until_ms = now + 120000;
+                if (g_webkit_view && g_webkit_web_view_terminate_web_process_fn) {
+                    g_webkit_web_view_terminate_web_process_fn(g_webkit_view);
+                }
             }
         }
     }
@@ -4754,6 +4831,31 @@ int main(int argc, char *argv[])
     (void)argv;
 
     open_app_logs();
+
+    /* b52: single-instance guard. A second concurrent instance attaching its
+     * GL context while the first is compositing is a proven phone-killer
+     * (11:37 double-launch reset). fcntl locks die with the process, so a
+     * crashed instance never wedges the lock. */
+    {
+        struct flock fl;
+        int lock_fd = open("data/instance.lock", O_CREAT | O_RDWR, 0644);
+        if (lock_fd >= 0) {
+            memset(&fl, 0, sizeof(fl));
+            fl.l_type = F_WRLCK;
+            fl.l_whence = SEEK_SET;
+            if (fcntl(lock_fd, F_SETLK, &fl) != 0) {
+                app_log("GATE0_SECOND_INSTANCE lock held (errno=%d) - exiting before any GL",
+                        errno);
+                close_app_logs();
+                return EXIT_SUCCESS;
+            }
+            /* keep lock_fd open for the process lifetime */
+            app_log("GATE0_INSTANCE_LOCK acquired fd=%d", lock_fd);
+        } else {
+            app_log("GATE0_INSTANCE_LOCK open failed errno=%d (continuing)", errno);
+        }
+    }
+
     reset_wpe_child_logs();
     install_crash_signal_handlers();
     app_log("main start argc=%d", argc);
