@@ -642,10 +642,11 @@ static void bb10_renderer_target_egl_frame_rendered(void* data)
     target->last_frame_complete = now;
     target->frame_count++;
 
-    /* b60: adaptive pacing — the app writes 100 (idle, 10fps) or 33 (active,
-     * 30fps) into min-frame-dynamic.txt; pick it up every ~5s of frames so
-     * long-idle GPU traffic drops without a restart. */
-    if ((target->frame_count % 150) == 0) {
+    /* b63: adaptive pacing — the app writes the target frame interval into
+     * min-frame-dynamic.txt (200=5fps load, 33=30fps active, 100=10fps idle).
+     * Re-read every 15 frames so a load-phase throttle takes effect within
+     * ~0.5s, before the first-paint tile storm can flood the driver. */
+    if ((target->frame_count % 15) == 0) {
         FILE* dyn = fopen("/accounts/1000/shared/misc/BB10browser/min-frame-dynamic.txt", "r");
         if (dyn) {
             int v = -1;

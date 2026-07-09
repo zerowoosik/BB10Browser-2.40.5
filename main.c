@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b62"
+#define APP_VERSION "b63"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -369,6 +369,7 @@ typedef struct {
     bool browser_poison_declared;
     long long browser_last_touch_ms;
     bool browser_idle_paced;
+    int browser_pacing_ms;
     int browser_poison_prev_fails;
     long long browser_storm_window_start_ms;
     int browser_storm_window_base;
@@ -1927,8 +1928,19 @@ static void browser_load_url(app_state_t *state, const char *input)
     state->browser_load_committed = false;
     state->browser_dom_probes = 0;
     state->browser_last_dom_probe_ms = 0;
+    /* b63: drop to 5fps BEFORE the load begins so the first-paint tile storm
+     * is throttled from the very first frame (write the pacing file now, not
+     * on the next tick). */
+    {
+        FILE *dyn = fopen(LOG_DIR "/min-frame-dynamic.txt", "w");
+        if (dyn) {
+            fprintf(dyn, "200\n");
+            fclose(dyn);
+        }
+        state->browser_pacing_ms = 200;
+    }
     set_browser_status(state, "Loading %s", normalized);
-    app_log("GATE5_LOAD_URL url=%s load_count=%u", normalized, state->browser_loads);
+    app_log("GATE5_LOAD_URL url=%s load_count=%u pacing=5fps", normalized, state->browser_loads);
     g_webkit_web_view_load_uri_fn(g_webkit_view, normalized);
 }
 
@@ -3068,35 +3080,45 @@ static void browser_check_poisoned_session(app_state_t *state)
     }
 }
 
-/* b60: idle auto-pacing. With no touch for 10s (and no load in flight) the
- * compositor drops to 10fps via min-frame-dynamic.txt, which the backend
- * re-reads periodically; a touch restores 30fps instantly. Long-idle GPU
- * traffic falls to a third - the 'phone dies if left on' context. */
+/* b63: three-band adaptive pacing driven by min-frame-dynamic.txt (the
+ * backend re-reads it). The nondeterministic 'dies during first paint'
+ * death is a GPU flood: naver's initial tile storm sometimes overruns the
+ * driver before load-finished. Throttle the LOAD phase hard (5fps, 200ms/
+ * frame) so the first-paint tiles are spread out and can never flood, then
+ * 30fps active, 10fps idle. Crispness (1.5x zoom) is untouched — this only
+ * paces WHEN tiles go to the GPU, not how many pixels. */
 static void browser_update_idle_pacing(app_state_t *state)
 {
-    bool want_idle;
+    int target_ms;
     FILE *dyn;
 
     if (!state || !state->browser_ready) {
         return;
     }
 
-    want_idle = !state->browser_load_in_progress &&
-            state->browser_last_load_finish_ms > 0 &&
+    if (state->browser_load_in_progress) {
+        target_ms = 200; /* first-paint storm: 5fps ceiling */
+    } else if (state->browser_last_load_finish_ms > 0 &&
             now_ms() - state->browser_last_load_finish_ms > 10000 &&
             (state->browser_last_touch_ms <= 0 ||
-             now_ms() - state->browser_last_touch_ms > 10000);
+             now_ms() - state->browser_last_touch_ms > 10000)) {
+        target_ms = 100; /* long idle: 10fps */
+    } else {
+        target_ms = 33;  /* active: 30fps */
+    }
 
-    if (want_idle == state->browser_idle_paced) {
+    if (target_ms == state->browser_pacing_ms) {
         return;
     }
-    state->browser_idle_paced = want_idle;
+    state->browser_pacing_ms = target_ms;
     dyn = fopen(LOG_DIR "/min-frame-dynamic.txt", "w");
     if (dyn) {
-        fprintf(dyn, "%d\n", want_idle ? 100 : 33);
+        fprintf(dyn, "%d\n", target_ms);
         fclose(dyn);
     }
-    app_log("GATE9_IDLE_PACING %s", want_idle ? "10fps" : "30fps");
+    app_log("GATE9_PACING min_frame_ms=%d phase=%s", target_ms,
+            state->browser_load_in_progress ? "loading" :
+            (target_ms == 100 ? "idle" : "active"));
 }
 
 /* b60: mid-session GL failure storms escalate to watchdog resets. On a
