@@ -68,8 +68,10 @@ echo "Relinked: $(ls -l "${lib}")"
 if grep -ac 'BB10BROWSER_QNX_MEMORY_FOOTPRINT_V1' "${lib}" >/dev/null 2>&1; then
   echo "Marker present in relinked library."
 fi
-# Guard: a dep without SONAME gets linked by absolute container path and the
-# device dlopen then fails with a bare "Library cannot be found" (b43 libz).
+# A dep without SONAME gets linked by absolute container path and the device
+# dlopen then fails with a bare "Library cannot be found" (b43 libz). This
+# recurs on EVERY relink; fix it in place, then verify.
+python3 /host-project/tools/wpe/fix-libz-needed.py "${lib}"
 if readelf -d "${lib}" 2>/dev/null | grep NEEDED | grep -q '/workspace'; then
   echo "FATAL: relinked lib carries absolute /workspace NEEDED entries:" >&2
   readelf -d "${lib}" | grep NEEDED | grep '/workspace' >&2
