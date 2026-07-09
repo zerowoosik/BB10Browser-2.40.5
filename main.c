@@ -1032,6 +1032,7 @@ static const char *package_name_from_home(const char *home)
 static int g_render_scale_pct = 100;
 /* b62: DOM probe/dump is debug-only now; off unless dom-probe.txt=on. */
 static bool g_browser_dom_debug_enabled = false;
+static bool browser_text_is_true(const char *text);
 
 static void configure_wpe_child_environment(void)
 {
