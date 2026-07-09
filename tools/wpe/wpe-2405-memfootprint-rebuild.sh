@@ -50,6 +50,9 @@ WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-webkit-qnx-nor
 
 echo "Applying audit fixes (shed-storm removal etc.)..."
 WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-webkit-qnx-audit-fixes-patch.sh
+
+echo "Applying upload drain budget (1MB-per-finish)..."
+WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-webkit-qnx-upload-budget-patch.sh
 grep -q 'BB10BROWSER_QNX_MEMORY_FOOTPRINT_V1' \
   "${webkit_source}/Source/WTF/wtf/generic/MemoryFootprintGeneric.cpp"
 

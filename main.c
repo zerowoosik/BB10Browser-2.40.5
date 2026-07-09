@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b63"
+#define APP_VERSION "b64"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -1182,6 +1182,29 @@ static void configure_wpe_child_environment(void)
                 BROWSER_DEFAULT_VIEW_WIDTH * 100 / g_render_scale_pct,
                 BROWSER_DEFAULT_VIEW_HEIGHT * 100 / g_render_scale_pct);
     }
+    {
+        /* b64: upload drain budget for the child's tile-upload path. Every
+         * budget's worth of texture bands forces a glFinish so a first-paint
+         * burst can never queue unbounded in the 2012 driver (the death mode
+         * the DOM probe was accidentally preventing). upload-budget.txt:
+         * bytes, 0 disables, default 1MB. */
+        char ub_buf[24];
+        const char *ub_source = NULL;
+        static char ub_env[24];
+        long long ub_bytes = 1024 * 1024;
+
+        if (read_config_text(LOG_DIR "/upload-budget.txt", "data/upload-budget.txt",
+                    ub_buf, sizeof(ub_buf), &ub_source)) {
+            char *end = NULL;
+            long long parsed = strtoll(ub_buf, &end, 10);
+            if (end != ub_buf && parsed >= 0 && parsed <= (64LL << 20))
+                ub_bytes = parsed;
+        }
+        snprintf(ub_env, sizeof(ub_env), "%lld", ub_bytes);
+        setenv("BB10_WPE_UPLOAD_FINISH_BYTES", ub_env, 1);
+        app_log("GATE9_UPLOAD_BUDGET bytes=%lld source=%s", ub_bytes,
+                ub_source ? ub_source : "default");
+    }
     snprintf(wpe_window_group, sizeof(wpe_window_group), "%ld", (long)getpid());
     snprintf(wpe_web_x, sizeof(wpe_web_x), "%d", 0);
     snprintf(wpe_web_y, sizeof(wpe_web_y), "%d", BROWSER_TOOLBAR_HEIGHT);
@@ -1928,19 +1951,8 @@ static void browser_load_url(app_state_t *state, const char *input)
     state->browser_load_committed = false;
     state->browser_dom_probes = 0;
     state->browser_last_dom_probe_ms = 0;
-    /* b63: drop to 5fps BEFORE the load begins so the first-paint tile storm
-     * is throttled from the very first frame (write the pacing file now, not
-     * on the next tick). */
-    {
-        FILE *dyn = fopen(LOG_DIR "/min-frame-dynamic.txt", "w");
-        if (dyn) {
-            fprintf(dyn, "200\n");
-            fclose(dyn);
-        }
-        state->browser_pacing_ms = 200;
-    }
     set_browser_status(state, "Loading %s", normalized);
-    app_log("GATE5_LOAD_URL url=%s load_count=%u pacing=5fps", normalized, state->browser_loads);
+    app_log("GATE5_LOAD_URL url=%s load_count=%u", normalized, state->browser_loads);
     g_webkit_web_view_load_uri_fn(g_webkit_view, normalized);
 }
 
@@ -3097,7 +3109,10 @@ static void browser_update_idle_pacing(app_state_t *state)
     }
 
     if (state->browser_load_in_progress) {
-        target_ms = 200; /* first-paint storm: 5fps ceiling */
+        /* b64: back to 30fps during load — the b63 5fps ceiling was the
+         * wrong medicine (the burst is inside one frame; frame spacing
+         * cannot split it). The lib's upload drain budget bounds it now. */
+        target_ms = 33;
     } else if (state->browser_last_load_finish_ms > 0 &&
             now_ms() - state->browser_last_load_finish_ms > 10000 &&
             (state->browser_last_touch_ms <= 0 ||
