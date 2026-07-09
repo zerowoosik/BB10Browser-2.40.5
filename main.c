@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b52"
+#define APP_VERSION "b53"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -345,6 +345,7 @@ typedef struct {
     bool browser_drain_policy_terminate;
     bool browser_drain_policy_suspend;
     long long browser_last_load_finish_ms;
+    unsigned browser_post_load_probes;
     bool browser_auto_recover;
     long long browser_recover_window_start_ms;
     int browser_recover_count;
@@ -2384,13 +2385,47 @@ static void browser_probe_dom(const char *reason)
             g_browser_dom_probe_reason);
 
     /* b52: alongside the diag, capture the full rendered DOM to a file
-     * (load-finished and later probes only, so the page had time to build). */
-    if (strcmp(reason, "load-finished") == 0 || strncmp(reason, "progress-3", 10) == 0) {
+     * (load-finished and later probes only, so the page had time to build).
+     * b53: also on the post-load probes, so hydration progress is visible
+     * (naver's load-finished DOM is skeleton-only, 201 chars of body text;
+     * the feed fills in afterwards - or doesn't, which is the question). */
+    if (strcmp(reason, "load-finished") == 0 ||
+            strncmp(reason, "progress-3", 10) == 0 ||
+            strncmp(reason, "post-load", 9) == 0) {
         g_webkit_web_view_run_javascript_fn(g_webkit_view,
                 "document.documentElement?document.documentElement.outerHTML:''",
                 NULL,
                 browser_dom_dump_finished_cb,
                 NULL);
+    }
+}
+
+/* b53: probe (and dump) the DOM again after the load settles, to measure
+ * whether naver's lazy hydration actually runs on this engine. */
+static void browser_probe_dom_post_load(app_state_t *state)
+{
+    long long now;
+    long long since_finish;
+
+    if (!state || !state->browser_ready ||
+            state->browser_load_in_progress ||
+            state->browser_last_load_finish_ms <= 0 ||
+            state->browser_post_load_probes >= 3) {
+        return;
+    }
+
+    now = now_ms();
+    since_finish = now - state->browser_last_load_finish_ms;
+    if (since_finish < (state->browser_post_load_probes + 1) * 45000) {
+        return;
+    }
+
+    state->browser_post_load_probes++;
+    {
+        char reason[48];
+        snprintf(reason, sizeof(reason), "post-load-%ds",
+                (int)(since_finish / 1000));
+        browser_probe_dom(reason);
     }
 }
 
@@ -2510,6 +2545,7 @@ static void webkit_load_changed_cb(void *web_view, int load_event, void *user_da
         } else if (load_event == 3) {
             g_state.browser_load_in_progress = false;
             g_state.browser_last_load_finish_ms = now_ms();
+            g_state.browser_post_load_probes = 0;
             g_state.browser_load_timed_out = false;
             g_state.browser_load_committed = true;
             set_browser_status(&g_state, "Loaded %s",
@@ -4922,6 +4958,7 @@ int main(int argc, char *argv[])
         browser_refresh_title(&g_state);
         browser_log_loading_heartbeat(&g_state);
         browser_probe_dom_progress(&g_state);
+        browser_probe_dom_post_load(&g_state);
         browser_check_load_timeout(&g_state);
         browser_check_memory_guard(&g_state);
         query_surface_size(&g_state);
