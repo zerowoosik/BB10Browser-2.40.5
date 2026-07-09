@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b56"
+#define APP_VERSION "b57"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -150,6 +150,7 @@ typedef void (*WebKitWebViewLoadHTMLFn)(void *view, const char *content, const c
 typedef void (*WebKitWebViewLoadURIFn)(void *view, const char *uri);
 typedef const char *(*WebKitWebViewGetTitleFn)(void *view);
 typedef void (*WebKitWebViewReloadFn)(void *view);
+typedef void (*WebKitWebViewSetZoomLevelFn)(void *view, double zoom_level);
 typedef void (*WebKitWebViewGoBackFn)(void *view);
 typedef void (*WebKitWebViewGoForwardFn)(void *view);
 typedef int (*WebKitWebViewCanGoBackFn)(void *view);
@@ -239,6 +240,14 @@ struct wpe_input_axis_event {
     uint32_t axis;
     int32_t value;
     uint32_t modifiers;
+};
+
+/* b57: precise 2D axis event — WebKit interprets these deltas as PIXELS
+ * instead of wheel lines (~40px per unit), so scrolling tracks the finger. */
+struct wpe_input_axis_2d_event {
+    struct wpe_input_axis_event base;
+    double x_axis;
+    double y_axis;
 };
 
 enum wpe_input_touch_event_type {
@@ -397,6 +406,7 @@ static WebKitWebViewLoadHTMLFn g_webkit_web_view_load_html_fn;
 static WebKitWebViewLoadURIFn g_webkit_web_view_load_uri_fn;
 static WebKitWebViewGetTitleFn g_webkit_web_view_get_title_fn;
 static WebKitWebViewReloadFn g_webkit_web_view_reload_fn;
+static WebKitWebViewSetZoomLevelFn g_webkit_web_view_set_zoom_level_fn;
 static WebKitWebViewGoBackFn g_webkit_web_view_go_back_fn;
 static WebKitWebViewGoForwardFn g_webkit_web_view_go_forward_fn;
 static WebKitWebViewCanGoBackFn g_webkit_web_view_can_go_back_fn;
@@ -2004,6 +2014,25 @@ static void browser_start_gate5(app_state_t *state)
     snprintf(state->browser_title, sizeof(state->browser_title), "Loading");
     browser_apply_profile(state, 0);
     browser_apply_mobile_user_agent();
+    /* b57: crisp zoom — render at native resolution, scale layout only.
+     * zoom-level.txt percent, default 150 (1.5x). 100 disables. */
+    if (g_webkit_view && g_webkit_web_view_set_zoom_level_fn) {
+        char zoom_buf[16];
+        const char *zoom_source = NULL;
+        int zoom_pct = 150;
+        if (read_config_text(LOG_DIR "/zoom-level.txt", "data/zoom-level.txt",
+                    zoom_buf, sizeof(zoom_buf), &zoom_source)) {
+            char *zend = NULL;
+            long zparsed = strtol(zoom_buf, &zend, 10);
+            if (zend != zoom_buf && zparsed >= 50 && zparsed <= 300) {
+                zoom_pct = (int)zparsed;
+            }
+        }
+        if (zoom_pct != 100) {
+            g_webkit_web_view_set_zoom_level_fn(g_webkit_view, (double)zoom_pct / 100.0);
+        }
+        app_log("GATE5_ZOOM_LEVEL pct=%d", zoom_pct);
+    }
     set_browser_status(state, "Ready");
     app_log("GATE5_READY url=%s profile=%dx%d cache_model=web-browser-compat-or-default",
             state->browser_committed_url,
@@ -3327,6 +3356,9 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_reload_fn,
             WebKitWebViewReloadFn,
             "webkit_web_view_reload");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_set_zoom_level_fn,
+            WebKitWebViewSetZoomLevelFn,
+            "webkit_web_view_set_zoom_level");
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_go_back_fn,
             WebKitWebViewGoBackFn,
             "webkit_web_view_go_back");
@@ -4319,7 +4351,7 @@ static int browser_scroll_scale_percent(void)
         return cached;
     }
 
-    cached = 35;
+    cached = 100; /* b57: pixel-exact deltas — 100 = finger-1:1 */
     if (read_config_text(LOG_DIR "/scroll-scale.txt", "data/scroll-scale.txt",
                 buffer, sizeof(buffer), &source_path)) {
         char *end = NULL;
@@ -4384,34 +4416,27 @@ static void browser_dispatch_click(int web_x, int web_y, uint32_t event_time)
 static void browser_dispatch_scroll(int web_x, int web_y, int delta_x, int delta_y,
         uint32_t event_time)
 {
-    struct wpe_input_axis_event axis_event;
+    struct wpe_input_axis_2d_event axis_event;
     int direction = browser_scroll_direction();
     int scale = browser_scroll_scale_percent();
-    int scaled_y = (delta_y * scale) / 100;
-    int scaled_x = (delta_x * scale) / 100;
+    double scaled_y = (double)(delta_y * scale) / 100.0;
+    double scaled_x = (double)(delta_x * scale) / 100.0;
 
-    /* keep at least one unit of motion so slow drags still scroll */
-    if (delta_y != 0 && scaled_y == 0)
-        scaled_y = delta_y > 0 ? 1 : -1;
-    if (delta_x != 0 && scaled_x == 0)
-        scaled_x = delta_x > 0 ? 1 : -1;
+    if (scaled_x == 0.0 && scaled_y == 0.0) {
+        return;
+    }
 
+    /* b57: 2D smooth axis event — deltas are PIXELS, so the page moves
+     * exactly as far as the finger did (scroll-scale.txt=100 is 1:1). */
     memset(&axis_event, 0, sizeof(axis_event));
-    axis_event.type = WPE_INPUT_AXIS_EVENT_TYPE_MOTION_SMOOTH;
-    axis_event.time = event_time;
-    axis_event.x = web_x;
-    axis_event.y = web_y;
-
-    if (scaled_y != 0) {
-        axis_event.axis = 0;
-        axis_event.value = direction * scaled_y;
-        g_wpe_view_backend_dispatch_axis_event_fn(g_wpe_view_backend, &axis_event);
-    }
-    if (scaled_x != 0) {
-        axis_event.axis = 1;
-        axis_event.value = direction * scaled_x;
-        g_wpe_view_backend_dispatch_axis_event_fn(g_wpe_view_backend, &axis_event);
-    }
+    axis_event.base.type = (enum wpe_input_axis_event_type)
+            (WPE_INPUT_AXIS_EVENT_TYPE_MASK_2D | WPE_INPUT_AXIS_EVENT_TYPE_MOTION_SMOOTH);
+    axis_event.base.time = event_time;
+    axis_event.base.x = web_x;
+    axis_event.base.y = web_y;
+    axis_event.x_axis = direction * scaled_x;
+    axis_event.y_axis = direction * scaled_y;
+    g_wpe_view_backend_dispatch_axis_event_fn(g_wpe_view_backend, &axis_event.base);
 }
 
 static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_type,
@@ -4934,11 +4959,24 @@ int main(int argc, char *argv[])
             memset(&fl, 0, sizeof(fl));
             fl.l_type = F_WRLCK;
             fl.l_whence = SEEK_SET;
-            if (fcntl(lock_fd, F_SETLK, &fl) != 0) {
-                app_log("GATE0_SECOND_INSTANCE lock held (errno=%d) - exiting before any GL",
-                        errno);
-                close_app_logs();
-                return EXIT_SUCCESS;
+            {
+                /* b57: a close-then-reopen races the dying instance for the
+                 * lock; wait up to 3s before concluding another instance is
+                 * genuinely alive. */
+                int lock_tries = 0;
+                while (fcntl(lock_fd, F_SETLK, &fl) != 0 && lock_tries < 30) {
+                    lock_tries++;
+                    usleep(100000);
+                }
+                if (lock_tries >= 30) {
+                    app_log("GATE0_SECOND_INSTANCE lock held after 3s (errno=%d) - exiting before any GL",
+                            errno);
+                    close_app_logs();
+                    return EXIT_SUCCESS;
+                }
+                if (lock_tries > 0) {
+                    app_log("GATE0_INSTANCE_LOCK acquired after %d retries", lock_tries);
+                }
             }
             /* keep lock_fd open for the process lifetime */
             app_log("GATE0_INSTANCE_LOCK acquired fd=%d", lock_fd);
