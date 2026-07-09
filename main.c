@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b61"
+#define APP_VERSION "b62"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -1029,6 +1029,8 @@ static const char *package_name_from_home(const char *home)
  * and less GPU pixel load in one knob. render-downscale.txt accepts a legacy
  * factor (1-4) or a percent (100-400). */
 static int g_render_scale_pct = 100;
+/* b62: DOM probe/dump is debug-only now; off unless dom-probe.txt=on. */
+static bool g_browser_dom_debug_enabled = false;
 
 static void configure_wpe_child_environment(void)
 {
@@ -2054,6 +2056,7 @@ static void browser_start_gate5(app_state_t *state)
         }
         app_log("GATE5_ZOOM_LEVEL pct=%d", zoom_pct);
     }
+    g_browser_dom_debug_enabled = browser_remote_dom_probe_enabled();
     set_browser_status(state, "Ready");
     app_log("GATE5_READY url=%s profile=%dx%d cache_model=web-browser-compat-or-default",
             state->browser_committed_url,
@@ -5238,29 +5241,16 @@ int main(int argc, char *argv[])
         pump_glib_main_context("main-loop", 2);
         browser_refresh_title(&g_state);
         browser_log_loading_heartbeat(&g_state);
-        browser_probe_dom_progress(&g_state);
-        browser_probe_dom_post_load(&g_state);
-        /* b58: one forced full repaint shortly after load settles — heals
-         * first-paint tiles whose uploads failed (no damage = no retry). */
-        if (g_state.browser_repaint_nudge_pending &&
-                g_state.browser_last_load_finish_ms > 0 &&
-                now_ms() - g_state.browser_last_load_finish_ms >= 2000 &&
-                g_webkit_view && g_webkit_web_view_set_zoom_level_fn) {
-            char zoom_buf2[16];
-            const char *zoom_src2 = NULL;
-            int zoom_pct2 = 150;
-            if (read_config_text(LOG_DIR "/zoom-level.txt", "data/zoom-level.txt",
-                        zoom_buf2, sizeof(zoom_buf2), &zoom_src2)) {
-                char *zend2 = NULL;
-                long zp2 = strtol(zoom_buf2, &zend2, 10);
-                if (zend2 != zoom_buf2 && zp2 >= 50 && zp2 <= 300)
-                    zoom_pct2 = (int)zp2;
-            }
-            g_state.browser_repaint_nudge_pending = false;
-            g_webkit_web_view_set_zoom_level_fn(g_webkit_view, (double)zoom_pct2 / 100.0 + 0.001);
-            g_webkit_web_view_set_zoom_level_fn(g_webkit_view, (double)zoom_pct2 / 100.0);
-            app_log("GATE9_REPAINT_NUDGE zoom_pct=%d", zoom_pct2);
+        /* b62: the DOM probe/dump machinery serialized the whole page
+         * (300KB+ outerHTML) via JS repeatedly — a heavy periodic CPU/heap
+         * spike that both slowed the page and is a prime suspect for the
+         * healthy-page kernel panic. It was debug instrumentation; gate it
+         * entirely behind dom-probe.txt so a normal session never runs it. */
+        if (g_browser_dom_debug_enabled) {
+            browser_probe_dom_progress(&g_state);
+            browser_probe_dom_post_load(&g_state);
         }
+        g_state.browser_repaint_nudge_pending = false;
         browser_check_load_timeout(&g_state);
         browser_check_poisoned_session(&g_state);
         browser_check_storm(&g_state);
