@@ -646,7 +646,11 @@ EOF
   done
 } > "${bundle_root}/manifest.txt"
 
-if grep -R '/workspace/' "${bundle_root}/manifest.txt"; then
+# Skip the manifest's own header line ("Bundle: /workspace/...") — only
+# dependency entries (NEEDED/RPATH/RUNPATH/SONAME) may not reference the
+# container tree.
+if grep '/workspace/' "${bundle_root}/manifest.txt" | grep -v '^Bundle:' | grep -q .; then
+  grep '/workspace/' "${bundle_root}/manifest.txt" | grep -v '^Bundle:' >&2
   echo "Bundle still contains an absolute /workspace dependency" >&2
   exit 40
 fi
