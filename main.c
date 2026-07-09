@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b49"
+#define APP_VERSION "b50"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -1157,6 +1157,22 @@ static void configure_wpe_child_environment(void)
         }
         setenv("BB10_WPE_MIN_FRAME_MS", min_frame_ms, 1);
         app_log("GATE9_FRAME_CAP min_frame_ms=%s", min_frame_ms);
+    }
+    /* b50: GPU completion fence (glFinish before frame-complete ack). The
+     * driver hang is queue-depth sensitive; this keeps at most one frame in
+     * flight so throughput scales with real GPU speed. gpu-fence.txt=0 off. */
+    {
+        char fence_buf[16];
+        const char *fence_source = NULL;
+        const char *fence = "1";
+
+        if (read_config_text(LOG_DIR "/gpu-fence.txt", "data/gpu-fence.txt",
+                    fence_buf, sizeof(fence_buf), &fence_source)) {
+            if (fence_buf[0] == '0')
+                fence = "0";
+        }
+        setenv("BB10_WPE_GPU_FENCE", fence, 1);
+        app_log("GATE9_GPU_FENCE enabled=%s", fence);
     }
     /* GPU live-texture budget for the WebKit backpressure patch: over this,
      * prefetch tiles wait and pooled textures are shed until memory frees. */

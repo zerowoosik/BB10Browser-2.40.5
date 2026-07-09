@@ -571,6 +571,29 @@ static void bb10_renderer_target_egl_frame_rendered(void* data)
     if (!target || !target->target)
         return;
 
+    /* b50: completion-based backpressure. The 2012 driver's hang is
+     * queue-depth sensitive — every removal of an accidental sync (frame
+     * pacing, per-band upload checks) produced load-burst watchdog resets.
+     * Force the compositor to wait until the GPU has fully executed this
+     * frame before acking frame-complete, so at most one frame is ever in
+     * flight. Rate then scales with real GPU speed instead of a timer.
+     * BB10_WPE_GPU_FENCE=0 (gpu-fence.txt) disables. */
+    {
+        static int bb10_fence_enabled = -1;
+        static void (*bb10_gl_finish)(void);
+        if (bb10_fence_enabled < 0) {
+            bb10_fence_enabled = bb10_env_int("BB10_WPE_GPU_FENCE", 1) ? 1 : 0;
+            if (bb10_fence_enabled) {
+                bb10_gl_finish = (void (*)(void))(uintptr_t)dlsym(RTLD_DEFAULT, "glFinish");
+                bb10_log("gpu-fence: enabled glFinish=%p", (void*)(uintptr_t)bb10_gl_finish);
+            } else {
+                bb10_log("gpu-fence: disabled by env");
+            }
+        }
+        if (bb10_fence_enabled && bb10_gl_finish)
+            bb10_gl_finish();
+    }
+
     clock_gettime(CLOCK_MONOTONIC, &now);
 
     if (!target->have_first_frame) {

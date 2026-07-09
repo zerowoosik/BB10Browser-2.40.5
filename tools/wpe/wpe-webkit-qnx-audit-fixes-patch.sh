@@ -285,4 +285,49 @@ else
   echo "Fix7 already applied."
 fi
 
+# --- Fix 5b (b50): the per-band glGetError was load-bearing flow control.
+# Removing it (Fix5) made first-paint tile bursts submit unsynchronized and
+# the driver's command queue overran: b48/b49 watchdog-reset at load+5s at
+# the exact moment b44/b45 (which had the per-band sync) survived. Restore a
+# per-band check, now with early-exit on error.
+if ! grep -q 'BB10BROWSER_AUDIT_FIX5B' "${texgl}"; then
+python3 - "${texgl}" <<'PY'
+import sys
+path = sys.argv[1]
+with open(path, 'r', encoding='utf-8') as f:
+    text = f.read()
+old = """                glTexSubImage2D(GL_TEXTURE_2D, 0, targetRect.x(), targetRect.y() + chunkY,
+                    targetRect.width(), rows, m_format, m_type,
+                    m_contextAttributes.supportsUnpackSubimage ? data : chunkData);
+                chunkY += rows;
+                rowsLeft -= rows;
+"""
+new = """                glTexSubImage2D(GL_TEXTURE_2D, 0, targetRect.x(), targetRect.y() + chunkY,
+                    targetRect.width(), rows, m_format, m_type,
+                    m_contextAttributes.supportsUnpackSubimage ? data : chunkData);
+                {
+                    // BB10BROWSER_AUDIT_FIX5B: this per-band sync is what keeps
+                    // first-paint bursts from overrunning the 2012 driver's
+                    // command queue (b48/b49 watchdog resets at load+5s).
+                    unsigned bandError = glGetError();
+                    if (bandError != 0) {
+                        bb10LastOomMs = bb10NowMs;
+                        bb10LogTextureEvent("upload-fail", targetRect.width(), rows, bandError);
+                        break;
+                    }
+                }
+                chunkY += rows;
+                rowsLeft -= rows;
+"""
+if old not in text:
+    raise SystemExit("Fix5 loop body not found for Fix5b")
+text = text.replace(old, new, 1)
+with open(path, 'w', encoding='utf-8') as f:
+    f.write(text)
+print("Fix5b: per-band sync restored with early exit.")
+PY
+else
+  echo "Fix5b already applied."
+fi
+
 echo "AUDIT_FIXES_OK"
