@@ -53,8 +53,11 @@ else
   echo "Unpack-subimage patch already applied."
 fi
 
-# fflush for the texGL instrumentation (idempotent; instrumentation must exist)
+# fflush for the texGL instrumentation (idempotent; instrumentation must exist).
+# AUDIT_FIX6 gates the fflush to error paths and removes this step's anchor;
+# skip when that fix is present.
 if grep -q 'BB10BROWSER_TEXGL_INSTRUMENT_V1' "${texgl}" &&
+    ! grep -q 'BB10BROWSER_AUDIT_FIX6' "${texgl}" &&
     ! grep -q 'fflush(stderr); // survive' "${texgl}"; then
   python3 - "${texgl}" <<'PY'
 import sys
