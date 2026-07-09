@@ -584,7 +584,15 @@ static void bb10_renderer_target_egl_frame_rendered(void* data)
         if (bb10_fence_enabled < 0) {
             bb10_fence_enabled = bb10_env_int("BB10_WPE_GPU_FENCE", 1) ? 1 : 0;
             if (bb10_fence_enabled) {
+                /* b51: RTLD_DEFAULT missed glFinish (WebKit reaches GL via
+                 * the epoxy dispatcher, not global symbols). Open the driver
+                 * library directly, same as the backend does at init. */
                 bb10_gl_finish = (void (*)(void))(uintptr_t)dlsym(RTLD_DEFAULT, "glFinish");
+                if (!bb10_gl_finish) {
+                    void* gles = dlopen("libGLESv2.so.1", RTLD_NOW | RTLD_GLOBAL);
+                    if (gles)
+                        bb10_gl_finish = (void (*)(void))(uintptr_t)dlsym(gles, "glFinish");
+                }
                 bb10_log("gpu-fence: enabled glFinish=%p", (void*)(uintptr_t)bb10_gl_finish);
             } else {
                 bb10_log("gpu-fence: disabled by env");
