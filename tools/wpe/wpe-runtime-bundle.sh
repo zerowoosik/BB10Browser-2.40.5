@@ -274,6 +274,16 @@ static void set_env_value(const char *name, const char *value)
         fprintf(stderr, "wpe-wrapper: setenv %s failed: %s\n", name, strerror(errno));
 }
 
+/* b67: default only - do NOT override what the app configured. The old
+ * unconditional JSC_useJIT=false here silently defeated every JIT setting
+ * since b56 (the web process ran pure interpreter while the app logged
+ * baseline=1). Safe default stays false when nothing is inherited. */
+static void set_env_default(const char *name, const char *value)
+{
+    if (setenv(name, value, 0) != 0)
+        fprintf(stderr, "wpe-wrapper: setenv %s failed: %s\n", name, strerror(errno));
+}
+
 static void mkdir_if_needed(const char *path)
 {
     if (mkdir(path, 0777) != 0 && errno != EEXIST)
@@ -402,14 +412,14 @@ int main(int argc, char **argv)
     prepend_preload(native_dir);
     set_env_value("WEBKIT_EXEC_PATH", dir);
     set_env_value("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1");
-    set_env_value("JSC_useJIT", "false");
-    set_env_value("JSC_useBaselineJIT", "false");
-    set_env_value("JSC_useDFGJIT", "false");
-    set_env_value("JSC_useFTLJIT", "false");
-    set_env_value("JSC_useOMGJIT", "false");
-    set_env_value("JSC_useRegExpJIT", "false");
-    set_env_value("JSC_useConcurrentJIT", "false");
-    set_env_value("JSC_useWebAssembly", "false");
+    set_env_default("JSC_useJIT", "false");
+    set_env_default("JSC_useBaselineJIT", "false");
+    set_env_default("JSC_useDFGJIT", "false");
+    set_env_default("JSC_useFTLJIT", "false");
+    set_env_default("JSC_useOMGJIT", "false");
+    set_env_default("JSC_useRegExpJIT", "false");
+    set_env_default("JSC_useConcurrentJIT", "false");
+    set_env_default("JSC_useWebAssembly", "false");
     set_env_value("LANG", "en_US.UTF-8");
     set_env_value("LC_ALL", "en_US.UTF-8");
     set_env_value("LC_CTYPE", "en_US.UTF-8");
