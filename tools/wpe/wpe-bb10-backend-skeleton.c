@@ -579,11 +579,20 @@ static void bb10_renderer_target_egl_frame_rendered(void* data)
      * flight. Rate then scales with real GPU speed instead of a timer.
      * BB10_WPE_GPU_FENCE=0 (gpu-fence.txt) disables. */
     {
-        static int bb10_fence_enabled = -1;
+        /* b54: BB10_WPE_GPU_FENCE is now an interval — 0 off, 1 every frame
+         * (hard backpressure, lowest throughput), N every Nth frame. Lets
+         * gpu-fence.txt trade paint throughput against queue depth without
+         * a rebuild. */
+        static int bb10_fence_interval = -1;
+        static unsigned bb10_fence_counter;
         static void (*bb10_gl_finish)(void);
-        if (bb10_fence_enabled < 0) {
-            bb10_fence_enabled = bb10_env_int("BB10_WPE_GPU_FENCE", 1) ? 1 : 0;
-            if (bb10_fence_enabled) {
+        if (bb10_fence_interval < 0) {
+            bb10_fence_interval = bb10_env_int("BB10_WPE_GPU_FENCE", 1);
+            if (bb10_fence_interval < 0)
+                bb10_fence_interval = 0;
+            if (bb10_fence_interval > 16)
+                bb10_fence_interval = 16;
+            if (bb10_fence_interval) {
                 /* b51: RTLD_DEFAULT missed glFinish (WebKit reaches GL via
                  * the epoxy dispatcher, not global symbols). Open the driver
                  * library directly, same as the backend does at init. */
@@ -593,12 +602,14 @@ static void bb10_renderer_target_egl_frame_rendered(void* data)
                     if (gles)
                         bb10_gl_finish = (void (*)(void))(uintptr_t)dlsym(gles, "glFinish");
                 }
-                bb10_log("gpu-fence: enabled glFinish=%p", (void*)(uintptr_t)bb10_gl_finish);
+                bb10_log("gpu-fence: interval=%d glFinish=%p",
+                        bb10_fence_interval, (void*)(uintptr_t)bb10_gl_finish);
             } else {
                 bb10_log("gpu-fence: disabled by env");
             }
         }
-        if (bb10_fence_enabled && bb10_gl_finish)
+        if (bb10_fence_interval && bb10_gl_finish &&
+                (++bb10_fence_counter % (unsigned)bb10_fence_interval) == 0)
             bb10_gl_finish();
     }
 

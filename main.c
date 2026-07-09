@@ -36,7 +36,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b53"
+#define APP_VERSION "b54"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -4964,6 +4964,33 @@ int main(int argc, char *argv[])
         query_surface_size(&g_state);
         render_status(&g_state);
         g_state.frames++;
+    }
+
+    /* b54: graceful engine teardown. Exiting while the WebProcess still owns
+     * a live GL context is what poisons the driver for the NEXT session (the
+     * corrupted-screen-after-multitask-close symptom). Drop our WebKit refs
+     * and pump the loop so the WebProcess tears its context down and exits
+     * before the app dies. */
+    if (g_state.browser_ready && g_webkit_view && g_gobject_handle) {
+        void (*unref_fn)(void *) =
+                (void (*)(void *))(uintptr_t)dlsym(g_gobject_handle, "g_object_unref");
+        app_log("GATE9_GRACEFUL_TEARDOWN begin unref=%p", (void *)(uintptr_t)unref_fn);
+        if (unref_fn) {
+            unref_fn(g_webkit_view);
+            g_webkit_view = NULL;
+            if (g_webkit_context) {
+                unref_fn(g_webkit_context);
+                g_webkit_context = NULL;
+            }
+            {
+                long long teardown_start = now_ms();
+                while (now_ms() - teardown_start < 1500) {
+                    pump_glib_main_context("teardown", 4);
+                    usleep(50000);
+                }
+            }
+        }
+        app_log("GATE9_GRACEFUL_TEARDOWN done");
     }
 
     shutdown_native_shell();
