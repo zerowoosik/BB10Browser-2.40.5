@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b80"
+#define APP_VERSION "b81"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -1154,6 +1154,24 @@ static const char *package_name_from_home(const char *home)
 static int g_render_scale_pct = 100;
 /* b62: DOM probe/dump is debug-only now; off unless dom-probe.txt=on. */
 static bool g_browser_dom_debug_enabled = false;
+/* b81: ephemeral web context - WebKit writes nothing to disk (no HTTP
+ * cache, no cookie/localStorage SQLite). The vm_pageio kernel race fires
+ * during the load window on BOTH units even after b77-b80 removed every
+ * other writer; the NetworkProcess cache/cookie fsync traffic during those
+ * first seconds is the last big app-side flash writer. ephemeral.txt=on
+ * enables; logins do not persist across sessions while on. */
+typedef void *(*WebKitWebsiteDataManagerNewEphemeralFn)(void);
+static WebKitWebsiteDataManagerNewEphemeralFn g_webkit_website_data_manager_new_ephemeral_fn;
+static bool browser_ephemeral_enabled(void)
+{
+    char buf[8];
+    const char *src = NULL;
+
+    if (read_config_text(LOG_DIR "/ephemeral.txt", "data/ephemeral.txt",
+                buf, sizeof(buf), &src))
+        return browser_text_is_true(buf);
+    return false;
+}
 /* b76: production startup skips the standalone diagnostics that duplicate
  * work done by the real WebView. startup-smoke.txt=on restores them. */
 static bool g_startup_smoke_enabled = false;
@@ -4035,6 +4053,13 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     LOAD_LOCAL_WEBKIT_SYMBOL(webkit_web_context_new_fn,
             WebKitWebContextNewFn,
             "webkit_web_context_new");
+    if (resolve_jsc_symbol(webkit_handle, "webkit_website_data_manager_new_ephemeral",
+                (void **)&g_webkit_website_data_manager_new_ephemeral_fn, error, sizeof(error))) {
+        app_log("webkit symbol ok webkit_website_data_manager_new_ephemeral=%p",
+                (void *)g_webkit_website_data_manager_new_ephemeral_fn);
+    } else {
+        app_log("webkit optional symbol missing %s", error);
+    }
     if (resolve_jsc_symbol(webkit_handle, "webkit_web_context_new_ephemeral",
                 (void **)&webkit_web_context_new_ephemeral_fn, error, sizeof(error))) {
         app_log("webkit symbol ok webkit_web_context_new_ephemeral=%p",
@@ -4298,8 +4323,23 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
                     mps_set_poll_fn(pressure_settings, 30.0);
                     poll_set = 1;
                 }
-                g_webkit_context = gobject_new_fn(context_get_type_fn(),
-                        "memory-pressure-settings", pressure_settings, NULL);
+                {
+                    void *ephemeral_dm = NULL;
+                    if (browser_ephemeral_enabled() &&
+                            g_webkit_website_data_manager_new_ephemeral_fn)
+                        ephemeral_dm = g_webkit_website_data_manager_new_ephemeral_fn();
+                    if (ephemeral_dm) {
+                        g_webkit_context = gobject_new_fn(context_get_type_fn(),
+                                "memory-pressure-settings", pressure_settings,
+                                "website-data-manager", ephemeral_dm, NULL);
+                        app_log("GATE5_EPHEMERAL on (no disk cache/cookies/storage)");
+                    } else {
+                        g_webkit_context = gobject_new_fn(context_get_type_fn(),
+                                "memory-pressure-settings", pressure_settings, NULL);
+                        if (browser_ephemeral_enabled())
+                            app_log("GATE5_EPHEMERAL unavailable (symbol missing)");
+                    }
+                }
                 app_log("GATE7_MEMPRESSURE_CONTEXT limit_mb=%d kill_disabled=%d poll_30s=%d context=%p",
                         limit_mb, kill_disabled, poll_set,
                         g_webkit_context);
@@ -4308,6 +4348,12 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
             }
         } else {
             app_log("GATE7_MEMPRESSURE_UNAVAILABLE reason=%s", error);
+        }
+    }
+    if (!g_webkit_context) {
+        if (browser_ephemeral_enabled() && webkit_web_context_new_ephemeral_fn) {
+            g_webkit_context = webkit_web_context_new_ephemeral_fn();
+            app_log("GATE5_EPHEMERAL on (fallback ctor)");
         }
     }
     if (!g_webkit_context) {
