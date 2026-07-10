@@ -67,6 +67,12 @@
 #define SHARED_CA_CERT_FILE LOG_DIR "/cacert.pem"
 #define SANDBOX_LOG_DIR "data/logs"
 #define SANDBOX_DEBUG_LOG_FILE SANDBOX_LOG_DIR "/debug.log"
+
+/* b78: where child (WebProcess/NetworkProcess) stdio logs live. Default RAM
+ * (/dev/shmem) - flash-backed child logs kept feeding the devb-sdmmc
+ * vm_pageio kernel bug even after b77 fixed the app-side storm.
+ * child-log-dir.txt: "flash" restores data/logs, any other value = dir. */
+static char g_child_log_dir[128] = "/dev/shmem";
 #define CWD_LOG_DIR "logs"
 #define CWD_DEBUG_LOG_FILE CWD_LOG_DIR "/debug.log"
 #define BROWSER_DEFAULT_URL "https://m.naver.com/"
@@ -1085,11 +1091,6 @@ static const char *package_name_from_home(const char *home)
 static int g_render_scale_pct = 100;
 /* b62: DOM probe/dump is debug-only now; off unless dom-probe.txt=on. */
 static bool g_browser_dom_debug_enabled = false;
-/* b78: where child (WebProcess/NetworkProcess) stdio logs live. Default RAM
- * (/dev/shmem) - flash-backed child logs kept feeding the devb-sdmmc
- * vm_pageio kernel bug even after b77 fixed the app-side storm.
- * child-log-dir.txt: "flash" restores data/logs, any other value = dir. */
-static char g_child_log_dir[128] = "/dev/shmem";
 /* b76: production startup skips the standalone diagnostics that duplicate
  * work done by the real WebView. startup-smoke.txt=on restores them. */
 static bool g_startup_smoke_enabled = false;
@@ -1298,6 +1299,8 @@ static void configure_wpe_child_environment(void)
         }
         snprintf(ub_env, sizeof(ub_env), "%lld", ub_bytes);
         setenv("BB10_WPE_UPLOAD_FINISH_BYTES", ub_env, 1);
+        app_log("GATE9_UPLOAD_BUDGET bytes=%lld source=%s", ub_bytes,
+                ub_source ? ub_source : "default");
     }
     {
         /* b78: child stdio log destination (vm_pageio mitigation). */
@@ -1317,8 +1320,6 @@ static void configure_wpe_child_environment(void)
             unsetenv("BB10_WPE_CHILD_LOG_DIR");
         app_log("GATE8_CHILD_LOG_DIR dir=%s source=%s", g_child_log_dir,
                 cl_source ? cl_source : "default");
-        app_log("GATE9_UPLOAD_BUDGET bytes=%lld source=%s", ub_bytes,
-                ub_source ? ub_source : "default");
     }
     {
         /* b76: discard only queued tile updates that a newer update fully
