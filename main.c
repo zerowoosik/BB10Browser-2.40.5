@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b73"
+#define APP_VERSION "b74"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -1034,7 +1034,10 @@ static const char *package_name_from_home(const char *home)
 static int g_render_scale_pct = 100;
 /* b62: DOM probe/dump is debug-only now; off unless dom-probe.txt=on. */
 static bool g_browser_dom_debug_enabled = false;
+/* b74: zoom applied at gate5, kept for forced-repaint nudges. */
+static int g_browser_zoom_pct = 150;
 static bool browser_text_is_true(const char *text);
+static void browser_force_repaint(const char *reason);
 
 static void configure_wpe_child_environment(void)
 {
@@ -2137,6 +2140,7 @@ static void browser_start_gate5(app_state_t *state)
         if (zoom_pct != 100) {
             g_webkit_web_view_set_zoom_level_fn(g_webkit_view, (double)zoom_pct / 100.0);
         }
+        g_browser_zoom_pct = zoom_pct;
         app_log("GATE5_ZOOM_LEVEL pct=%d", zoom_pct);
     }
     g_browser_dom_debug_enabled = browser_remote_dom_probe_enabled();
@@ -2926,6 +2930,7 @@ static void browser_governor_resume_page(app_state_t *state, const char *reason)
     g_wpe_view_backend_add_activity_state_fn(g_wpe_view_backend,
             WPE_VIEW_ACTIVITY_STATE_VISIBLE);
     state->browser_page_suspended = false;
+    browser_force_repaint("governor-resume");
     set_browser_status(state, "Resumed");
     app_log("GATE9_GOVERNOR_RESUME reason=%s freemem_mb=%lld",
             reason, device_free_memory_mb());
@@ -3158,6 +3163,46 @@ static void browser_check_poisoned_session(app_state_t *state)
  * frame) so the first-paint tiles are spread out and can never flood, then
  * 30fps active, 10fps idle. Crispness (1.5x zoom) is untouched — this only
  * paces WHEN tiles go to the GPU, not how many pixels. */
+/* b74: force a full relayout+repaint. Pages coming back from the hidden
+ * activity state (deep idle, memory governor) show a stale frozen frame:
+ * WebKit dropped their tiles while hidden and repaints only on damage -
+ * the b58 lesson. A hair's-width zoom toggle damages everything. */
+/* b74: active frame interval from active-frame-ms.txt (16-100, default 33).
+ * berrybrowser runs the same phone at 60fps; with the real killers fixed
+ * (kernel trap, fence combo) the fps ceiling becomes an experiment knob
+ * instead of a rebuild. Re-read at most once per 5s. */
+static int browser_active_frame_ms(void)
+{
+    static int cached = 33;
+    static long long last_read_ms;
+
+    if (now_ms() - last_read_ms >= 5000) {
+        char buf[16];
+        const char *src = NULL;
+        last_read_ms = now_ms();
+        if (read_config_text(LOG_DIR "/active-frame-ms.txt",
+                    "data/active-frame-ms.txt", buf, sizeof(buf), &src)) {
+            char *end = NULL;
+            long parsed = strtol(buf, &end, 10);
+            if (end != buf && parsed >= 16 && parsed <= 100)
+                cached = (int)parsed;
+        }
+    }
+    return cached;
+}
+
+static void browser_force_repaint(const char *reason)
+{
+    if (!g_webkit_view || !g_webkit_web_view_set_zoom_level_fn) {
+        return;
+    }
+    g_webkit_web_view_set_zoom_level_fn(g_webkit_view,
+            (double)g_browser_zoom_pct / 100.0 + 0.001);
+    g_webkit_web_view_set_zoom_level_fn(g_webkit_view,
+            (double)g_browser_zoom_pct / 100.0);
+    app_log("GATE9_FORCE_REPAINT reason=%s zoom_pct=%d", reason, g_browser_zoom_pct);
+}
+
 static void browser_update_idle_pacing(app_state_t *state)
 {
     int target_ms;
@@ -3187,9 +3232,9 @@ static void browser_update_idle_pacing(app_state_t *state)
             now_ms() - state->browser_last_load_finish_ms > 10000 &&
             (state->browser_last_touch_ms <= 0 ||
              now_ms() - state->browser_last_touch_ms > 10000)) {
-        target_ms = 100; /* idle: 10fps */
+        target_ms = browser_active_frame_ms() * 3; /* idle */
     } else {
-        target_ms = 33;  /* active: 30fps */
+        target_ms = browser_active_frame_ms(); /* active */
     }
 
     if (target_ms == state->browser_pacing_ms) {
@@ -3216,6 +3261,7 @@ static void browser_update_idle_pacing(app_state_t *state)
             g_wpe_view_backend_add_activity_state_fn(g_wpe_view_backend,
                     WPE_VIEW_ACTIVITY_STATE_VISIBLE);
             app_log("GATE9_IDLE_SHOW page visible again");
+            browser_force_repaint("idle-show");
         }
     }
     state->browser_pacing_ms = target_ms;
