@@ -56,6 +56,9 @@ WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-webkit-qnx-upl
 
 echo "Applying alloc drain budget (V3)..."
 WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-webkit-qnx-alloc-budget-patch.sh
+
+echo "Applying QNX cacheFlush (JIT kernel-trap fix)..."
+WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-webkit-qnx-cacheflush-patch.sh
 grep -q 'BB10BROWSER_QNX_MEMORY_FOOTPRINT_V1' \
   "${webkit_source}/Source/WTF/wtf/generic/MemoryFootprintGeneric.cpp"
 
