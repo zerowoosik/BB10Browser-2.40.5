@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b69"
+#define APP_VERSION "b70"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -1127,9 +1127,30 @@ static void configure_wpe_child_environment(void)
         app_log("GATE8_JSC_JIT baseline=%d dfg=%d (jsc-jit.txt: off|on|dfg)",
                 jit_on ? 1 : 0, (jit_on && jit_dfg) ? 1 : 0);
     }
-    /* Keep JS enabled for real pages, but size JSC as a low-memory device so
-     * GC starts before Naver's bootstrap can starve the QNX kernel. */
-    setenv("JSC_forceRAMSize", "134217728", 1);
+    /* b70: JSC_forceRAMSize=128MB made the GC thrash through the whole
+     * hydration (naver's hydrated heap wants more than a "128MB machine"
+     * allows) - slowness the JIT tiers could not buy back. The phone has
+     * ~1GB free and the staged governor plus MemoryPressureHandler guard
+     * the real budget, so default to 384MB; jsc-ram.txt (MB, 64-1024)
+     * overrides. */
+    {
+        char ram_buf[16];
+        const char *ram_source = NULL;
+        static char ram_env[24];
+        long long ram_mb = 384;
+
+        if (read_config_text(LOG_DIR "/jsc-ram.txt", "data/jsc-ram.txt",
+                    ram_buf, sizeof(ram_buf), &ram_source)) {
+            char *end = NULL;
+            long parsed = strtol(ram_buf, &end, 10);
+            if (end != ram_buf && parsed >= 64 && parsed <= 1024)
+                ram_mb = parsed;
+        }
+        snprintf(ram_env, sizeof(ram_env), "%lld", ram_mb << 20);
+        setenv("JSC_forceRAMSize", ram_env, 1);
+        app_log("GATE8_JSC_RAM_CAP mb=%lld source=%s", ram_mb,
+                ram_source ? ram_source : "default");
+    }
     /* rlimit caps are a last-resort fuse only. AS/DATA stay disabled and
      * FREEMEM stays at the proven 850: QNX counts the WebProcess's large
      * startup VA reservations against these limits, so AS=1024 and
@@ -1169,8 +1190,7 @@ static void configure_wpe_child_environment(void)
         setenv("BB10_WPE_RLIMIT_AS_MB", as_mb, 1);
         setenv("BB10_WPE_RLIMIT_DATA_MB", data_mb, 1);
         setenv("BB10_WPE_RLIMIT_FREEMEM_PERMILLE", freemem_permille, 1);
-        app_log("GATE8_JSC_RAM_CAP bytes=134217728");
-        app_log("GATE8_WPE_RLIMIT_ENV as_mb=%s data_mb=%s freemem_permille=%s",
+            app_log("GATE8_WPE_RLIMIT_ENV as_mb=%s data_mb=%s freemem_permille=%s",
                 as_mb, data_mb, freemem_permille);
     }
     {
@@ -1264,7 +1284,7 @@ static void configure_wpe_child_environment(void)
         char fence_buf[16];
         const char *fence_source = NULL;
         static char fence_env[8];
-        int fence_interval = 1;
+        int fence_interval = 3;
 
         if (read_config_text(LOG_DIR "/gpu-fence.txt", "data/gpu-fence.txt",
                     fence_buf, sizeof(fence_buf), &fence_source)) {
