@@ -125,6 +125,15 @@ slay -9 -f BB10Browser; . /base/scripts/sudtools.sh; sud_install_package_2 -T 15
 | 15 | GL 세션 강제종료(slay/msg::stop) → 드라이버 오염 → 다음 세션 0x505 연발(화면 깨짐) | 세션 전환은 재부팅으로만. 앱에 오염 감지기 있음(스탠드다운) | main.c b59 |
 | 16 | 부팅 직후(수 분 내) 앱 실행 → 사망 확률 급증 | 부팅 후 2~3분 대기 수칙 (코드 가드는 미구현 — TODO) | — |
 
+### 참고 문서 (지뢰 지도의 외부 근거)
+- Chromium GPU driver bug list (GPU별 우회책 DB — 1MB-per-flush, Adreno 2xx
+  EGL sync 크래시, exit_on_context_lost):
+  https://chromium.googlesource.com/chromium/src/+/master/gpu/config/gpu_driver_bug_list.json
+- Qualcomm Adreno Best Practices (fence sync 금지 공식 근거, 타일 렌더러 구조):
+  https://docs.qualcomm.com/doc/80-78185-2/topic/mobile_best_practices.html
+- freedreno/Mesa (오픈 드라이버 — a2xx 미검증+리눅스 DRM 전용 → 드라이버 교체 불가 판정):
+  https://docs.mesa3d.org/drivers/freedreno.html
+
 ## 4. 성능 현황 (2026-07-10 밤 기준)
 
 ### 적용 완료 (검증됨)
