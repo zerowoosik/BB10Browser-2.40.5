@@ -1142,10 +1142,14 @@ static void browser_prefault_runtime(void)
         app_log("GATE0_PREFAULT skipped source=%s", cfg_src ? cfg_src : "?");
         return;
     }
-    if (!package_name) {
-        app_log("GATE0_PREFAULT skipped: HOME unset");
-        return;
-    }
+    {
+        const char *home = getenv("HOME");
+        const char *package_name = home ? package_name_from_home(home) : NULL;
+
+        if (!package_name || !package_name[0]) {
+            app_log("GATE0_PREFAULT skipped: HOME unset");
+            return;
+        }
 
     started_ms = now_ms();
     for (rel = relative_paths; *rel; ++rel) {
@@ -1164,6 +1168,7 @@ static void browser_prefault_runtime(void)
         close(fd);
         total_bytes += file_bytes;
         files++;
+    }
     }
     app_log("GATE0_PREFAULT files=%d mb=%lld ms=%lld",
             files, total_bytes >> 20, now_ms() - started_ms);
