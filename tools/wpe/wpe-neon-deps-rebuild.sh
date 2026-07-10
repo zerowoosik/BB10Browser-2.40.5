@@ -36,6 +36,36 @@ pixman_build="${deps_root}/build/pixman-0.42.2-qnx-arm-neon"
 
 [[ -d "${pixman_src}" ]] || { echo "missing pixman src" >&2; exit 21; }
 
+# pixman's runtime CPU detection has branches for Windows/iOS/Android/Linux
+# and even 3DS/Vita homebrew - but not QNX, which falls through to "no
+# features" and leaves every NEON fast path dormant (b71 shipped NEON code
+# that never executed; measured: zero perceived change). This library only
+# ever runs on BB10 Krait hardware and is compiled -mfpu=neon, so hardcode
+# the truth.
+if ! grep -q BB10BROWSER_QNX_NEON_DETECT_V1 "${pixman_src}/pixman/pixman-arm.c"; then
+  python3 - "${pixman_src}/pixman/pixman-arm.c" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path, encoding='utf-8').read()
+anchor = "#elif defined (_3DS) /* 3DS homebrew (devkitARM) */"
+if anchor not in text:
+    raise SystemExit("3DS anchor not found in pixman-arm.c")
+branch = """#elif defined (__QNXNTO__) /* BB10BROWSER_QNX_NEON_DETECT_V1 */
+/* BB10 (Krait/MSM8960): ARMv7 + NEON always present, and this build is
+ * compiled with -mfpu=neon anyway - if the binary runs at all, NEON works. */
+
+static arm_cpu_features_t
+detect_cpu_features (void)
+{
+    return ARM_V6 | ARM_V7 | ARM_NEON;
+}
+
+"""
+open(path, 'w', encoding='utf-8').write(text.replace(anchor, branch + anchor, 1))
+print("pixman QNX NEON detection installed")
+PY
+fi
+
 echo "Building pixman with NEON..."
 rm -rf "${pixman_build}"
 mkdir -p "${pixman_build}"
