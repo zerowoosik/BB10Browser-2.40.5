@@ -1,8 +1,37 @@
-# BB10Browser — Codex 인계 문서 (2026-07-11 기준, b77 소스)
+# BB10Browser — Codex 인계 문서 (2026-07-11 기준, b80 소스)
 
 이 문서 하나로 프로젝트를 이어받아 작업할 수 있도록 작성됨. 아래 내용은 전부
 실측·로그로 검증된 사실이며, "지뢰 지도" 섹션의 금지사항은 위반 시 **폰이
 하드 리셋**되므로 절대 어기지 말 것.
+
+## 최신 상태 — b80 (2026-07-11 03:40 KST)
+
+- Q5 `BLACKBERRY-2EE9`에서도 b79 실행 직후 실제 커널 리셋 재현. 보존
+  kring의 PC는 `vm_pageio@301`, 주소공간/실행 스레드는 `screen`, 스택에는
+  `touch_display.360452`. `system.info`는 먼저 `0x100 kernel`, 4초 뒤
+  `0x505 hard reset following soft reset`을 기록했다. Q20 개체만의 eMMC
+  노화보다 플랫폼 공통 페이지-I/O 레이스가 우선 가설이다.
+- 직접 발동 조건도 확인됨: 앱 메인 루프가 `bps_get_event(...,0)`로 busy-spin하며
+  매 반복마다 `eglQuerySurface` 2회와 native `bbutil_swap()`을 수행했다. WPE
+  child window의 자체 페이싱과 무관하게 Screen 서버를 계속 두드리던 경로다.
+- b80 (`3adcbce`) 수정: native overlay는 visible status가 바뀔 때만 swap,
+  첫 BPS 대기는 16ms/큐 drain은 최대 32개, surface query는 생성·복귀 때만.
+  deep-idle 500ms를 backend가 실제 수용하도록 상한을 600으로 통일했다.
+- 동적 페이싱은 per-PID `/dev/shmem/bb10browser-pacing-*.txt`와
+  `BB10_WPE_PACING_FILE`로 이동. backend의 `backend-trace.log` 플래시 직접
+  쓰기는 제거하고 b78 RAM child stderr만 유지했다.
+- 공유 로그 폴더가 root umask 때문에 2755가 되어 `debug.log`가 사라진 문제를
+  수정. 설치 스크립트가 `root:1000_shared`, mode 2775로 정규화하며, 앱도
+  shared open 실패 시 appdata `data/logs/debug.log`를 단일 buffered fallback으로
+  사용한다. debug.log는 사용자 결정대로 flash에 유지(32KB/최대 5초 flush).
+- Windows 빌드 검증: `BB10_WPE_BACKEND_RAM_PACING_OK`, backend build/package
+  SHA-256 일치. Q5 설치 결과 `actual_app_version::1.0.0.80`, `progress::100`,
+  `result::success`. 설치 후 BootTime은 `Jul 10 17:37:56 GMT 2026`로 유지됐고
+  앱은 자동 실행하지 않았다.
+- 다음 단계는 사용자가 b80을 전면 실행하는 것. 첫 실행 후 shared `debug.log`에서
+  `version=b80`, `GATE9_FRAME_CAP ... pacing_file=/dev/shmem/...`,
+  `GATE9_PACING ... transport=ram`, `GATE9_NATIVE_OVERLAY loops/swaps/skipped`를
+  확인한다. 재부팅은 Codex가 요청·실행하지 말고 반드시 사용자가 직접 한다.
 
 ## 0. 프로젝트 목표와 절대 제약
 
