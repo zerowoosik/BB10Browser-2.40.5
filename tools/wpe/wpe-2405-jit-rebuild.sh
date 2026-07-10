@@ -50,6 +50,7 @@ apply_patch_script wpe-webkit-qnx-upload-budget-patch.sh
 apply_patch_script wpe-webkit-qnx-alloc-budget-patch.sh
 apply_patch_script wpe-webkit-qnx-cacheflush-patch.sh
 apply_patch_script wpe-webkit-qnx-offlineasm-globaladdr-patch.sh
+apply_patch_script wpe-webkit-qnx-inlineasm-elf-patch.sh
 apply_patch_script wpe-webkit-qnx-childlog-shmem-patch.sh
 apply_patch_script wpe-webkit-qnx-upload-band-knob-patch.sh
 
@@ -106,6 +107,8 @@ grep -q 'BB10BROWSER_QNX_CACHEFLUSH_V1' \
     "${webkit_source}/Source/JavaScriptCore/assembler/ARMv7Assembler.h"
 grep -q 'BB10BROWSER_QNX_OFFLINEASM_GLOBALADDR_V1' \
     "${webkit_source}/Source/JavaScriptCore/offlineasm/arm.rb"
+grep -q 'BB10BROWSER_QNX_INLINEASM_ELF_V1' \
+    "${webkit_source}/Source/WTF/wtf/InlineASM.h"
 grep -q 'BB10BROWSER_UPLOAD_BAND_KNOB_V1' \
     "${webkit_source}/Source/WebCore/platform/graphics/texmap/BitmapTextureGL.cpp"
 
