@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b82"
+#define APP_VERSION "b83"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -1490,6 +1490,28 @@ static void configure_wpe_child_environment(void)
         setenv("BB10_WPE_UPLOAD_FINISH_BYTES", ub_env, 1);
         app_log("GATE9_UPLOAD_BUDGET bytes=%lld source=%s", ub_bytes,
                 ub_source ? ub_source : "default");
+    }
+    {
+        /* b83: texture upload band size (default 128KB - the b34-proven
+         * split). upload-band-kb.txt 32..1024; values near 1024 approach a
+         * whole 512px tile per call, the pattern that killed b34-era
+         * builds, so raise stepwise and only after a JIT-stable soak. */
+        char band_buf[16];
+        const char *band_source = NULL;
+        static char band_env[16];
+        long band_kb = 128;
+
+        if (read_config_text(LOG_DIR "/upload-band-kb.txt", "data/upload-band-kb.txt",
+                    band_buf, sizeof(band_buf), &band_source)) {
+            char *end = NULL;
+            long parsed = strtol(band_buf, &end, 10);
+            if (end != band_buf && parsed >= 32 && parsed <= 1024)
+                band_kb = parsed;
+        }
+        snprintf(band_env, sizeof(band_env), "%ld", band_kb);
+        setenv("BB10_WPE_UPLOAD_BAND_KB", band_env, 1);
+        app_log("GATE9_UPLOAD_BAND kb=%ld source=%s", band_kb,
+                band_source ? band_source : "default");
     }
     {
         /* b78: child stdio log destination (vm_pageio mitigation). */
@@ -3648,28 +3670,21 @@ static void browser_update_idle_pacing(app_state_t *state)
     if (target_ms == state->browser_pacing_ms) {
         return;
     }
-    /* b72: page-visibility control on the deep-idle boundary. The idle
-     * killer is naver's periodic ad/ticker refresh uploading MB-scale
-     * texture bursts while unattended (E3 died mid-drain-burst at idle
-     * +13min, zero GL errors). Hiding the page makes its JS pause those
-     * refreshes per the standard Page Visibility behavior - the burst is
-     * never born. Reuses the governor's proven VISIBLE-bit machinery and
-     * defers to it whenever the governor itself suspended the page. */
-    if (target_ms == 500 && !state->browser_idle_hidden &&
-            !state->browser_page_suspended &&
-            g_wpe_view_backend && g_wpe_view_backend_remove_activity_state_fn) {
-        g_wpe_view_backend_remove_activity_state_fn(g_wpe_view_backend,
-                WPE_VIEW_ACTIVITY_STATE_VISIBLE);
-        state->browser_idle_hidden = true;
-        app_log("GATE9_IDLE_HIDE deep-idle: page hidden, refresh timers pause");
-    } else if (target_ms != 500 && state->browser_idle_hidden) {
+    /* b83: the b72 deep-idle page hide is removed by decision. Hiding
+     * dropped the rendered tiles (black screen) and the touch wake never
+     * fired (b80 loop rework x pacing state machine interaction). Deep
+     * idle now only paces frames at 500ms (2fps); the page stays visible.
+     * The memory governor's own hide path is unaffected. Trade-off
+     * accepted knowingly: idle ad-refresh bursts return; cache-model=0
+     * (b82) is the current defense against their I/O. */
+    if (state->browser_idle_hidden) {
+        /* One-time healing if a previous build left the page hidden. */
         state->browser_idle_hidden = false;
         if (!state->browser_page_suspended &&
                 g_wpe_view_backend && g_wpe_view_backend_add_activity_state_fn) {
             g_wpe_view_backend_add_activity_state_fn(g_wpe_view_backend,
                     WPE_VIEW_ACTIVITY_STATE_VISIBLE);
-            app_log("GATE9_IDLE_SHOW page visible again");
-            browser_force_repaint("idle-show");
+            browser_force_repaint("idle-hide-removed");
         }
     }
     phase = state->browser_load_in_progress ? "loading" :
