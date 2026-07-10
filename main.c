@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b81"
+#define APP_VERSION "b82"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -1159,8 +1159,57 @@ static bool g_browser_dom_debug_enabled = false;
 static bool g_startup_smoke_enabled = false;
 /* b74: zoom applied at gate5, kept for forced-repaint nudges. */
 static int g_browser_zoom_pct = 150;
+/* b82: keep the persistent website data manager (cookies/localStorage), but
+ * default the remote-resource cache to DOCUMENT_VIEWER. This prevents the
+ * ~55MB WebKitCache population from overlapping WPE code paging and Screen
+ * work in the vm_pageio@301 reset window. cache-model.txt=1 restores the old
+ * WEB_BROWSER policy without rebuilding; 2 selects PRIMARY_WEB_BROWSER. */
+static int g_browser_cache_model = 0;
+static const char *g_browser_cache_model_source = "default";
 static bool browser_text_is_true(const char *text);
 static void browser_force_repaint(const char *reason);
+
+static const char *browser_cache_model_name(int model)
+{
+    switch (model) {
+    case 1:
+        return "web-browser";
+    case 2:
+        return "primary-web-browser";
+    default:
+        return "document-viewer";
+    }
+}
+
+static int browser_configured_cache_model(void)
+{
+    char buf[32];
+    const char *source = NULL;
+    int model = 0;
+
+    if (read_config_text(LOG_DIR "/cache-model.txt", "data/cache-model.txt",
+                buf, sizeof(buf), &source)) {
+        char *end = NULL;
+        long parsed = strtol(buf, &end, 10);
+
+        if (end != buf && *end == '\0' && parsed >= 0 && parsed <= 2) {
+            model = (int)parsed;
+        } else if (strcasecmp(buf, "document-viewer") == 0) {
+            model = 0;
+        } else if (strcasecmp(buf, "web-browser") == 0) {
+            model = 1;
+        } else if (strcasecmp(buf, "primary-web-browser") == 0) {
+            model = 2;
+        } else {
+            app_log("GATE6_CACHE_MODEL_CONFIG_INVALID source=%s raw=%s fallback=0",
+                    source ? source : "?", buf);
+        }
+    }
+
+    g_browser_cache_model = model;
+    g_browser_cache_model_source = source ? source : "default";
+    return model;
+}
 
 /* b79/b81: pre-fault the runtime binaries. The b61-era "quiet deaths" decode
  * to a kernel bug: vm_pageio@301 panics inside devb-sdmmc while demand-
@@ -2408,10 +2457,12 @@ static void browser_start_gate5(app_state_t *state)
     }
     g_browser_dom_debug_enabled = browser_remote_dom_probe_enabled();
     set_browser_status(state, "Ready");
-    app_log("GATE5_READY url=%s profile=%dx%d cache_model=web-browser-compat-or-default",
+    app_log("GATE5_READY url=%s profile=%dx%d cache_model=%d/%s",
             state->browser_committed_url,
             state->browser_view_width,
-            state->browser_view_height);
+            state->browser_view_height,
+            g_browser_cache_model,
+            browser_cache_model_name(g_browser_cache_model));
     browser_run_gate5_product_smoke(state);
 }
 
@@ -4320,11 +4371,18 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
         return false;
     }
     app_log("wpe html context=%p", g_webkit_context);
+    g_browser_cache_model = browser_configured_cache_model();
     if (g_webkit_web_context_set_cache_model_fn) {
-        g_webkit_web_context_set_cache_model_fn(g_webkit_context, 1);
-        app_log("GATE6_CACHE_MODEL_SET model=1 web-browser-compat");
+        g_webkit_web_context_set_cache_model_fn(g_webkit_context, g_browser_cache_model);
+        app_log("GATE6_CACHE_MODEL_SET model=%d name=%s source=%s persistent_website_data=1 remote_resource_cache=%s",
+                g_browser_cache_model,
+                browser_cache_model_name(g_browser_cache_model),
+                g_browser_cache_model_source,
+                g_browser_cache_model == 0 ? "off" : "on");
     } else {
-        app_log("GATE5_CACHE_MODEL_UNAVAILABLE");
+        app_log("GATE5_CACHE_MODEL_UNAVAILABLE requested=%d/%s",
+                g_browser_cache_model,
+                browser_cache_model_name(g_browser_cache_model));
     }
     if (webkit_web_context_set_tls_errors_policy_fn) {
         webkit_web_context_set_tls_errors_policy_fn(g_webkit_context, 0);
