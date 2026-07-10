@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b71"
+#define APP_VERSION "b72"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -371,6 +371,7 @@ typedef struct {
     long long browser_last_touch_ms;
     bool browser_idle_paced;
     int browser_pacing_ms;
+    bool browser_idle_hidden;
     int browser_poison_prev_fails;
     long long browser_storm_window_start_ms;
     int browser_storm_window_base;
@@ -3193,6 +3194,29 @@ static void browser_update_idle_pacing(app_state_t *state)
 
     if (target_ms == state->browser_pacing_ms) {
         return;
+    }
+    /* b72: page-visibility control on the deep-idle boundary. The idle
+     * killer is naver's periodic ad/ticker refresh uploading MB-scale
+     * texture bursts while unattended (E3 died mid-drain-burst at idle
+     * +13min, zero GL errors). Hiding the page makes its JS pause those
+     * refreshes per the standard Page Visibility behavior - the burst is
+     * never born. Reuses the governor's proven VISIBLE-bit machinery and
+     * defers to it whenever the governor itself suspended the page. */
+    if (target_ms == 500 && !state->browser_idle_hidden &&
+            !state->browser_page_suspended &&
+            g_wpe_view_backend && g_wpe_view_backend_remove_activity_state_fn) {
+        g_wpe_view_backend_remove_activity_state_fn(g_wpe_view_backend,
+                WPE_VIEW_ACTIVITY_STATE_VISIBLE);
+        state->browser_idle_hidden = true;
+        app_log("GATE9_IDLE_HIDE deep-idle: page hidden, refresh timers pause");
+    } else if (target_ms != 500 && state->browser_idle_hidden) {
+        state->browser_idle_hidden = false;
+        if (!state->browser_page_suspended &&
+                g_wpe_view_backend && g_wpe_view_backend_add_activity_state_fn) {
+            g_wpe_view_backend_add_activity_state_fn(g_wpe_view_backend,
+                    WPE_VIEW_ACTIVITY_STATE_VISIBLE);
+            app_log("GATE9_IDLE_SHOW page visible again");
+        }
     }
     state->browser_pacing_ms = target_ms;
     dyn = fopen(LOG_DIR "/min-frame-dynamic.txt", "w");
