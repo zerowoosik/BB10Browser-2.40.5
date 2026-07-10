@@ -1,10 +1,38 @@
-# BB10Browser — Codex 인계 문서 (2026-07-11 기준, b80 소스)
+# BB10Browser — Codex 인계 문서 (2026-07-11 기준, b81 설치)
 
 이 문서 하나로 프로젝트를 이어받아 작업할 수 있도록 작성됨. 아래 내용은 전부
 실측·로그로 검증된 사실이며, "지뢰 지도" 섹션의 금지사항은 위반 시 **폰이
 하드 리셋**되므로 절대 어기지 말 것.
 
-## 최신 상태 — b80 (2026-07-11 03:40 KST)
+## 최신 상태 — b81 (2026-07-11 05:11 KST)
+
+- b79 프리폴트의 핵심 결함을 확인했다. BAR에는 62,035,504바이트짜리
+  `libWPEWebKit-1.0.so.3`, `.so.3.20.7`, `.so`가 symlink가 아닌 서로 다른
+  실파일로 세 벌 들어 있었고, 프리폴트는 `.so.3.20.7`을 읽지만 앱과 두
+  WebKit 자식 프로세스는 SONAME `.so.3`을 실제로 매핑했다. 따라서 시작 때
+  62MB를 읽고도 실제 실행 inode는 다시 demand-page 되었으며, 사용하지 않는
+  두 복사본이 설치본과 BAR를 키웠다.
+- b81 (`ffe990c`)은 런타임 번들에 SONAME `.so.3` 한 벌만 남기고 프리폴트도
+  동일 파일을 읽는다. symlink는 Docker bind mount→Windows staging→BB10 BAR
+  경로에서 보존이 검증되지 않아 사용하지 않았다. 캐시·JIT·해상도·fence는
+  바꾸지 않아 이번 실험 변수를 이 결함 하나로 고정했다.
+- Windows 번들 검증: `BB10_WPE_SINGLE_WEBKIT_DSO_OK`; DSO SONAME과
+  `WPEWebProcess.bin`, `WPENetworkProcess.bin`, injected bundle의 DT_NEEDED가
+  모두 `libWPEWebKit-1.0.so.3`. BAR 내부에도 그 이름 한 개만 존재한다.
+- b81 BAR: 64,474,121바이트, SHA-256
+  `09f411278011c62943eb0d62b7e43920a8943964b33b62ee8615b28e9335df4c`.
+  b80 BAR 113,882,422바이트보다 약 49.4MB 작고, 설치 후에는 중복 실파일
+  약 124MB가 제거된다.
+- Q20 `BLACKBERRY-2DEB`에 설치 완료:
+  `actual_app_version::1.0.0.81`, `progress::100`, `result::success`.
+  설치 전 BerryBrowser를 사용자가 정상 종료했고, 설치 후 BootTime은
+  `Jul 11 03:46:32 KST 2026`로 유지됐다. b81은 자동 실행하지 않았다.
+- 다음 단계는 사용자가 Q20을 직접 재부팅하고 3분 이상 기다린 뒤 b81을 전면
+  실행하는 것이다. 첫 로그에서 `version=b81`과
+  `GATE0_PREFAULT ... webkit=libWPEWebKit-1.0.so.3`을 확인한다. b81이 같은
+  조건에서 살아남기 전에는 cache/JIT/render 변수를 섞지 않는다.
+
+## 직전 상태 — b80 (2026-07-11 03:40 KST)
 
 - Q5 `BLACKBERRY-2EE9`에서도 b79 실행 직후 실제 커널 리셋 재현. 보존
   kring의 PC는 `vm_pageio@301`, 주소공간/실행 스레드는 `screen`, 스택에는
@@ -260,19 +288,25 @@ wpe-child-0-N.stderr.log (appdata .../data/logs/):
 7. 사망 발생 시: 재부팅 대기 → debug.log 세션 tail + child 로그 FAILS/드레인
    + Reset Cause 수거 후에 다음 가설. **로그 없이 가설 금지.**
 
-## 7. 다음 작업 큐 (우선순위)
+## 7. 다음 작업 큐 (안정성 우선)
 
-1. **b77 저장장치 안정성 검증**: 사용자 전면 실행 후 네이버 로드+방치.
-   `/var/log` 보존 slog에서 브라우저 PID의 `io-blk: ... lseek returned 22`
-   발생량이 b76의 2,516회에서 사라졌는지와 Reset Cause/BootTime을 확인한다.
-2. **b76 tile-coalesce OFF/ON A/B**: 동일 BAR, 매 세션 재부팅. 시작→URL,
-   URL→LOAD_FINISHED, upload-drain 횟수/KB, coalesce 누계를 비교한다.
-3. **b76 경량 워터폴 측정** (`dom-probe=off`, 1회 로드) → gapMs vs
-   netBusyMs로 네트워크/CPU 비중 확정.
-4. **b74 계열 사망 로그 분석** (유휴 킬러 — b72 방어를 뚫음. 숨김 상태에서도
-   죽는지, IDLE_HIDE 이후인지 확인이 관건)
-5. b74 복귀 리페인트 검증 (방치→터치→화면 살아나는지)
-6. 60fps 실험 (active-frame-ms.txt=16) — 스크롤 손맛 + rAF 스케줄러 가설 판정
-7. 부팅 직후 실행 가드 (uptime<180s면 로드 지연) — 미구현
-8. (장기) Cascades/QML 전환 검토 — ForeignWindowControl로 WPE 렌더 경로
-   그대로 유지 가능 확인됨. 안정화 완료 후.
+1. **b81 canonical-DSO 소크**: Q20을 사용자가 직접 재부팅하고 3분 이상
+   기다린 뒤 전면 실행. 네이버 로드→스크롤/탭→30분 방치를 동일 조건으로
+   최소 3회 시행한다. 매회 BootTime, b81/프리폴트 적용 로그, Reset Cause를
+   확인하며 단일 생존/사망으로 확정하지 않는다.
+2. **b82 HTTP 디스크 캐시 단독 축소**: b81에서도 리셋되면 persistent context는
+   유지하고 cache model만 `DOCUMENT_VIEWER(0)`로 바꾼다. 약 54.7MB
+   `WebKitCache` writer를 막되 쿠키/localStorage는 유지한다. 기존 캐시를 시작
+   때 삭제하면 삭제 I/O가 새 변수가 되므로 그대로 둔다.
+3. **baseline JIT 단독 A/B**: 같은 BAR에서 `jsc-jit.txt=on`만 적용. DFG와
+   동시 CPU 피크의 관계를 판별한다. fence=3과 1MB upload valve는 유지한다.
+4. **절반 해상도 단독 A/B**: JIT 조건을 원복한 뒤
+   `render-downscale.txt=200`만 적용. 360x320→720x640 확대라 픽셀 작업은
+   1/4이지만 native detail 손실은 감수한다. device-scale-factor는 별도 검증
+   전 배선하지 않는다.
+5. **부팅 직후 180초 가드**: 프리폴트/Screen/EGL/WPE 전에 uptime을 검사하고
+   너무 이르면 대기·busy-loop 없이 정상 종료하는 별도 안전장치로 구현한다.
+6. 안정성 통과 뒤 속도 트랙: cache model의 재방문 비용, 워터폴 CPU gap,
+   tile-coalesce, active-frame-ms를 각각 단일 변수로 측정한다.
+7. (장기) WPE 2.42.5 또는 Cascades/QML 전환은 2.40.5 안전 작동점과 비교할
+   수 있게 된 후 진행한다.
