@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b74"
+#define APP_VERSION "b75"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -2416,6 +2416,46 @@ static void browser_dom_probe_finished_cb(void *source_object, void *result, voi
     }
 }
 
+/* b75: log the page's own network waterfall. gapMs = time with NO request
+ * in flight inside the resource span (CPU/scheduler-bound time); span ~=
+ * netBusy means network-bound. top = slowest resources, s=start d=duration
+ * w=wait(TTFB). This turns the "where do the seconds go" argument into
+ * numbers. */
+static void browser_waterfall_finished_cb(void *source_object, void *result, void *user_data)
+{
+    g_error_compat_t *error = NULL;
+    void *javascript_result = NULL;
+    void *value = NULL;
+    char *text = NULL;
+
+    if (!g_webkit_web_view_run_javascript_finish_fn ||
+            !g_webkit_javascript_result_get_js_value_fn ||
+            !g_jsc_value_to_string_fn) {
+        return;
+    }
+    javascript_result = g_webkit_web_view_run_javascript_finish_fn(
+            source_object, result, (void **)&error);
+    if (!javascript_result) {
+        app_log("GATE6_WATERFALL_FAIL reason=%s message=%s",
+                user_data ? (const char *)user_data : "?",
+                (error && error->message) ? error->message : "(null)");
+        return;
+    }
+    value = g_webkit_javascript_result_get_js_value_fn(javascript_result);
+    if (value) {
+        text = g_jsc_value_to_string_fn(value);
+    }
+    app_log("GATE6_WATERFALL reason=%s %s",
+            user_data ? (const char *)user_data : "?",
+            text && text[0] ? text : "(empty)");
+    if (text && g_g_free_fn) {
+        g_g_free_fn(text);
+    }
+    if (g_webkit_javascript_result_unref_fn) {
+        g_webkit_javascript_result_unref_fn(javascript_result);
+    }
+}
+
 /* b52: save the full JS-rendered DOM to a file so it can be pulled to a PC
  * and opened — direct proof of what the engine actually built. */
 static void browser_dom_dump_finished_cb(void *source_object, void *result, void *user_data)
@@ -2557,6 +2597,28 @@ static void browser_probe_dom(const char *reason)
                 NULL,
                 browser_dom_dump_finished_cb,
                 NULL);
+    }
+    if (strcmp(reason, "load-finished") == 0 ||
+            strncmp(reason, "post-load", 9) == 0) {
+        static const char *waterfall_js =
+            "(function(){try{var es=performance.getEntriesByType('resource');"
+            "var sorted=es.slice().sort(function(a,b){return (b.responseEnd-b.startTime)-(a.responseEnd-a.startTime);});"
+            "var top=sorted.slice(0,8).map(function(e){var n=e.name.replace(/^https?:\\/\\//,'').slice(0,44);"
+            "return n+'|s'+Math.round(e.startTime)+'|d'+Math.round(e.responseEnd-e.startTime)+"
+            "'|w'+Math.round((e.responseStart||e.startTime)-e.startTime);});"
+            "var byS=es.slice().sort(function(a,b){return a.startTime-b.startTime;});"
+            "var gaps=0,lastEnd=0,span=0;"
+            "byS.forEach(function(e){if(e.startTime>lastEnd)gaps+=e.startTime-lastEnd;"
+            "if(e.responseEnd>lastEnd)lastEnd=e.responseEnd;});span=Math.round(lastEnd);"
+            "var t=performance.timing;var lf=t.loadEventEnd>0?t.loadEventEnd-t.navigationStart:-1;"
+            "return JSON.stringify({count:es.length,spanMs:span,gapMs:Math.round(gaps),"
+            "netBusyMs:Math.round(span-gaps),loadEventMs:lf,top:top});}"
+            "catch(err){return 'ERR:'+String(err&&err.message||err);}})()";
+        g_webkit_web_view_run_javascript_fn(g_webkit_view,
+                waterfall_js,
+                NULL,
+                browser_waterfall_finished_cb,
+                (void *)reason);
     }
 }
 
