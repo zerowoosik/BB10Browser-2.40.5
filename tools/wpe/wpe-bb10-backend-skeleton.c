@@ -632,9 +632,11 @@ static void bb10_renderer_target_egl_frame_rendered(void* data)
              * the 20fps throttle (50ms debt could never be paid) and b48
              * died seconds into the naver first-paint storm at full frame
              * rate. The full pacing sleep is load-bearing on this driver:
-             * b44/b45 survived entire loads with it. Restore it. */
-            if (sleep_ms > 100)
-                sleep_ms = 100;
+             * b44/b45 survived entire loads with it. Restore it.
+             * b71: cap raised to 600 so the app's deep-idle band (500ms,
+             * against the quiet idle killer) actually takes effect. */
+            if (sleep_ms > 600)
+                sleep_ms = 600;
             usleep((useconds_t)(sleep_ms * 1000));
             clock_gettime(CLOCK_MONOTONIC, &now);
         }

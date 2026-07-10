@@ -3172,10 +3172,21 @@ static void browser_update_idle_pacing(app_state_t *state)
          * cannot split it). The lib's upload drain budget bounds it now. */
         target_ms = 33;
     } else if (state->browser_last_load_finish_ms > 0 &&
+            now_ms() - state->browser_last_load_finish_ms > 60000 &&
+            (state->browser_last_touch_ms <= 0 ||
+             now_ms() - state->browser_last_touch_ms > 60000)) {
+        /* b71: deep idle. The quiet idle killer (b61 30min, E3 13min:
+         * watchdog reset with healthy memory and zero GL errors) tracks
+         * cumulative frame count — naver's ticker/ads keep 10fps alive
+         * forever. 2fps cuts the driver's slow exhaustion 5x; static
+         * content repaints nothing either way and a touch restores 30fps
+         * on the next pacing tick. */
+        target_ms = 500;
+    } else if (state->browser_last_load_finish_ms > 0 &&
             now_ms() - state->browser_last_load_finish_ms > 10000 &&
             (state->browser_last_touch_ms <= 0 ||
              now_ms() - state->browser_last_touch_ms > 10000)) {
-        target_ms = 100; /* long idle: 10fps */
+        target_ms = 100; /* idle: 10fps */
     } else {
         target_ms = 33;  /* active: 30fps */
     }
@@ -3191,7 +3202,8 @@ static void browser_update_idle_pacing(app_state_t *state)
     }
     app_log("GATE9_PACING min_frame_ms=%d phase=%s", target_ms,
             state->browser_load_in_progress ? "loading" :
-            (target_ms == 100 ? "idle" : "active"));
+            (target_ms == 500 ? "deep-idle" :
+             (target_ms == 100 ? "idle" : "active")));
 }
 
 /* b60: mid-session GL failure storms escalate to watchdog resets. On a
