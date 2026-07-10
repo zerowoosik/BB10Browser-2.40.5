@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b78"
+#define APP_VERSION "b79"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -1098,6 +1098,76 @@ static bool g_startup_smoke_enabled = false;
 static int g_browser_zoom_pct = 150;
 static bool browser_text_is_true(const char *text);
 static void browser_force_repaint(const char *reason);
+
+/* b79: pre-fault the runtime binaries. The b61-era "quiet deaths" decode
+ * to a kernel bug: vm_pageio@301 panics inside devb-sdmmc while demand-
+ * paging file-backed code pages (kring shows WPEWebProcess as the running
+ * thread; two post-b78 deaths confirm neither app-side writes nor child-log
+ * writes were the trigger). The 62MB libWPEWebKit is paged in 4KB at a time
+ * as hydration first-touches cold code, so loads run a page-in storm right
+ * through the buggy path. Reading every heavy binary once at startup moves
+ * that storm to one calm, sequential pass; with ~1GB free the cache keeps
+ * the pages and steady-state faults drop to ~zero. prefault-libs.txt=off
+ * disables. */
+static void browser_prefault_runtime(void)
+{
+    static const char *const relative_paths[] = {
+        "lib/libWPEWebKit-1.0.so.3.20.7",
+        "lib/libJavaScriptCore.so",
+        "lib/libicudata.so.66.1",
+        "lib/libicui18n.so.66.1",
+        "lib/libicuuc.so.66.1",
+        "lib/libcairo.so.2",
+        "lib/libpixman-1.so.42",
+        "lib/libjpeg.so.8",
+        "lib/libglib-2.0.so.0",
+        "lib/libsoup-2.4.so.1",
+        "lib/libepoxy.so.0",
+        "libexec/wpe-webkit-1.0/WPEWebProcess.bin",
+        "libexec/wpe-webkit-1.0/WPENetworkProcess.bin",
+        NULL
+    };
+    char cfg[16];
+    const char *cfg_src = NULL;
+    char path[512];
+    static char buffer[262144];
+    const char *const *rel;
+    long long started_ms;
+    long long total_bytes = 0;
+    int files = 0;
+
+    if (read_config_text(LOG_DIR "/prefault-libs.txt", "data/prefault-libs.txt",
+                cfg, sizeof(cfg), &cfg_src) &&
+            (strcasecmp(cfg, "off") == 0 || cfg[0] == '0')) {
+        app_log("GATE0_PREFAULT skipped source=%s", cfg_src ? cfg_src : "?");
+        return;
+    }
+    if (!package_name) {
+        app_log("GATE0_PREFAULT skipped: HOME unset");
+        return;
+    }
+
+    started_ms = now_ms();
+    for (rel = relative_paths; *rel; ++rel) {
+        int fd;
+        ssize_t got;
+        long long file_bytes = 0;
+
+        snprintf(path, sizeof(path), "/apps/%s/native/%s", package_name, *rel);
+        fd = open(path, O_RDONLY);
+        if (fd < 0) {
+            continue;
+        }
+        while ((got = read(fd, buffer, sizeof(buffer))) > 0) {
+            file_bytes += got;
+        }
+        close(fd);
+        total_bytes += file_bytes;
+        files++;
+    }
+    app_log("GATE0_PREFAULT files=%d mb=%lld ms=%lld",
+            files, total_bytes >> 20, now_ms() - started_ms);
+}
 
 static void configure_wpe_child_environment(void)
 {
@@ -5585,6 +5655,7 @@ int main(int argc, char *argv[])
     reset_wpe_child_logs();
     install_crash_signal_handlers();
     app_log("main start argc=%d", argc);
+    browser_prefault_runtime();
     configure_wpe_child_environment();
 
     if (initialize_native_shell(&g_state) != EXIT_SUCCESS) {
