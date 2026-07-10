@@ -585,11 +585,16 @@ while [[ "${#queue_names[@]}" -gt 0 ]]; do
   done < <(needed_names "${src}")
 done
 
-copy_runtime_lib "${main_lib}" "libWPEWebKit-1.0.so.3.20.7"
-copy_runtime_lib "${main_lib}" "libWPEWebKit-1.0.so"
+# Runtime consumers and the DSO SONAME use .so.3. Keep exactly that one
+# physical file in the BAR: duplicate regular files defeat the prefault page
+# cache and triple the installed WebKit footprint. Avoid symlinks because the
+# Windows staging and BB10 BAR paths do not preserve them reliably.
 patch_webkit_runtime_paths "${bundle_root}/lib/libWPEWebKit-1.0.so.3"
-patch_webkit_runtime_paths "${bundle_root}/lib/libWPEWebKit-1.0.so.3.20.7"
-patch_webkit_runtime_paths "${bundle_root}/lib/libWPEWebKit-1.0.so"
+if [[ ! -f "${bundle_root}/lib/libWPEWebKit-1.0.so.3" ]]; then
+  echo "Canonical WebKit runtime DSO missing from bundle" >&2
+  exit 31
+fi
+echo "BB10_WPE_SINGLE_WEBKIT_DSO_OK name=libWPEWebKit-1.0.so.3"
 patch_bb10_runtime_library_names
 copy_icu_data_file
 copy_ca_cert_file || true

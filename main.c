@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b80"
+#define APP_VERSION "b81"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -1162,7 +1162,7 @@ static int g_browser_zoom_pct = 150;
 static bool browser_text_is_true(const char *text);
 static void browser_force_repaint(const char *reason);
 
-/* b79: pre-fault the runtime binaries. The b61-era "quiet deaths" decode
+/* b79/b81: pre-fault the runtime binaries. The b61-era "quiet deaths" decode
  * to a kernel bug: vm_pageio@301 panics inside devb-sdmmc while demand-
  * paging file-backed code pages (kring shows WPEWebProcess as the running
  * thread; two post-b78 deaths confirm neither app-side writes nor child-log
@@ -1171,11 +1171,13 @@ static void browser_force_repaint(const char *reason);
  * through the buggy path. Reading every heavy binary once at startup moves
  * that storm to one calm, sequential pass; with ~1GB free the cache keeps
  * the pages and steady-state faults drop to ~zero. prefault-libs.txt=off
- * disables. */
+ * disables. b81 targets the canonical .so.3 runtime file: the bundle used to
+ * contain three physical copies, while b79 warmed .so.3.20.7 and the loader
+ * mapped a different inode named .so.3. */
 static void browser_prefault_runtime(void)
 {
     static const char *const relative_paths[] = {
-        "lib/libWPEWebKit-1.0.so.3.20.7",
+        "lib/libWPEWebKit-1.0.so.3",
         "lib/libJavaScriptCore.so",
         "lib/libicudata.so.66.1",
         "lib/libicui18n.so.66.1",
@@ -1233,7 +1235,7 @@ static void browser_prefault_runtime(void)
         files++;
     }
     }
-    app_log("GATE0_PREFAULT files=%d mb=%lld ms=%lld",
+    app_log("GATE0_PREFAULT files=%d mb=%lld ms=%lld webkit=libWPEWebKit-1.0.so.3",
             files, total_bytes >> 20, now_ms() - started_ms);
 }
 
