@@ -36,6 +36,9 @@
 #undef __WPE_EGL_H_INSIDE__
 #undef __WPE_H_INSIDE__
 
+#define BB10_BACKEND_RAM_PACING_MARKER "BB10_BACKEND_RAM_PACING_V1"
+#define BB10_BACKEND_DEFAULT_PACING_FILE "/dev/shmem/bb10browser-pacing.txt"
+
 typedef struct {
     int host_fd;
 } BB10RendererHost;
@@ -59,10 +62,12 @@ typedef struct {
     screen_window_t screen_window;
     struct timespec last_frame_complete;
     struct timespec first_frame_complete;
+    struct timespec last_pacing_check;
     int have_first_frame;
+    int have_pacing_check;
     uint64_t frame_count;
     int min_frame_interval_ms;
-    int trace_fd;
+    char pacing_file[128];
     int swap_interval_set;
     int swap_interval_attempts;
 } BB10RendererTargetEGL;
@@ -235,6 +240,7 @@ static struct wpe_renderer_backend_egl_interface bb10_renderer_backend_egl_inter
 static void* bb10_renderer_target_egl_create(struct wpe_renderer_backend_egl_target* target, int host_fd)
 {
     BB10RendererTargetEGL* egl_target = (BB10RendererTargetEGL*)calloc(1, sizeof(BB10RendererTargetEGL));
+    const char* requested_pacing_file = getenv("BB10_WPE_PACING_FILE");
     if (!egl_target)
         return 0;
 
@@ -243,19 +249,24 @@ static void* bb10_renderer_target_egl_create(struct wpe_renderer_backend_egl_tar
     egl_target->native_window = (EGLNativeWindowType)0;
     egl_target->screen_window = NULL;
     egl_target->have_first_frame = 0;
+    egl_target->have_pacing_check = 0;
     egl_target->frame_count = 0;
-    egl_target->trace_fd = -1;
     egl_target->swap_interval_set = 0;
     egl_target->swap_interval_attempts = 0;
+
+    snprintf(egl_target->pacing_file, sizeof(egl_target->pacing_file), "%s",
+            requested_pacing_file && requested_pacing_file[0] ?
+            requested_pacing_file : BB10_BACKEND_DEFAULT_PACING_FILE);
 
     egl_target->min_frame_interval_ms = bb10_env_int("BB10_WPE_MIN_FRAME_MS", 33);
     if (egl_target->min_frame_interval_ms < 0)
         egl_target->min_frame_interval_ms = 0;
-    if (egl_target->min_frame_interval_ms > 200)
-        egl_target->min_frame_interval_ms = 200;
+    if (egl_target->min_frame_interval_ms > 600)
+        egl_target->min_frame_interval_ms = 600;
 
-    bb10_log("renderer target created host_fd=%d target=%p min_frame_ms=%d",
-            host_fd, (void*)target, egl_target->min_frame_interval_ms);
+    bb10_log("renderer target created marker=%s host_fd=%d target=%p min_frame_ms=%d pacing_file=%s",
+            BB10_BACKEND_RAM_PACING_MARKER, host_fd, (void*)target,
+            egl_target->min_frame_interval_ms, egl_target->pacing_file);
     return egl_target;
 }
 
@@ -278,10 +289,6 @@ static void bb10_renderer_target_egl_destroy(void* data)
         return;
 
     bb10_renderer_target_clear_window(target);
-    if (target->trace_fd >= 0) {
-        close(target->trace_fd);
-        target->trace_fd = -1;
-    }
     bb10_log("renderer target destroyed host_fd=%d frames=%llu",
             target->host_fd, (unsigned long long)target->frame_count);
     free(target);
@@ -644,15 +651,17 @@ static void bb10_renderer_target_egl_frame_rendered(void* data)
     target->last_frame_complete = now;
     target->frame_count++;
 
-    /* b63: adaptive pacing — the app writes the target frame interval into
-     * min-frame-dynamic.txt (200=5fps load, 33=30fps active, 100=10fps idle).
-     * Re-read every 15 frames so a load-phase throttle takes effect within
-     * ~0.5s, before the first-paint tile storm can flood the driver. */
-    if ((target->frame_count % 15) == 0) {
-        FILE* dyn = fopen("/accounts/1000/shared/misc/BB10browser/min-frame-dynamic.txt", "r");
+    /* b63/b80: the app publishes its target interval through a per-session
+     * /dev/shmem file. Poll by elapsed time so a 2fps deep-idle target can
+     * still return to active speed within one frame after touch. */
+    if (!target->have_pacing_check ||
+            bb10_timespec_diff_ms(&target->last_pacing_check, &now) >= 250) {
+        FILE* dyn = fopen(target->pacing_file, "r");
+        target->last_pacing_check = now;
+        target->have_pacing_check = 1;
         if (dyn) {
             int v = -1;
-            if (fscanf(dyn, "%d", &v) == 1 && v >= 0 && v <= 200 &&
+            if (fscanf(dyn, "%d", &v) == 1 && v >= 0 && v <= 600 &&
                     v != target->min_frame_interval_ms) {
                 target->min_frame_interval_ms = v;
                 bb10_log("adaptive-pacing min_frame_ms=%d", v);
@@ -661,8 +670,9 @@ static void bb10_renderer_target_egl_frame_rendered(void* data)
         }
     }
 
-    /* Keep the render callback non-blocking. The previous fsync/sleep path made
-     * heavy pages block inside WPE's frame-completion path. */
+    /* Keep one low-rate trace in child stderr. b78 routes that stream to RAM;
+     * the former duplicate backend-trace.log flash write was a vm_pageio
+     * trigger with no additional diagnostic value. */
     if (target->frame_count == 1 || (target->frame_count % 90) == 0) {
         int64_t elapsed_since_first =
             bb10_timespec_diff_ms(&target->first_frame_complete, &now);
@@ -672,20 +682,6 @@ static void bb10_renderer_target_egl_frame_rendered(void* data)
                 (unsigned long long)target->frame_count,
                 target->min_frame_interval_ms,
                 (long long)elapsed_since_first);
-
-        if (target->trace_fd == -1) {
-            const char* trace_path =
-                "/accounts/1000/shared/misc/BB10browser/backend-trace.log";
-            target->trace_fd = open(trace_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
-            if (target->trace_fd < 0) {
-                bb10_log("backend-trace open failed path=%s errno=%d %s",
-                        trace_path, errno, strerror(errno));
-                target->trace_fd = -2;
-            }
-        }
-
-        if (target->trace_fd >= 0 && len > 0)
-            write(target->trace_fd, line, (size_t)len);
 
         if (len > 0) {
             /* Strip trailing newline for the child stderr log line. */
@@ -705,10 +701,6 @@ static void bb10_renderer_target_egl_deinitialize(void* data)
         return;
 
     bb10_renderer_target_clear_window(target);
-    if (target->trace_fd >= 0) {
-        close(target->trace_fd);
-        target->trace_fd = -1;
-    }
     target->width = 0;
     target->height = 0;
     bb10_log("renderer target deinitialized host_fd=%d", target->host_fd);

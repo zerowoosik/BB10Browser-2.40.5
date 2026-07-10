@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b79"
+#define APP_VERSION "b80"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -73,6 +73,8 @@
  * vm_pageio kernel bug even after b77 fixed the app-side storm.
  * child-log-dir.txt: "flash" restores data/logs, any other value = dir. */
 static char g_child_log_dir[128] = "/dev/shmem";
+#define WPE_PACING_PATH_LEN 128
+static char g_wpe_pacing_file[WPE_PACING_PATH_LEN];
 #define CWD_LOG_DIR "logs"
 #define CWD_DEBUG_LOG_FILE CWD_LOG_DIR "/debug.log"
 #define BROWSER_DEFAULT_URL "https://m.naver.com/"
@@ -428,6 +430,13 @@ static bool g_touch_log_dirty;
 static long long g_runtime_log_last_flush_ms;
 static int g_crash_shared_fd = -1;
 static int g_crash_sandbox_fd = -1;
+static const char *g_runtime_debug_log_path;
+static bool g_native_overlay_dirty = true;
+static bool g_native_surface_check_pending = true;
+static unsigned long long g_native_loop_count;
+static unsigned long long g_native_overlay_swap_count;
+static unsigned long long g_native_overlay_skip_count;
+static long long g_native_overlay_last_stats_ms;
 static void *g_wpe_library_handle;
 static void *g_wpe_core_handle;
 static void *g_glib_handle;
@@ -504,6 +513,7 @@ static wpe_html_smoke_state_t g_wpe_html_smoke = {
 };
 
 static long long now_ms(void);
+static void app_log(const char *format, ...);
 static void pump_glib_main_context(const char *reason, unsigned passes);
 
 static void copy_shared_debug_tail_to_path(const char *path)
@@ -729,6 +739,32 @@ static bool read_config_text(const char *shared_path,
     return false;
 }
 
+/* b80: frame pacing is cross-process control traffic, not durable user data.
+ * Keep it in QNX shared RAM so WebProcess polling never reaches devb-sdmmc. */
+static bool write_wpe_pacing_file(int target_ms, const char *reason)
+{
+    FILE *file;
+
+    if (!g_wpe_pacing_file[0]) {
+        app_log("GATE9_PACING_RAM_WRITE_FAIL reason=%s target_ms=%d error=path-unset",
+                reason ? reason : "unknown", target_ms);
+        return false;
+    }
+
+    file = fopen(g_wpe_pacing_file, "w");
+    if (!file) {
+        app_log("GATE9_PACING_RAM_WRITE_FAIL reason=%s target_ms=%d path=%s errno=%d %s",
+                reason ? reason : "unknown", target_ms, g_wpe_pacing_file,
+                errno, strerror(errno));
+        return false;
+    }
+    fprintf(file, "%d\n", target_ms);
+    fclose(file);
+    app_log("GATE9_PACING_RAM_WRITE reason=%s target_ms=%d path=%s",
+            reason ? reason : "unknown", target_ms, g_wpe_pacing_file);
+    return true;
+}
+
 static void log_line(FILE *file, const char *tag, const char *format, va_list args)
 {
     if (!file) {
@@ -843,33 +879,58 @@ static void open_app_logs(void)
 {
     char cwd[512];
     const char *home = getenv("HOME");
-    FILE *sandbox_marker;
+    FILE *sandbox_marker = NULL;
+    bool shared_log_opened = false;
+    int shared_log_errno = 0;
 
     mkdir_if_needed("/accounts/1000/shared/misc");
     if (mkdir_if_needed(LOG_DIR) != 0) {
         fprintf(stderr, "APP: failed to create log dir %s: %s\n", LOG_DIR, strerror(errno));
     }
+    mkdir_if_needed("data");
+    mkdir_if_needed(SANDBOX_LOG_DIR);
 
     g_debug_log = fopen(DEBUG_LOG_FILE, "a");
     if (!g_debug_log) {
+        shared_log_errno = errno;
         fprintf(stderr, "APP: failed to open %s: %s\n", DEBUG_LOG_FILE, strerror(errno));
     } else {
+        shared_log_opened = true;
+        g_runtime_debug_log_path = DEBUG_LOG_FILE;
+    }
+
+    /* b80: a root-created shared folder once had mode 2755 on Q5, so the
+     * app silently lost its only persistent runtime log. Keep exactly one
+     * buffered flash log, but fall back to appdata when shared creation is
+     * denied. Never truncate the fallback with the normal marker file. */
+    if (!g_debug_log) {
+        g_debug_log = fopen(SANDBOX_DEBUG_LOG_FILE, "a");
+        if (!g_debug_log) {
+            fprintf(stderr, "APP: failed to open fallback %s: %s\n",
+                    SANDBOX_DEBUG_LOG_FILE, strerror(errno));
+        } else {
+            g_runtime_debug_log_path = SANDBOX_DEBUG_LOG_FILE;
+            fprintf(stderr, "APP: using sandbox runtime log fallback %s\n",
+                    SANDBOX_DEBUG_LOG_FILE);
+        }
+    }
+    if (g_debug_log) {
         setvbuf(g_debug_log, g_debug_log_buffer, _IOFBF,
                 sizeof(g_debug_log_buffer));
     }
     g_crash_shared_fd = open(DEBUG_LOG_FILE,
             O_WRONLY | O_CREAT | O_APPEND, 0666);
 
-    mkdir_if_needed("data");
-    mkdir_if_needed(SANDBOX_LOG_DIR);
-    sandbox_marker = fopen(SANDBOX_DEBUG_LOG_FILE, "w");
-    if (sandbox_marker) {
-        fputs("b77 runtime log: /accounts/1000/shared/misc/BB10browser/debug.log\n",
-                sandbox_marker);
-        fclose(sandbox_marker);
-    } else {
-        fprintf(stderr, "APP: failed to write %s marker: %s\n",
-                SANDBOX_DEBUG_LOG_FILE, strerror(errno));
+    if (shared_log_opened) {
+        sandbox_marker = fopen(SANDBOX_DEBUG_LOG_FILE, "w");
+        if (sandbox_marker) {
+            fputs("b80 runtime log: /accounts/1000/shared/misc/BB10browser/debug.log\n",
+                    sandbox_marker);
+            fclose(sandbox_marker);
+        } else {
+            fprintf(stderr, "APP: failed to write %s marker: %s\n",
+                    SANDBOX_DEBUG_LOG_FILE, strerror(errno));
+        }
     }
     g_crash_sandbox_fd = open(SANDBOX_DEBUG_LOG_FILE,
             O_WRONLY | O_CREAT | O_APPEND, 0666);
@@ -885,8 +946,10 @@ static void open_app_logs(void)
     if (!getcwd(cwd, sizeof(cwd))) {
         snprintf(cwd, sizeof(cwd), "unknown:%s", strerror(errno));
     }
-    app_log("log opened app=%s version=%s shared_dir=%s sandbox_log=%s cwd_log=%s cwd=%s home=%s",
-            APP_NAME, APP_VERSION, LOG_DIR, SANDBOX_DEBUG_LOG_FILE,
+    app_log("log opened app=%s version=%s runtime_log=%s shared_dir=%s shared_errno=%d sandbox_log=%s cwd_log=%s cwd=%s home=%s",
+            APP_NAME, APP_VERSION,
+            g_runtime_debug_log_path ? g_runtime_debug_log_path : "none",
+            LOG_DIR, shared_log_errno, SANDBOX_DEBUG_LOG_FILE,
             CWD_DEBUG_LOG_FILE, cwd, home ? home : "unset");
 }
 
@@ -1437,10 +1500,13 @@ static void configure_wpe_child_environment(void)
     setenv("BB10_WPE_WEB_Y", wpe_web_y, 1);
     setenv("BB10_WPE_WEB_WIDTH", wpe_web_width, 1);
     setenv("BB10_WPE_WEB_HEIGHT", wpe_web_height, 1);
+    snprintf(g_wpe_pacing_file, sizeof(g_wpe_pacing_file),
+            "/dev/shmem/bb10browser-pacing-%ld.txt", (long)getpid());
+    setenv("BB10_WPE_PACING_FILE", g_wpe_pacing_file, 1);
     /* Compositor frame pacing (backend BB10_WPE_MIN_FRAME_MS): naver's
      * JS animation storm right after commit is the prime suspect for the
-     * GPU-side kernel resets, so cap rendering at 20fps by default.
-     * Tunable via min-frame-ms.txt without a rebuild. */
+     * GPU-side kernel resets, so cap rendering at 20fps by default. b80
+     * also seeds the per-session RAM pacing file before any child exists. */
     {
         char frame_buf[32];
         const char *frame_source = NULL;
@@ -1451,13 +1517,15 @@ static void configure_wpe_child_environment(void)
                     frame_buf, sizeof(frame_buf), &frame_source)) {
             char *end = NULL;
             long parsed = strtol(frame_buf, &end, 10);
-            if (end != frame_buf && parsed >= 0 && parsed <= 200) {
+            if (end != frame_buf && parsed >= 0 && parsed <= 600) {
                 snprintf(frame_override, sizeof(frame_override), "%ld", parsed);
                 min_frame_ms = frame_override;
             }
         }
         setenv("BB10_WPE_MIN_FRAME_MS", min_frame_ms, 1);
-        app_log("GATE9_FRAME_CAP min_frame_ms=%s", min_frame_ms);
+        write_wpe_pacing_file(atoi(min_frame_ms), "startup");
+        app_log("GATE9_FRAME_CAP min_frame_ms=%s pacing_file=%s",
+                min_frame_ms, g_wpe_pacing_file);
     }
     /* b50: GPU completion fence (glFinish before frame-complete ack). The
      * driver hang is queue-depth sensitive; this keeps at most one frame in
@@ -1642,6 +1710,7 @@ static void set_jsc_status(app_state_t *state, bool ok, const char *format, ...)
     va_end(args);
 
     state->jsc_smoke_ran = true;
+    g_native_overlay_dirty = true;
     app_log("JSC_SMOKE_%s: %s", ok ? "OK" : "FAIL", state->jsc_status);
     fprintf(stderr, "JSC_SMOKE_%s: %s\n", ok ? "OK" : "FAIL", state->jsc_status);
 }
@@ -1657,6 +1726,7 @@ static void set_wpe_status(app_state_t *state, bool ok, const char *format, ...)
     va_end(args);
 
     state->wpe_smoke_ran = true;
+    g_native_overlay_dirty = true;
     app_log("WPE_LOAD_%s: %s", ok ? "OK" : "FAIL", state->wpe_status);
     fprintf(stderr, "WPE_LOAD_%s: %s\n", ok ? "OK" : "FAIL", state->wpe_status);
 }
@@ -1669,6 +1739,7 @@ static void set_browser_status(app_state_t *state, const char *format, ...)
     vsnprintf(state->browser_status, sizeof(state->browser_status), format, args);
     va_end(args);
 
+    g_native_overlay_dirty = true;
     app_log("BROWSER_STATUS: %s", state->browser_status);
 }
 
@@ -3440,8 +3511,8 @@ static void browser_check_poisoned_session(app_state_t *state)
     }
 }
 
-/* b63: three-band adaptive pacing driven by min-frame-dynamic.txt (the
- * backend re-reads it). The nondeterministic 'dies during first paint'
+/* b63/b80: three-band adaptive pacing, now carried through a per-session
+ * /dev/shmem file that the backend re-reads. The nondeterministic 'dies during first paint'
  * death is a GPU flood: naver's initial tile storm sometimes overruns the
  * driver before load-finished. Throttle the LOAD phase hard (5fps, 200ms/
  * frame) so the first-paint tiles are spread out and can never flood, then
@@ -3490,7 +3561,7 @@ static void browser_force_repaint(const char *reason)
 static void browser_update_idle_pacing(app_state_t *state)
 {
     int target_ms;
-    FILE *dyn;
+    const char *phase;
 
     if (!state || !state->browser_ready) {
         return;
@@ -3548,16 +3619,20 @@ static void browser_update_idle_pacing(app_state_t *state)
             browser_force_repaint("idle-show");
         }
     }
-    state->browser_pacing_ms = target_ms;
-    dyn = fopen(LOG_DIR "/min-frame-dynamic.txt", "w");
-    if (dyn) {
-        fprintf(dyn, "%d\n", target_ms);
-        fclose(dyn);
-    }
-    app_log("GATE9_PACING min_frame_ms=%d phase=%s", target_ms,
-            state->browser_load_in_progress ? "loading" :
+    phase = state->browser_load_in_progress ? "loading" :
             (target_ms == 500 ? "deep-idle" :
-             (target_ms == 100 ? "idle" : "active")));
+             (target_ms == browser_active_frame_ms() * 3 ? "idle" : "active"));
+    if (!write_wpe_pacing_file(target_ms, phase)) {
+        /* Do not turn a missing shmem transport into a new fopen/log storm.
+         * Keep the backend's last safe interval and retry only on phase change. */
+        state->browser_pacing_ms = target_ms;
+        app_log("GATE9_PACING min_frame_ms=%d phase=%s transport=ram-failed-static",
+                target_ms, phase);
+        return;
+    }
+    state->browser_pacing_ms = target_ms;
+    app_log("GATE9_PACING min_frame_ms=%d phase=%s transport=ram",
+            target_ms, phase);
 }
 
 /* b60: mid-session GL failure storms escalate to watchdog resets. On a
@@ -4690,8 +4765,13 @@ static void query_surface_size(app_state_t *state)
     eglQuerySurface(egl_disp, egl_surf, EGL_WIDTH, &width);
     eglQuerySurface(egl_disp, egl_surf, EGL_HEIGHT, &height);
 
-    state->screen_width = width;
-    state->screen_height = height;
+    if (state->screen_width != width || state->screen_height != height) {
+        app_log("GATE9_NATIVE_SURFACE_SIZE old=%dx%d new=%dx%d",
+                state->screen_width, state->screen_height, width, height);
+        state->screen_width = width;
+        state->screen_height = height;
+        g_native_overlay_dirty = true;
+    }
 }
 
 static void configure_native_overlay_window(void)
@@ -4726,6 +4806,8 @@ static void configure_native_overlay_window(void)
     } else {
         app_log("GATE6_NATIVE_OVERLAY_VISIBLE visible=%d", visible);
     }
+    g_native_overlay_dirty = true;
+    g_native_surface_check_pending = true;
 }
 
 static void draw_line(const char *text, int x, int y, float r, float g, float b)
@@ -4812,6 +4894,37 @@ static void render_status(const app_state_t *state)
     draw_line(line, 28, state->screen_height - 350, 0.86f, 0.89f, 0.92f);
 
     bbutil_swap();
+}
+
+/* b80: the WPE page is a separate child Screen window. Re-swapping this
+ * native toolbar on every main-loop pass only hammers the system Screen
+ * server; present it solely when the visible overlay state changes. */
+static bool present_native_overlay(app_state_t *state, bool force)
+{
+    if (!force && !g_native_overlay_dirty) {
+        g_native_overlay_skip_count++;
+        return false;
+    }
+
+    render_status(state);
+    state->frames++;
+    g_native_overlay_dirty = false;
+    g_native_overlay_swap_count++;
+    return true;
+}
+
+static void log_native_overlay_stats_if_due(void)
+{
+    long long now = now_ms();
+
+    if (g_native_overlay_last_stats_ms > 0 &&
+            now - g_native_overlay_last_stats_ms < 10000) {
+        return;
+    }
+    g_native_overlay_last_stats_ms = now;
+    app_log("GATE9_NATIVE_OVERLAY loops=%llu swaps=%llu skipped=%llu dirty=%d",
+            g_native_loop_count, g_native_overlay_swap_count,
+            g_native_overlay_skip_count, g_native_overlay_dirty ? 1 : 0);
 }
 
 static const char *screen_event_type_name(int type)
@@ -5317,6 +5430,9 @@ static void handle_screen_event(bps_event_t *event, app_state_t *state)
         int set_rc = -1;
         int never = SCREEN_SENSITIVITY_NEVER;
 
+        g_native_overlay_dirty = true;
+        g_native_surface_check_pending = true;
+
         if (screen_get_event_property_pv(screen_event, SCREEN_PROPERTY_WINDOW,
                     (void **)&child_window) != 0 || !child_window) {
             app_log("GATE9_FOREIGN_WINDOW_CREATE no window handle errno=%d", errno);
@@ -5336,6 +5452,10 @@ static void handle_screen_event(bps_event_t *event, app_state_t *state)
     }
     default:
         break;
+    }
+
+    if (!state->browser_ready) {
+        g_native_overlay_dirty = true;
     }
 
     if (type == SCREEN_EVENT_MTOUCH_PRETOUCH ||
@@ -5670,15 +5790,14 @@ int main(int argc, char *argv[])
     }
 
     query_surface_size(&g_state);
-    render_status(&g_state);
-    g_state.frames++;
+    g_native_surface_check_pending = false;
+    present_native_overlay(&g_state, true);
     app_log("first frame rendered before jsc smoke");
 
     if (run_gl_upload_repro(&g_state)) {
         /* Pure-GL driver reproduction ran instead of the browser: keep the
          * shell alive so the operator can read the on-screen verdict. */
-        render_status(&g_state);
-        g_state.frames++;
+        present_native_overlay(&g_state, true);
     } else {
 
     if (g_startup_smoke_enabled) {
@@ -5688,23 +5807,26 @@ int main(int argc, char *argv[])
                 "skipped (startup-smoke.txt=on to run)");
         app_log("GATE3_JSC_SMOKE_SKIPPED production-startup");
     }
-    render_status(&g_state);
-    g_state.frames++;
+    present_native_overlay(&g_state, true);
     app_log("post-jsc frame rendered");
 
     run_wpe_loader_smoke(&g_state);
     browser_start_gate5(&g_state);
     }
-    render_status(&g_state);
-    g_state.frames++;
+    present_native_overlay(&g_state, true);
     app_log("post-wpe frame rendered");
     flush_runtime_logs_if_due(true);
 
     while (!g_state.exit_requested) {
         bps_event_t *event = NULL;
+        int events_processed = 0;
+
+        g_native_loop_count++;
 
         for (;;) {
-            if (bps_get_event(&event, 0) != BPS_SUCCESS) {
+            int wait_ms = events_processed == 0 ? 16 : 0;
+
+            if (bps_get_event(&event, wait_ms) != BPS_SUCCESS) {
                 app_log("bps_get_event failed");
                 break;
             }
@@ -5719,6 +5841,8 @@ int main(int argc, char *argv[])
             if (domain == screen_get_domain()) {
                 handle_screen_event(event, &g_state);
             } else if (domain == virtualkeyboard_get_domain()) {
+                g_native_overlay_dirty = true;
+                g_native_surface_check_pending = true;
                 /* b60: the system keyboard is another GL client; pause our
                  * compositor while it animates so the driver never juggles
                  * both under load (the search-box-tap death). */
@@ -5729,11 +5853,18 @@ int main(int argc, char *argv[])
                     g_state.browser_vkb_resume_ms = now_ms() + 800;
                 }
             } else if (domain == navigator_get_domain()) {
+                g_native_overlay_dirty = true;
+                g_native_surface_check_pending = true;
                 app_log("NAVIGATOR_EVENT code=%d", code);
                 if (code == NAVIGATOR_EXIT) {
                     app_log("NAVIGATOR_EXIT_RECEIVED");
                     g_state.exit_requested = true;
                 }
+            }
+
+            events_processed++;
+            if (events_processed >= 32) {
+                break;
             }
         }
 
@@ -5759,9 +5890,12 @@ int main(int argc, char *argv[])
             browser_governor_resume_page(&g_state, "drain-stopped");
         }
         browser_check_memory_guard(&g_state);
-        query_surface_size(&g_state);
-        render_status(&g_state);
-        g_state.frames++;
+        if (g_native_surface_check_pending) {
+            query_surface_size(&g_state);
+            g_native_surface_check_pending = false;
+        }
+        present_native_overlay(&g_state, false);
+        log_native_overlay_stats_if_due();
         flush_runtime_logs_if_due(false);
     }
 

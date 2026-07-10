@@ -6,6 +6,7 @@ param(
     [string]$DeviceHost = '169.254.0.1',
     [string]$DeviceUser = 'root',
     [string]$RemoteBarDir = '/var/android',
+    [string]$SharedLogDir = '/accounts/1000/shared/misc/BB10browser',
     [string]$DebugLog = '/accounts/1000/shared/misc/BB10browser/debug.log',
     [int]$WaitForLogSeconds = 0,
     [switch]$CheckOnly,
@@ -69,8 +70,19 @@ if ($TailLogOnly) {
     exit 0
 }
 
+# b80: root mkdir plus umask 022 produced mode 2755 on Q5, preventing the
+# access_shared app user from creating debug.log. Normalize the directory on
+# every install while keeping ownership narrow; never chmod -R 777.
+Invoke-Device -Label 'prepare shared runtime log directory' -Command (
+    "mkdir -p $SharedLogDir; " +
+    "chown root:1000_shared $SharedLogDir; chmod 2775 $SharedLogDir; " +
+    "if [ -f $SharedLogDir/debug.log ]; then chmod 0664 $SharedLogDir/debug.log; fi; " +
+    "if [ -f $SharedLogDir/touch.log ]; then chmod 0664 $SharedLogDir/touch.log; fi; " +
+    "ls -ld $SharedLogDir"
+)
+
 if ($ClearLogBeforeInstall) {
-    Invoke-Device -Label 'clear debug log' -Command "rm -f $DebugLog; mkdir -p $(Split-Path $DebugLog -Parent)"
+    Invoke-Device -Label 'clear debug log' -Command "rm -f $DebugLog"
 }
 
 if (-not $SkipCopy) {

@@ -57,9 +57,27 @@ mkdir -p "${out_dir}"
   -lEGL \
   -lsocket
 
+if ! grep -aFq 'BB10_BACKEND_RAM_PACING_V1' "${out_lib}"; then
+  echo "Missing b80 RAM pacing marker in backend: ${out_lib}" >&2
+  exit 21
+fi
+for forbidden in \
+  '/accounts/1000/shared/misc/BB10browser/min-frame-dynamic.txt' \
+  '/accounts/1000/shared/misc/BB10browser/backend-trace.log'; do
+  if grep -aFq "${forbidden}" "${out_lib}"; then
+    echo "Forbidden flash runtime path remains in backend: ${forbidden}" >&2
+    exit 22
+  fi
+done
+if ! grep -aFq '/dev/shmem/bb10browser-pacing.txt' "${out_lib}"; then
+  echo "Missing b80 /dev/shmem pacing fallback in backend: ${out_lib}" >&2
+  exit 23
+fi
+
 file "${out_lib}"
 "${readelf}" -h "${out_lib}" | grep -E 'Class|Machine|OS/ABI'
 "${readelf}" -d "${out_lib}" | grep -E 'NEEDED|SONAME|RPATH|RUNPATH' || true
 "${nm}" -D "${out_lib}" | grep -E '_wpe_loader_interface|wpe_renderer_backend_egl_target_dispatch_frame_complete'
 
+echo "BB10_WPE_BACKEND_RAM_PACING_OK: ${out_lib}"
 echo "BB10_WPE_BACKEND_SKELETON_OK: ${out_lib}"
