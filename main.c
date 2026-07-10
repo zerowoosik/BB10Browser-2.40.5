@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b75"
+#define APP_VERSION "b76"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -51,6 +51,8 @@
 #define UA_FILE LOG_DIR "/ua.txt"
 #define AUTO_REMOTE_FILE LOG_DIR "/auto-remote.txt"
 #define DOM_PROBE_FILE LOG_DIR "/dom-probe.txt"
+#define STARTUP_SMOKE_FILE LOG_DIR "/startup-smoke.txt"
+#define TILE_COALESCE_FILE LOG_DIR "/tile-coalesce.txt"
 #define ALLOW_HEAVY_JS_FILE LOG_DIR "/allow-heavy-js.txt"
 #define MEM_GUARD_FILE LOG_DIR "/mem-guard.txt"
 #define SANDBOX_START_URL_FILE "data/start-url.txt"
@@ -58,6 +60,8 @@
 #define SANDBOX_UA_FILE "data/ua.txt"
 #define SANDBOX_AUTO_REMOTE_FILE "data/auto-remote.txt"
 #define SANDBOX_DOM_PROBE_FILE "data/dom-probe.txt"
+#define SANDBOX_STARTUP_SMOKE_FILE "data/startup-smoke.txt"
+#define SANDBOX_TILE_COALESCE_FILE "data/tile-coalesce.txt"
 #define SANDBOX_ALLOW_HEAVY_JS_FILE "data/allow-heavy-js.txt"
 #define SANDBOX_MEM_GUARD_FILE "data/mem-guard.txt"
 #define SHARED_CA_CERT_FILE LOG_DIR "/cacert.pem"
@@ -1034,6 +1038,9 @@ static const char *package_name_from_home(const char *home)
 static int g_render_scale_pct = 100;
 /* b62: DOM probe/dump is debug-only now; off unless dom-probe.txt=on. */
 static bool g_browser_dom_debug_enabled = false;
+/* b76: production startup skips the standalone diagnostics that duplicate
+ * work done by the real WebView. startup-smoke.txt=on restores them. */
+static bool g_startup_smoke_enabled = false;
 /* b74: zoom applied at gate5, kept for forced-repaint nudges. */
 static int g_browser_zoom_pct = 150;
 static bool browser_text_is_true(const char *text);
@@ -1241,6 +1248,37 @@ static void configure_wpe_child_environment(void)
         setenv("BB10_WPE_UPLOAD_FINISH_BYTES", ub_env, 1);
         app_log("GATE9_UPLOAD_BUDGET bytes=%lld source=%s", ub_bytes,
                 ub_source ? ub_source : "default");
+    }
+    {
+        /* b76: discard only queued tile updates that a newer update fully
+         * covers. Default off makes the first b76 run a clean baseline; the
+         * same BAR can then be relaunched with tile-coalesce.txt=on. */
+        char coalesce_buf[16];
+        const char *coalesce_source = NULL;
+        bool coalesce_enabled = false;
+
+        if (read_config_text(TILE_COALESCE_FILE, SANDBOX_TILE_COALESCE_FILE,
+                    coalesce_buf, sizeof(coalesce_buf), &coalesce_source)) {
+            coalesce_enabled = browser_text_is_true(coalesce_buf);
+        }
+        setenv("BB10_WPE_COALESCE_TILE_UPDATES",
+                coalesce_enabled ? "1" : "0", 1);
+        app_log("GATE9_TILE_COALESCE enabled=%d source=%s",
+                coalesce_enabled ? 1 : 0,
+                coalesce_source ? coalesce_source : "default-off");
+    }
+    {
+        char smoke_buf[16];
+        const char *smoke_source = NULL;
+
+        g_startup_smoke_enabled = false;
+        if (read_config_text(STARTUP_SMOKE_FILE, SANDBOX_STARTUP_SMOKE_FILE,
+                    smoke_buf, sizeof(smoke_buf), &smoke_source)) {
+            g_startup_smoke_enabled = browser_text_is_true(smoke_buf);
+        }
+        app_log("GATE3_STARTUP_SMOKE enabled=%d source=%s",
+                g_startup_smoke_enabled ? 1 : 0,
+                smoke_source ? smoke_source : "default-off");
     }
     snprintf(wpe_window_group, sizeof(wpe_window_group), "%ld", (long)getpid());
     snprintf(wpe_web_x, sizeof(wpe_web_x), "%d", 0);
@@ -2416,7 +2454,7 @@ static void browser_dom_probe_finished_cb(void *source_object, void *result, voi
     }
 }
 
-/* b75: log the page's own network waterfall. gapMs = time with NO request
+/* b76: log the page's own network waterfall. gapMs = time with NO request
  * in flight inside the resource span (CPU/scheduler-bound time); span ~=
  * netBusy means network-bound. top = slowest resources, s=start d=duration
  * w=wait(TTFB). This turns the "where do the seconds go" argument into
@@ -2454,6 +2492,42 @@ static void browser_waterfall_finished_cb(void *source_object, void *result, voi
     if (g_webkit_javascript_result_unref_fn) {
         g_webkit_javascript_result_unref_fn(javascript_result);
     }
+}
+
+/* b76: lightweight resource timing is independent of the expensive DOM dump.
+ * It runs once at load-finished and never serializes body text or outerHTML. */
+static void browser_probe_waterfall(const char *reason)
+{
+    static const char *waterfall_js =
+        "(function(){try{var es=performance.getEntriesByType('resource');"
+        "var sorted=es.slice().sort(function(a,b){return (b.responseEnd-b.startTime)-(a.responseEnd-a.startTime);});"
+        "var top=sorted.slice(0,8).map(function(e){var n=e.name.replace(/^https?:\\/\\//,'').slice(0,44);"
+        "return n+'|s'+Math.round(e.startTime)+'|d'+Math.round(e.responseEnd-e.startTime)+"
+        "'|w'+Math.round((e.responseStart||e.startTime)-e.startTime);});"
+        "var byS=es.slice().sort(function(a,b){return a.startTime-b.startTime;});"
+        "var gaps=0,lastEnd=0,transfer=0;"
+        "byS.forEach(function(e){if(e.startTime>lastEnd)gaps+=e.startTime-lastEnd;"
+        "if(e.responseEnd>lastEnd)lastEnd=e.responseEnd;transfer+=(e.transferSize||0);});"
+        "var t=performance.timing;var nav=t.navigationStart||0;"
+        "var paints=performance.getEntriesByType('paint');var fp=-1,fcp=-1;"
+        "paints.forEach(function(e){if(e.name==='first-paint')fp=Math.round(e.startTime);"
+        "if(e.name==='first-contentful-paint')fcp=Math.round(e.startTime);});"
+        "return JSON.stringify({count:es.length,spanMs:Math.round(lastEnd),gapMs:Math.round(gaps),"
+        "netBusyMs:Math.round(lastEnd-gaps),transferKB:Math.round(transfer/1024),"
+        "domContentMs:t.domContentLoadedEventEnd>0?t.domContentLoadedEventEnd-nav:-1,"
+        "loadEventMs:t.loadEventEnd>0?t.loadEventEnd-nav:-1,firstPaintMs:fp,firstContentfulPaintMs:fcp,top:top});}"
+        "catch(err){return 'ERR:'+String(err&&err.message||err);}})()";
+
+    if (!g_webkit_view || !g_webkit_web_view_run_javascript_fn) {
+        app_log("GATE6_WATERFALL_UNAVAILABLE reason=%s", reason ? reason : "?");
+        return;
+    }
+    app_log("GATE6_WATERFALL_START reason=%s", reason ? reason : "?");
+    g_webkit_web_view_run_javascript_fn(g_webkit_view,
+            waterfall_js,
+            NULL,
+            browser_waterfall_finished_cb,
+            (void *)(reason ? reason : "unknown"));
 }
 
 /* b52: save the full JS-rendered DOM to a file so it can be pulled to a PC
@@ -2597,28 +2671,6 @@ static void browser_probe_dom(const char *reason)
                 NULL,
                 browser_dom_dump_finished_cb,
                 NULL);
-    }
-    if (strcmp(reason, "load-finished") == 0 ||
-            strncmp(reason, "post-load", 9) == 0) {
-        static const char *waterfall_js =
-            "(function(){try{var es=performance.getEntriesByType('resource');"
-            "var sorted=es.slice().sort(function(a,b){return (b.responseEnd-b.startTime)-(a.responseEnd-a.startTime);});"
-            "var top=sorted.slice(0,8).map(function(e){var n=e.name.replace(/^https?:\\/\\//,'').slice(0,44);"
-            "return n+'|s'+Math.round(e.startTime)+'|d'+Math.round(e.responseEnd-e.startTime)+"
-            "'|w'+Math.round((e.responseStart||e.startTime)-e.startTime);});"
-            "var byS=es.slice().sort(function(a,b){return a.startTime-b.startTime;});"
-            "var gaps=0,lastEnd=0,span=0;"
-            "byS.forEach(function(e){if(e.startTime>lastEnd)gaps+=e.startTime-lastEnd;"
-            "if(e.responseEnd>lastEnd)lastEnd=e.responseEnd;});span=Math.round(lastEnd);"
-            "var t=performance.timing;var lf=t.loadEventEnd>0?t.loadEventEnd-t.navigationStart:-1;"
-            "return JSON.stringify({count:es.length,spanMs:span,gapMs:Math.round(gaps),"
-            "netBusyMs:Math.round(span-gaps),loadEventMs:lf,top:top});}"
-            "catch(err){return 'ERR:'+String(err&&err.message||err);}})()";
-        g_webkit_web_view_run_javascript_fn(g_webkit_view,
-                waterfall_js,
-                NULL,
-                browser_waterfall_finished_cb,
-                (void *)reason);
     }
 }
 
@@ -2776,6 +2828,7 @@ static void webkit_load_changed_cb(void *web_view, int load_event, void *user_da
             app_log("GATE5_LOAD_FINISHED title=%s url=%s",
                     g_state.browser_title[0] ? g_state.browser_title : "(untitled)",
                     g_state.browser_committed_url[0] ? g_state.browser_committed_url : "(unknown)");
+            browser_probe_waterfall("load-finished");
             browser_probe_dom("load-finished");
         }
     }
@@ -4023,30 +4076,34 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     browser_apply_mobile_user_agent();
     connect_webkit_load_diagnostics(g_webkit_view);
 
-    webkit_web_view_load_html_fn(g_webkit_view, html, "about:blank");
-    app_log("wpe startup placeholder load_html called");
+    if (g_startup_smoke_enabled) {
+        webkit_web_view_load_html_fn(g_webkit_view, html, "about:blank");
+        app_log("wpe startup placeholder load_html called");
 
-    if (wait_for_webkit_title_contains(webkit_web_view_get_title_fn,
-                g_webkit_view,
-                "BB10Browser Loading",
-                "startup-placeholder",
-                120,
-                local_title,
-                sizeof(local_title),
-                &wait_pass)) {
-        app_log("GATE6_STARTUP_PLACEHOLDER_LOADED wait_pass=%u title=%s viewport=%dx%d",
-                wait_pass,
-                local_title[0] ? local_title : "(null)",
-                state->browser_view_width,
-                state->browser_view_height);
+        if (wait_for_webkit_title_contains(webkit_web_view_get_title_fn,
+                    g_webkit_view,
+                    "BB10Browser Loading",
+                    "startup-placeholder",
+                    120,
+                    local_title,
+                    sizeof(local_title),
+                    &wait_pass)) {
+            app_log("GATE6_STARTUP_PLACEHOLDER_LOADED wait_pass=%u title=%s viewport=%dx%d",
+                    wait_pass,
+                    local_title[0] ? local_title : "(null)",
+                    state->browser_view_width,
+                    state->browser_view_height);
+        } else {
+            app_log("GATE6_STARTUP_PLACEHOLDER_PENDING wait_pass=%u title=%s viewport=%dx%d",
+                    wait_pass,
+                    local_title[0] ? local_title : "(null)",
+                    state->browser_view_width,
+                    state->browser_view_height);
+        }
+        browser_pump_briefly("gate6-startup-placeholder", 2);
     } else {
-        app_log("GATE6_STARTUP_PLACEHOLDER_PENDING wait_pass=%u title=%s viewport=%dx%d",
-                wait_pass,
-                local_title[0] ? local_title : "(null)",
-                state->browser_view_width,
-                state->browser_view_height);
+        app_log("GATE6_STARTUP_PLACEHOLDER_SKIPPED production-startup");
     }
-    browser_pump_briefly("gate6-startup-placeholder", 2);
 
     state->gate = PORT_GATE_WPE;
     set_wpe_status(state, true, "WPE_HTML_OK view=%p renderer_fd=%d",
@@ -5435,7 +5492,13 @@ int main(int argc, char *argv[])
         g_state.frames++;
     } else {
 
-    run_jsc_runtime_smoke(&g_state);
+    if (g_startup_smoke_enabled) {
+        run_jsc_runtime_smoke(&g_state);
+    } else {
+        snprintf(g_state.jsc_status, sizeof(g_state.jsc_status),
+                "skipped (startup-smoke.txt=on to run)");
+        app_log("GATE3_JSC_SMOKE_SKIPPED production-startup");
+    }
     render_status(&g_state);
     g_state.frames++;
     app_log("post-jsc frame rendered");

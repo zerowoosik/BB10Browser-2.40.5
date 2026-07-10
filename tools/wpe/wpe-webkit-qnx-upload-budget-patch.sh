@@ -9,12 +9,13 @@
 # phone). Per-band glGetError (AUDIT_FIX5B) round-trips but does not force
 # completion, so staging accumulates across tiles.
 #
-# Fix, per Chromium's Qualcomm "1MB copy per flush to avoid unwanted cache
-# growth" workaround, strengthened for this driver: count every uploaded
-# band; each time the running total crosses the budget (default 1MB,
-# BB10_WPE_UPLOAD_FINISH_BYTES, 0 disables), glFinish() so the driver fully
-# drains before more data is queued. No tile deferral, no retry machinery -
-# the burst is bounded at the only choke point every tile upload passes.
+# Chromium's Qualcomm workaround caps each CHROMIUM_copy_texture operation at
+# 1,048,576 bytes and flushes scheduled copies to avoid cache growth; it does
+# not prescribe glFinish after every generic texture upload. BB10's stronger
+# behavior is device evidence-driven: count every uploaded band and each time
+# the running total crosses the budget (default 1MB,
+# BB10_WPE_UPLOAD_FINISH_BYTES, 0 disables), glFinish() so this 2012 QNX driver
+# fully drains before more data is queued. No tile deferral or retry machinery.
 set -euo pipefail
 
 webkit_source="${WEBKIT_SOURCE:-/workspace/.bb10-build/wpewebkit/wpewebkit-2.40.5}"
@@ -72,8 +73,8 @@ if anchor2 not in text:
     raise SystemExit("band-advance anchor not found")
 replacement2 = """                // BB10BROWSER_UPLOAD_BUDGET_V1: drain the driver every
                 // budget's worth of uploaded bands so a first-paint burst can
-                // never queue unbounded (Chromium's Qualcomm 1MB-per-flush
-                // workaround, with glFinish for this older driver).
+                // never queue unbounded. Chromium caps its Qualcomm copy path
+                // at 1MB; BB10 empirically needs the stronger glFinish drain.
                 bb10UploadedSinceDrain += (long long)rows * targetRect.width() * bytesPerPixel;
                 if (bb10UploadDrainBudget() > 0 && bb10UploadedSinceDrain >= bb10UploadDrainBudget()) {
                     glFinish();

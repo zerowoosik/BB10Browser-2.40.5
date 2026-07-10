@@ -1,4 +1,4 @@
-# BB10Browser — Codex 인계 문서 (2026-07-10 기준, b75)
+# BB10Browser — Codex 인계 문서 (2026-07-10 기준, b76 소스)
 
 이 문서 하나로 프로젝트를 이어받아 작업할 수 있도록 작성됨. 아래 내용은 전부
 실측·로그로 검증된 사실이며, "지뢰 지도" 섹션의 금지사항은 위반 시 **폰이
@@ -119,19 +119,26 @@ slay -9 -f BB10Browser; . /base/scripts/sudtools.sh; sud_install_package_2 -T 15
 | 9 | 물리키 전역 단축키(j=모드전환 등) → 재로드 폭주 | 모든 키를 웹뷰로 전달 | main.c b61 |
 | 10 | 짧은 스크롤이 탭 클릭으로 오인 → 링크 오클릭 | 슬롭 20px + 350ms 시간 게이트 | main.c b68 |
 | 11 | JSC_watchdog env → 앱 프로세스 스모크 VM에서 8초 후 타이머 발화 → 앱 세그폴트 | JSC_watchdog 설정 금지 | main.c b66 |
-| 12 | EGL fence sync/타이머 쿼리 | **절대 추가 금지** (Adreno 2xx 드라이버 결함 — Qualcomm 공식 + Chromium 버그리스트) | — |
+| 12 | EGL fence sync/타이머 쿼리 | **절대 추가 금지** (Chromium이 Adreno 2xx/3xx `EGL_KHR_wait_sync` 크래시와 timestamp-query 결함을 명시) | — |
 | 13 | pixman NEON: 컴파일만으로는 안 됨 — 런타임 CPU 감지에 QNX 분기가 없어 영원히 비활성 | detect_cpu_features에 __QNXNTO__ 분기 하드코딩 | neon-deps-rebuild.sh 내장 패치 |
 | 14 | libz NEEDED가 재링크마다 /workspace 절대경로로 박힘 → 디바이스 dlopen 실패 | fix-libz-needed.py (재빌드 스크립트가 자동 실행) | — |
 | 15 | GL 세션 강제종료(slay/msg::stop) → 드라이버 오염 → 다음 세션 0x505 연발(화면 깨짐) | 세션 전환은 재부팅으로만. 앱에 오염 감지기 있음(스탠드다운) | main.c b59 |
 | 16 | 부팅 직후(수 분 내) 앱 실행 → 사망 확률 급증 | 부팅 후 2~3분 대기 수칙 (코드 가드는 미구현 — TODO) | — |
 
 ### 참고 문서 (지뢰 지도의 외부 근거)
-- Chromium GPU driver bug list (GPU별 우회책 DB — 1MB-per-flush, Adreno 2xx
-  EGL sync 크래시, exit_on_context_lost):
+- Chromium GPU driver bug list (현재 — Adreno 2xx/3xx EGL wait-sync 크래시,
+  timestamp-query 결함, Adreno context-lost 복구 실패):
   https://chromium.googlesource.com/chromium/src/+/master/gpu/config/gpu_driver_bug_list.json
-- Qualcomm Adreno Best Practices (fence sync 금지 공식 근거, 타일 렌더러 구조):
+- Chromium 과거 우회책 (Adreno `CHROMIUM_copy_texture`의 **단일 copy 크기를
+  1,048,576바이트로 제한**하는 `max_copy_texture_chromium_size_1048576`):
+  https://chromium.googlesource.com/chromium/src/+/d740da257583289dbebd2eb37e8668928fac5ead/gpu/config/gpu_driver_bug_list.json
+  주의: 이는 generic texture upload마다 1MB 후 `glFinish`하라는 규칙이 아니다.
+  BB10의 1MB `glFinish` 밸브는 Chromium 아이디어를 더 강하게 적용한 뒤
+  실기기 3연속 생존/사망 A/B로 유지가 결정된 별도 장치 우회책이다.
+- Qualcomm Adreno Best Practices (타일 렌더러 구조와 배치 원칙의 참고):
   https://docs.qualcomm.com/doc/80-78185-2/topic/mobile_best_practices.html
-- freedreno/Mesa (오픈 드라이버 — a2xx 미검증+리눅스 DRM 전용 → 드라이버 교체 불가 판정):
+- freedreno/Mesa (Adreno 타일/GMEM 구조와 Linux DRM 기반 드라이버 참고;
+  QNX 드라이버의 drop-in 대체물은 아님):
   https://docs.mesa3d.org/drivers/freedreno.html
 
 ## 4. 성능 현황 (2026-07-10 밤 기준)
@@ -155,10 +162,11 @@ slay -9 -f BB10Browser; . /base/scripts/sudtools.sh; sud_install_package_2 -T 15
    ("갸우뚱"). berrybrowser(같은 폰, 2.42.5, 절반해상도, 60fps)가 더 빠름
    → 남은 용의자: 네트워크 워터폴(사용자는 아니라고 봄), 프레임 묶인 JS
    스케줄러, 레이아웃, 해상도당 픽셀량, 2.42 컴포지터 개선분.
-   **b75에 워터폴 측정 프로브 탑재됨(미실행!)**: dom-probe.txt=on 상태로
-   로드하면 debug.log에 `GATE6_WATERFALL reason=... {count,spanMs,gapMs,
-   netBusyMs,loadEventMs,top[8]}` 이 찍힘. gapMs(요청 공백=CPU측)와
-   netBusyMs(네트워크측)로 범인 분리. **이 측정이 다음 작업의 출발점.**
+   **b76 소스에서 워터폴을 무거운 DOM 덤프와 분리함**: 정상 로드 완료 시
+   debug.log에 `GATE6_WATERFALL reason=... {count,spanMs,gapMs,netBusyMs,
+   transferKB,domContentMs,loadEventMs,firstPaintMs,firstContentfulPaintMs,
+   top[8]}` 이 한 번 찍힌다. `dom-probe.txt=off`여도 동작하며 outerHTML은
+   직렬화하지 않는다.
 3. 시작 느림: 앱 실행→네이버 시작까지 ~13초 (WPE 스모크 ~10초 포함).
    스모크 생략은 renderer_fd 재사용 의존성 때문에 신중히 분리 필요.
 4. b74의 복귀 리페인트(숨김→터치 시 화면 정지 수정)와 fps 노브
@@ -173,7 +181,9 @@ upload-budget.txt 드레인 바이트 (기본 1048576, 0=끔)
 active-frame-ms.txt 활성 프레임 간격 (기본 33=30fps, 16=60fps) [b74+]
 zoom-level.txt   150 (선명 레이아웃 확대)
 render-downscale.txt 100 (원해상도; 200=절반해상도)
-dom-probe.txt    on|off — 진단 JS 프로브 + DOM 덤프 + 워터폴(b75)
+dom-probe.txt    on|off — 무거운 진단 JS 프로브 + DOM 덤프 (기본 off)
+startup-smoke.txt on|off — JSC/placeholder 시작 진단 (b76 기본 off)
+tile-coalesce.txt on|off — 완전히 덮인 타일 업데이트 제거 (b76 A/B, 기본 off)
 min-frame-ms.txt 정적 프레임 하한 (dynamic이 덮어씀)
 ```
 
@@ -189,11 +199,12 @@ debug.log (shared/misc/BB10browser/):
   GATE9_IDLE_HIDE / IDLE_SHOW / FORCE_REPAINT
   GATE9_POISONED_SESSION / STORM      ← 자기방어 발동
   GATE7_MEM_WATCH freemem_mb=N        ← 10초 주기 메모리 추이
-  GATE6_WATERFALL reason=... {json}   ← b75 워터폴 (dom-probe=on 필요)
+  GATE6_WATERFALL reason=... {json}   ← b76 경량 워터폴 (정상 로드마다 1회)
 
 wpe-child-0-N.stderr.log (appdata .../data/logs/):
   wpe-wrapper: ... jsc_jit=true|false ← 웹프로세스의 실제 JIT 상태 (진실!)
   [WEBKIT] bb10 texGL upload-drain kb=N  ← 밸브 작동 증거
+  [WEBKIT] bb10 tile-coalesce ...      ← b76 제거 업데이트/픽셀 누계
   [WEBKIT] bb10 texGL upload-fail ... err=0x505 ← 드라이버 오염/압박 서명
   bb10-wpe-backend: backend-trace frame=N interval_ms=N ← 실제 프레임 페이싱
   [WEBKIT] bb10 memoryFootprint=NMB   ← 웹프로세스 힙 추이 (성장 정지=JS 멈춤)
@@ -219,14 +230,14 @@ wpe-child-0-N.stderr.log (appdata .../data/logs/):
 
 ## 7. 다음 작업 큐 (우선순위)
 
-1. **b74 사망 로그 분석** (유휴 킬러 — b72 방어를 뚫음. 숨김 상태에서도
+1. **b76 tile-coalesce OFF/ON A/B**: 동일 BAR, 매 세션 재부팅. 시작→URL,
+   URL→LOAD_FINISHED, upload-drain 횟수/KB, coalesce 누계를 비교한다.
+2. **b76 경량 워터폴 측정** (`dom-probe=off`, 1회 로드) → gapMs vs
+   netBusyMs로 네트워크/CPU 비중 확정.
+3. **b74 계열 사망 로그 분석** (유휴 킬러 — b72 방어를 뚫음. 숨김 상태에서도
    죽는지, IDLE_HIDE 이후인지 확인이 관건)
-2. **b75 워터폴 측정** (dom-probe=on, 1회 로드, GATE6_WATERFALL 수거)
-   → gapMs vs netBusyMs로 속도 범인 확정 → 처방 (연결수/TLS 재사용은
-   libsoup 설정, 프레임 스케줄러면 active-frame-ms=16 실험, CPU면 해상도/2.42 논의)
-3. b74 복귀 리페인트 검증 (방치→터치→화면 살아나는지)
-4. 60fps 실험 (active-frame-ms.txt=16) — 스크롤 손맛 + rAF 스케줄러 가설 판정
-5. 시작 스모크 10초 제거 (renderer_fd 의존성 분리 설계 필요)
+4. b74 복귀 리페인트 검증 (방치→터치→화면 살아나는지)
+5. 60fps 실험 (active-frame-ms.txt=16) — 스크롤 손맛 + rAF 스케줄러 가설 판정
 6. 부팅 직후 실행 가드 (uptime<180s면 로드 지연) — 미구현
 7. (장기) Cascades/QML 전환 검토 — ForeignWindowControl로 WPE 렌더 경로
    그대로 유지 가능 확인됨. 안정화 완료 후.

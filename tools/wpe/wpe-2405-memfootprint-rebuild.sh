@@ -51,6 +51,9 @@ WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-webkit-qnx-nor
 echo "Applying audit fixes (shed-storm removal etc.)..."
 WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-webkit-qnx-audit-fixes-patch.sh
 
+echo "Applying superseded tile-update coalescing patch..."
+WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-webkit-qnx-tile-coalesce-patch.sh
+
 echo "Applying upload drain budget (1MB-per-finish)..."
 WEBKIT_SOURCE="${webkit_source}" bash /host-project/tools/wpe/wpe-webkit-qnx-upload-budget-patch.sh
 
