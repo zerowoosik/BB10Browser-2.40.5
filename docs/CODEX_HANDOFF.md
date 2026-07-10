@@ -1,4 +1,4 @@
-# BB10Browser — Codex 인계 문서 (2026-07-10 기준, b76 소스)
+# BB10Browser — Codex 인계 문서 (2026-07-11 기준, b77 소스)
 
 이 문서 하나로 프로젝트를 이어받아 작업할 수 있도록 작성됨. 아래 내용은 전부
 실측·로그로 검증된 사실이며, "지뢰 지도" 섹션의 금지사항은 위반 시 **폰이
@@ -89,12 +89,13 @@ docker run --rm -e WPE_BUNDLE_ROOT=/host-project/.bb10-build/wpe-runtime/qnx-arm
 set QNX_HOST=C:\bbndk_api\host_10_3_1_12\win32\x86&& set QNX_TARGET=C:\bbndk_api\target_10_3_1_995\qnx6&& \
 cd /d C:\bb10dev\BB10Browser&& make.exe package-wpe-smoke
 
-# 6) 설치 (디바이스, 반드시 앱 정지 후):
+# 6) 설치 (디바이스, 반드시 앱이 실행 중이 아님을 확인 후):
 PSCP로 /var/android/에 업로드 후:
-slay -9 -f BB10Browser; . /base/scripts/sudtools.sh; sud_install_package_2 -T 150 /var/android/BB10Browser-Device-Debug.bar
+. /base/scripts/sudtools.sh; sud_install_package_2 -T 150 /var/android/BB10Browser-Device-Debug.bar
 # ⚠ 루팅롬 규칙: 부팅 5분 후부터 설치 가능. 개발자모드 필요 (워치독 리셋마다 풀릴 수 있음
 #   → failure 881 "no debug token" → 사용자에게 개발자모드 재활성화 요청. 디버그 토큰은 원래 없음).
-# ⚠ 설치의 slay가 실행 중 GL 세션을 죽이면 드라이버 오염 → 설치 후 반드시 재부팅 권장.
+# ⚠ 실행 중이면 slay/msg::stop으로 끄지 말고 사용자가 재부팅한 뒤 설치한다.
+#   이미 재부팅했고 관련 프로세스가 없다면 설치 뒤 추가 재부팅은 필요 없다.
 
 # 7) 실행:
 # 전면(화면 표시, 아이콘 탭과 동일): blackberry-deploy.bat -launchApp 169.254.0.1 -password asdf -package-fullname com.example.BB10Browser.testDev_BB10Browsera00de158
@@ -124,6 +125,7 @@ slay -9 -f BB10Browser; . /base/scripts/sudtools.sh; sud_install_package_2 -T 15
 | 14 | libz NEEDED가 재링크마다 /workspace 절대경로로 박힘 → 디바이스 dlopen 실패 | fix-libz-needed.py (재빌드 스크립트가 자동 실행) | — |
 | 15 | GL 세션 강제종료(slay/msg::stop) → 드라이버 오염 → 다음 세션 0x505 연발(화면 깨짐) | 세션 전환은 재부팅으로만. 앱에 오염 감지기 있음(스탠드다운) | main.c b59 |
 | 16 | 부팅 직후(수 분 내) 앱 실행 → 사망 확률 급증 | 부팅 후 2~3분 대기 수칙 (코드 가드는 미구현 — TODO) | — |
+| 17 | **모든 진단 로그 줄을 공유+샌드박스에 이중 기록하고 각각 fsync** + 32KB 미만 child log에 음수 `SEEK_END` → b76에서 브라우저 PID의 io-blk lseek 오류 2,516회, devb-sdmmc CPU 32.73%, `vm_pageio@301` 커널 트랩 | **b77: 공유 debug.log만 32KB 버퍼/최대 5초 flush, fsync 제거, GLib 로그 5초 요약, 최초 무조건 pidin 덤프 제거, signal-handler tail 복사 제거, child log 절대 오프셋 검사** | main.c |
 
 ### 참고 문서 (지뢰 지도의 외부 근거)
 - Chromium GPU driver bug list (현재 — Adreno 2xx/3xx EGL wait-sync 크래시,
@@ -152,12 +154,11 @@ slay -9 -f BB10Browser; . /base/scripts/sudtools.sh; sud_install_package_2 -T 15
 - 렌더: 원해상도 + zoom 150% (선명). berrybrowser는 절반해상도(흐림)로 속도를 삼.
 
 ### 미해결 문제 (우선순위순)
-1. **유휴/방치 사망 — 미해결.** 페이지가 다 뜬 뒤 방치하면 수 분~수십 분 내
-   워치독 리셋 (GL에러 0, 메모리 건강, 조용한 사망). b72(딥아이들 시 페이지
-   숨김=Page Visibility로 광고 갱신 중단)를 넣었지만 **b74에서도 방치 중
-   사망 발생 — 방어 실패 확인됨**. E3 사후분석에서는 사망 직전 광고 갱신
-   업로드 버스트(드레인 연발)가 관찰됐으나, b74 사망은 로그 미수거 상태.
-   다음 단서: b74 사망 세션 로그 분석부터.
+1. **유휴/방치 사망 — b77 검증 대기.** b76 사망 로그에서 Reset 0x100(kernel)
+   다음 0x505가 이어졌고, 보존 링버퍼의 PC는 `vm_pageio@301`, 주소공간은
+   `devb-sdmmc-rim-msmsdcc`였다. 같은 세션의 GPU는 hangcount=0, 메모리는
+   약 1.05GB 여유였지만 브라우저 PID가 58초 동안 io-blk lseek EINVAL을
+   2,516회 발생시켰다. b77은 이 저장장치 진단 I/O 폭주만 제거한다.
 2. **스켈레톤 이후 채워지는 속도.** DFG·GC·NEON을 다 적용해도 체감 무변
    ("갸우뚱"). berrybrowser(같은 폰, 2.42.5, 절반해상도, 60fps)가 더 빠름
    → 남은 용의자: 네트워크 워터폴(사용자는 아니라고 봄), 프레임 묶인 JS
@@ -191,6 +192,8 @@ min-frame-ms.txt 정적 프레임 하한 (dynamic이 덮어씀)
 
 ```
 debug.log (shared/misc/BB10browser/):
+  b77부터 유일한 앱 런타임 로그. appdata data/logs/debug.log는 경로 안내
+  한 줄만 기록되며 앱 크래시 때에는 고정 CRASH_SIGNAL 한 줄만 추가된다.
   GATE8_JSC_JIT baseline=N dfg=N     ← JIT 의도 확인
   GATE9_GPU_FENCE interval=N          ← 펜스 설정 적용 확인
   GATE8_JSC_RAM_CAP mb=N
@@ -230,14 +233,17 @@ wpe-child-0-N.stderr.log (appdata .../data/logs/):
 
 ## 7. 다음 작업 큐 (우선순위)
 
-1. **b76 tile-coalesce OFF/ON A/B**: 동일 BAR, 매 세션 재부팅. 시작→URL,
+1. **b77 저장장치 안정성 검증**: 사용자 전면 실행 후 네이버 로드+방치.
+   `/var/log` 보존 slog에서 브라우저 PID의 `io-blk: ... lseek returned 22`
+   발생량이 b76의 2,516회에서 사라졌는지와 Reset Cause/BootTime을 확인한다.
+2. **b76 tile-coalesce OFF/ON A/B**: 동일 BAR, 매 세션 재부팅. 시작→URL,
    URL→LOAD_FINISHED, upload-drain 횟수/KB, coalesce 누계를 비교한다.
-2. **b76 경량 워터폴 측정** (`dom-probe=off`, 1회 로드) → gapMs vs
+3. **b76 경량 워터폴 측정** (`dom-probe=off`, 1회 로드) → gapMs vs
    netBusyMs로 네트워크/CPU 비중 확정.
-3. **b74 계열 사망 로그 분석** (유휴 킬러 — b72 방어를 뚫음. 숨김 상태에서도
+4. **b74 계열 사망 로그 분석** (유휴 킬러 — b72 방어를 뚫음. 숨김 상태에서도
    죽는지, IDLE_HIDE 이후인지 확인이 관건)
-4. b74 복귀 리페인트 검증 (방치→터치→화면 살아나는지)
-5. 60fps 실험 (active-frame-ms.txt=16) — 스크롤 손맛 + rAF 스케줄러 가설 판정
-6. 부팅 직후 실행 가드 (uptime<180s면 로드 지연) — 미구현
-7. (장기) Cascades/QML 전환 검토 — ForeignWindowControl로 WPE 렌더 경로
+5. b74 복귀 리페인트 검증 (방치→터치→화면 살아나는지)
+6. 60fps 실험 (active-frame-ms.txt=16) — 스크롤 손맛 + rAF 스케줄러 가설 판정
+7. 부팅 직후 실행 가드 (uptime<180s면 로드 지연) — 미구현
+8. (장기) Cascades/QML 전환 검토 — ForeignWindowControl로 WPE 렌더 경로
    그대로 유지 가능 확인됨. 안정화 완료 후.

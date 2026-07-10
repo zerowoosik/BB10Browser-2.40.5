@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b76"
+#define APP_VERSION "b77"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -90,6 +90,10 @@
 #define BROWSER_RECOVER_WINDOW_MS 60000
 #define BROWSER_RECOVER_MAX_PER_WINDOW 2
 #define BROWSER_MEM_GUARD_MIN_MB 650
+#define DEBUG_LOG_BUFFER_BYTES 32768
+#define TOUCH_LOG_BUFFER_BYTES 8192
+#define RUNTIME_LOG_FLUSH_INTERVAL_MS 5000
+#define GLIB_ACTIVITY_LOG_INTERVAL_MS 5000
 /* b43: 1024 disabled WebKit's own trims entirely — the phone dies at the
  * system level long before a footprint reading approaches 1GB. 256MB puts
  * the conservative/strict trim thresholds where the runaway actually runs
@@ -410,8 +414,14 @@ static screen_context_t g_screen_context;
 static font_t *g_font;
 static app_state_t g_state;
 static FILE *g_debug_log;
-static FILE *g_sandbox_debug_log;
 static FILE *g_touch_log;
+static char g_debug_log_buffer[DEBUG_LOG_BUFFER_BYTES];
+static char g_touch_log_buffer[TOUCH_LOG_BUFFER_BYTES];
+static bool g_debug_log_dirty;
+static bool g_touch_log_dirty;
+static long long g_runtime_log_last_flush_ms;
+static int g_crash_shared_fd = -1;
+static int g_crash_sandbox_fd = -1;
 static void *g_wpe_library_handle;
 static void *g_wpe_core_handle;
 static void *g_glib_handle;
@@ -490,20 +500,6 @@ static wpe_html_smoke_state_t g_wpe_html_smoke = {
 static long long now_ms(void);
 static void pump_glib_main_context(const char *reason, unsigned passes);
 
-static void append_crash_signal_to_path(const char *path, int signal_number)
-{
-    char line[128];
-    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0666);
-    if (fd >= 0) {
-        int length = snprintf(line, sizeof(line),
-                "[%lld] APP CRASH_SIGNAL signal=%d\n", now_ms(), signal_number);
-        if (length > 0) {
-            write(fd, line, (size_t)length);
-        }
-        close(fd);
-    }
-}
-
 static void copy_shared_debug_tail_to_path(const char *path)
 {
     char buffer[1024];
@@ -541,12 +537,25 @@ static void copy_shared_debug_tail_to_path(const char *path)
 
 static void crash_signal_handler(int signal_number)
 {
-    append_crash_signal_to_path(DEBUG_LOG_FILE, signal_number);
-    append_crash_signal_to_path(SANDBOX_DEBUG_LOG_FILE, signal_number);
-    append_crash_signal_to_path(CWD_DEBUG_LOG_FILE, signal_number);
-    copy_shared_debug_tail_to_path(SANDBOX_DEBUG_LOG_FILE);
-    copy_shared_debug_tail_to_path(CWD_DEBUG_LOG_FILE);
+    char line[] = "APP CRASH_SIGNAL signal=000\n";
+    const size_t digit_offset = sizeof("APP CRASH_SIGNAL signal=") - 1;
+    unsigned value = signal_number >= 0 ? (unsigned)signal_number : 0;
 
+    if (value > 999) {
+        value = 999;
+    }
+    line[digit_offset] = (char)('0' + ((value / 100) % 10));
+    line[digit_offset + 1] = (char)('0' + ((value / 10) % 10));
+    line[digit_offset + 2] = (char)('0' + (value % 10));
+    if (g_crash_shared_fd >= 0) {
+        write(g_crash_shared_fd, line, sizeof(line) - 1);
+    }
+    if (g_crash_sandbox_fd >= 0) {
+        write(g_crash_sandbox_fd, line, sizeof(line) - 1);
+    }
+
+    /* b77: only async-signal-safe write calls here. The old handler opened
+     * files, formatted timestamps, and copied 64KB tails with lseek/read. */
     _exit(128 + signal_number);
 }
 
@@ -723,10 +732,35 @@ static void log_line(FILE *file, const char *tag, const char *format, va_list ar
     fprintf(file, "[%lld] %s ", now_ms(), tag);
     vfprintf(file, format, args);
     fputc('\n', file);
-    fflush(file);
-    /* A hard device reset drops filesystem page cache; fsync so the last
-     * lines before a reboot survive on flash. */
-    fsync(fileno(file));
+    if (file == g_debug_log) {
+        g_debug_log_dirty = true;
+    } else if (file == g_touch_log) {
+        g_touch_log_dirty = true;
+    }
+    /* b77: never fsync per log line. The b76 death produced 2,516 io-blk
+     * lseek errors from the browser PID, drove devb-sdmmc to 32.73% CPU,
+     * then trapped the kernel in vm_pageio. Full buffering plus a five-second
+     * fflush ceiling keeps evidence without forcing each diagnostic line
+     * through the flash/page-I/O path. */
+}
+
+static void flush_runtime_logs_if_due(bool force)
+{
+    long long now = now_ms();
+
+    if (!force && g_runtime_log_last_flush_ms > 0 &&
+            now - g_runtime_log_last_flush_ms < RUNTIME_LOG_FLUSH_INTERVAL_MS) {
+        return;
+    }
+    if (g_debug_log && g_debug_log_dirty) {
+        fflush(g_debug_log);
+        g_debug_log_dirty = false;
+    }
+    if (g_touch_log && g_touch_log_dirty) {
+        fflush(g_touch_log);
+        g_touch_log_dirty = false;
+    }
+    g_runtime_log_last_flush_ms = now;
 }
 
 /* On QNX, stat("/proc") reports system free memory in st_size. */
@@ -745,20 +779,21 @@ static void app_log(const char *format, ...)
 {
     va_list args;
     va_list shared_args;
-    va_list sandbox_args;
     va_list stderr_args;
 
     va_start(args, format);
     va_copy(shared_args, args);
-    va_copy(sandbox_args, args);
     va_copy(stderr_args, args);
+    /* b77: the shared file is the one canonical runtime log. The previous
+     * sandbox mirror doubled all flash writes; crash handling still copies
+     * a fixed signal record into the sandbox only when it is needed. */
     log_line(g_debug_log, "APP", format, shared_args);
-    log_line(g_sandbox_debug_log, "APP", format, sandbox_args);
-    fprintf(stderr, "APP: ");
-    vfprintf(stderr, format, stderr_args);
-    fputc('\n', stderr);
+    if (!g_debug_log) {
+        fprintf(stderr, "APP: ");
+        vfprintf(stderr, format, stderr_args);
+        fputc('\n', stderr);
+    }
     va_end(stderr_args);
-    va_end(sandbox_args);
     va_end(shared_args);
     va_end(args);
 }
@@ -795,6 +830,7 @@ static void open_app_logs(void)
 {
     char cwd[512];
     const char *home = getenv("HOME");
+    FILE *sandbox_marker;
 
     mkdir_if_needed("/accounts/1000/shared/misc");
     if (mkdir_if_needed(LOG_DIR) != 0) {
@@ -805,28 +841,32 @@ static void open_app_logs(void)
     if (!g_debug_log) {
         fprintf(stderr, "APP: failed to open %s: %s\n", DEBUG_LOG_FILE, strerror(errno));
     } else {
-        setvbuf(g_debug_log, NULL, _IOLBF, 0);
+        setvbuf(g_debug_log, g_debug_log_buffer, _IOFBF,
+                sizeof(g_debug_log_buffer));
     }
+    g_crash_shared_fd = open(DEBUG_LOG_FILE,
+            O_WRONLY | O_CREAT | O_APPEND, 0666);
 
     mkdir_if_needed("data");
     mkdir_if_needed(SANDBOX_LOG_DIR);
-    g_sandbox_debug_log = fopen(SANDBOX_DEBUG_LOG_FILE, "w");
-    if (!g_sandbox_debug_log) {
-        fprintf(stderr, "APP: failed to open %s: %s\n", SANDBOX_DEBUG_LOG_FILE, strerror(errno));
-        mkdir_if_needed(CWD_LOG_DIR);
-        g_sandbox_debug_log = fopen(CWD_DEBUG_LOG_FILE, "w");
-    }
-    if (!g_sandbox_debug_log) {
-        fprintf(stderr, "APP: failed to open %s: %s\n", CWD_DEBUG_LOG_FILE, strerror(errno));
+    sandbox_marker = fopen(SANDBOX_DEBUG_LOG_FILE, "w");
+    if (sandbox_marker) {
+        fputs("b77 runtime log: /accounts/1000/shared/misc/BB10browser/debug.log\n",
+                sandbox_marker);
+        fclose(sandbox_marker);
     } else {
-        setvbuf(g_sandbox_debug_log, NULL, _IOLBF, 0);
+        fprintf(stderr, "APP: failed to write %s marker: %s\n",
+                SANDBOX_DEBUG_LOG_FILE, strerror(errno));
     }
+    g_crash_sandbox_fd = open(SANDBOX_DEBUG_LOG_FILE,
+            O_WRONLY | O_CREAT | O_APPEND, 0666);
 
     g_touch_log = fopen(TOUCH_LOG_FILE, "a");
     if (!g_touch_log) {
         fprintf(stderr, "APP: failed to open %s: %s\n", TOUCH_LOG_FILE, strerror(errno));
     } else {
-        setvbuf(g_touch_log, NULL, _IOLBF, 0);
+        setvbuf(g_touch_log, g_touch_log_buffer, _IOFBF,
+                sizeof(g_touch_log_buffer));
     }
 
     if (!getcwd(cwd, sizeof(cwd))) {
@@ -1444,15 +1484,20 @@ static void configure_wpe_child_environment(void)
 static void close_app_logs(void)
 {
     app_log("log closing");
+    flush_runtime_logs_if_due(true);
+
+    if (g_crash_sandbox_fd >= 0) {
+        close(g_crash_sandbox_fd);
+        g_crash_sandbox_fd = -1;
+    }
+    if (g_crash_shared_fd >= 0) {
+        close(g_crash_shared_fd);
+        g_crash_shared_fd = -1;
+    }
 
     if (g_touch_log) {
         fclose(g_touch_log);
         g_touch_log = NULL;
-    }
-
-    if (g_sandbox_debug_log) {
-        fclose(g_sandbox_debug_log);
-        g_sandbox_debug_log = NULL;
     }
 
     if (g_debug_log) {
@@ -2360,6 +2405,9 @@ static void ensure_glib_iteration_symbol(void)
 
 static void pump_glib_main_context(const char *reason, unsigned passes)
 {
+    static long long last_activity_log_ms;
+    static unsigned summary_calls;
+    static unsigned long long summary_events;
     unsigned i;
     unsigned pumped = 0;
 
@@ -2379,8 +2427,17 @@ static void pump_glib_main_context(const char *reason, unsigned passes)
     }
 
     if (pumped > 0) {
-        app_log("glib main context pumped reason=%s passes=%u events=%u",
-                reason ? reason : "unknown", passes, pumped);
+        long long now = now_ms();
+        summary_calls++;
+        summary_events += pumped;
+        if (last_activity_log_ms <= 0 ||
+                now - last_activity_log_ms >= GLIB_ACTIVITY_LOG_INTERVAL_MS) {
+            app_log("glib main context activity reason=%s calls=%u events=%llu",
+                    reason ? reason : "unknown", summary_calls, summary_events);
+            last_activity_log_ms = now;
+            summary_calls = 0;
+            summary_events = 0;
+        }
     }
 }
 
@@ -3160,7 +3217,7 @@ static void browser_run_drain_watchdog(app_state_t *state, long long free_mb, lo
             state->browser_drain_stage = 1;
             state->browser_drain_stage1_ms = now;
             state->browser_drain_stage1_free_mb = free_mb;
-            state->browser_last_memdump_ms = 0; /* dump on next tick */
+            state->browser_last_memdump_ms = 0; /* allow next pressure-triggered dump */
             app_log("GATE9_DRAIN_WATCHDOG stage=1 action=%s drop_mb=%lld window_ms=%lld freemem_mb=%lld loading=%d",
                     state->browser_drain_policy_terminate ? "terminate" :
                     (state->browser_drain_policy_suspend ? "suspend" : "observe"),
@@ -3200,7 +3257,7 @@ static void browser_run_drain_watchdog(app_state_t *state, long long free_mb, lo
             browser_governor_resume_page(state, "drain-stopped");
         } else if (since_stage1 >= 15000 &&
                 free_mb < state->browser_drain_stage1_free_mb - 20) {
-            state->browser_last_memdump_ms = 0;
+            state->browser_last_memdump_ms = 0; /* allow next pressure-triggered dump */
             app_log("GATE9_DRAIN_WATCHDOG stage=2 action=%s freemem_mb=%lld stage1_mb=%lld",
                     state->browser_drain_policy_suspend ? "terminate-webprocess" : "observe",
                     free_mb, state->browser_drain_stage1_free_mb);
@@ -3398,6 +3455,8 @@ static void browser_check_storm(app_state_t *state)
 {
     long long now;
     FILE *child_log;
+    struct stat child_log_stat;
+    long read_offset = 0;
     static char storm_buf[32768];
     size_t got;
     int fail_count = 0;
@@ -3426,7 +3485,19 @@ static void browser_check_storm(app_state_t *state)
     if (!child_log) {
         return;
     }
-    fseek(child_log, -(long)(sizeof(storm_buf) - 1), SEEK_END);
+    memset(&child_log_stat, 0, sizeof(child_log_stat));
+    if (fstat(fileno(child_log), &child_log_stat) == 0 &&
+            child_log_stat.st_size > (off_t)(sizeof(storm_buf) - 1)) {
+        read_offset = (long)(child_log_stat.st_size -
+                (off_t)(sizeof(storm_buf) - 1));
+    }
+    /* b77: the old negative SEEK_END was invalid while the child log was
+     * smaller than 32767 bytes and emitted io-blk EINVAL/lseek noise every
+     * storm check. Always seek to a valid absolute offset instead. */
+    if (fseek(child_log, read_offset, SEEK_SET) != 0) {
+        fclose(child_log);
+        return;
+    }
     got = fread(storm_buf, 1, sizeof(storm_buf) - 1, child_log);
     fclose(child_log);
     storm_buf[got] = 0;
@@ -3501,8 +3572,8 @@ static void browser_check_memory_guard(app_state_t *state)
      * draining at 1.5-2.5MB/s although every browser process stayed small.
      * Snapshot per-process memory while the drain is happening so the
      * post-mortem can name the consumer. Async, rate-limited, 2 rotations. */
-    if (state->browser_last_memdump_ms <= 0 ||
-            ((drop_mb >= 15 || free_mb < 820) &&
+    if ((drop_mb >= 15 || free_mb < 820) &&
+            (state->browser_last_memdump_ms <= 0 ||
              now - state->browser_last_memdump_ms >= 30000)) {
         char dump_cmd[160];
         int dump_rc;
@@ -5278,9 +5349,9 @@ static void shutdown_native_shell(void)
 /* Controlled reproduction of the suspected GPU-driver kill: partial-rect
  * glTexSubImage2D uploads with cairo-style padded strides through
  * GL_EXT_unpack_subimage, exercised from the app's own GL context with no
- * WebKit involved. Enabled via gl-repro.txt=on; every step is fsync-logged,
- * so if the device resets, the last logged iteration bounds the killing
- * parameters. Surviving 20k iterations argues against the driver bug.
+ * WebKit involved. Enabled via gl-repro.txt=on; diagnostic output follows the
+ * b77 buffered logging policy. Surviving 20k iterations argues against the
+ * driver bug.
  * Returns true when the repro ran (browser startup is skipped). */
 static bool run_gl_upload_repro(app_state_t *state)
 {
@@ -5509,6 +5580,7 @@ int main(int argc, char *argv[])
     render_status(&g_state);
     g_state.frames++;
     app_log("post-wpe frame rendered");
+    flush_runtime_logs_if_due(true);
 
     while (!g_state.exit_requested) {
         bps_event_t *event = NULL;
@@ -5572,6 +5644,7 @@ int main(int argc, char *argv[])
         query_surface_size(&g_state);
         render_status(&g_state);
         g_state.frames++;
+        flush_runtime_logs_if_due(false);
     }
 
     /* b59: quiesce before exit — stop the compositor (activity-state) and
