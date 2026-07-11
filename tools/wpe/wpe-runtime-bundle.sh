@@ -6,10 +6,30 @@ build_dir="${WPE_BUILD_DIR:-/workspace/.bb10-build/wpe-gcc9/configure-wpe-2.40.5
 deps_prefix="${WPE_DEPS_PREFIX:-/workspace/.bb10-build/wpe-deps/qnx-arm}"
 icu_prefix="${WPE_ICU_PREFIX:-/workspace/.bb10-build/icu/qnx-arm-icu-66_1}"
 bundle_root="${WPE_BUNDLE_ROOT:-/workspace/.bb10-build/wpe-runtime/qnx-arm-wpe-smoke}"
+wpe_api_version="${WPE_API_VERSION:-1.0}"
+
+case "${wpe_api_version}" in
+  1.0)
+    webkit_soname="libWPEWebKit-1.0.so.3"
+    webkit_full_name="libWPEWebKit-1.0.so.3.20.7"
+    support_dir="wpe-webkit-1.0"
+    soup_soname="libsoup-2.4.so.1"
+    ;;
+  2.0)
+    webkit_soname="libWPEWebKit-2.0.so.1"
+    webkit_full_name="libWPEWebKit-2.0.so.1.0.7"
+    support_dir="wpe-webkit-2.0"
+    soup_soname="libsoup-3.0.so.0"
+    ;;
+  *)
+    echo "Unsupported WPE_API_VERSION=${wpe_api_version}; expected 1.0 or 2.0" >&2
+    exit 19
+    ;;
+esac
 
 readelf="${toolchain_root}/bin/arm-blackberry-qnx8eabi-readelf"
 cc="${toolchain_root}/bin/arm-blackberry-qnx8eabi-gcc"
-main_lib="${build_dir}/lib/libWPEWebKit-1.0.so.3.20.7"
+main_lib="${build_dir}/lib/${webkit_full_name}"
 web_process="${build_dir}/bin/WPEWebProcess"
 network_process="${build_dir}/bin/WPENetworkProcess"
 injected_bundle="${build_dir}/lib/libWPEInjectedBundle.so"
@@ -40,7 +60,7 @@ system_libs=(
   "libsocket.so.3"
 )
 
-for path in "${readelf}" "${main_lib}" "${deps_prefix}/lib/libwpe-1.0.so.1" "${deps_prefix}/lib/libsoup-2.4.so.1"; do
+for path in "${readelf}" "${main_lib}" "${deps_prefix}/lib/libwpe-1.0.so.1" "${deps_prefix}/lib/${soup_soname}"; do
   if [[ ! -e "${path}" ]]; then
     echo "Missing required WPE runtime input: ${path}" >&2
     exit 20
@@ -159,9 +179,9 @@ patch_webkit_runtime_paths() {
   # BB10's root filesystem is read-only, so the default /usr/local WPE
   # install paths cannot be created as symlinks during device smoke tests.
   # Keep the replacement strings shorter so the ELF can be patched in-place.
-  patch_string_literal "${file}" "/usr/local/libexec/wpe-webkit-1.0" "data/wpe-webkit-1.0"
-  patch_string_literal "${file}" "/usr/local/lib/wpe-webkit-1.0/injected-bundle/" "data/wpe-lib/injected-bundle/"
-  patch_string_literal "${file}" "/usr/local/lib/wpe-webkit-1.0" "data/wpe-lib"
+  patch_string_literal "${file}" "/usr/local/libexec/${support_dir}" "data/${support_dir}"
+  patch_string_literal "${file}" "/usr/local/lib/${support_dir}/injected-bundle/" "data/wpe-lib/injected-bundle/"
+  patch_string_literal "${file}" "/usr/local/lib/${support_dir}" "data/wpe-lib"
 }
 
 patch_bb10_runtime_library_names() {
@@ -233,8 +253,8 @@ copy_gio_tls_modules() {
 }
 
 compile_wpe_process_wrapper() {
-  local src="${bundle_root}/libexec/wpe-webkit-1.0/wpe-process-env-wrapper.c"
-  local out="${bundle_root}/libexec/wpe-webkit-1.0/WPEWebProcess"
+  local src="${bundle_root}/libexec/${support_dir}/wpe-process-env-wrapper.c"
+  local out="${bundle_root}/libexec/${support_dir}/WPEWebProcess"
 
   cat > "${src}" <<'EOF'
 #include <errno.h>
@@ -385,7 +405,7 @@ static void apply_rlimit(int resource, const char *label, long mb)
 
 int main(int argc, char **argv)
 {
-    static const char suffix[] = "/libexec/wpe-webkit-1.0";
+    static const char suffix[] = "/libexec/@WPE_SUPPORT_DIR@";
     const char *argv0 = (argc > 0 && argv[0] && argv[0][0]) ? argv[0] : "WPEWebProcess";
     const char *base = base_name(argv0);
     size_t dlen = dir_length(argv0);
@@ -529,10 +549,12 @@ int main(int argc, char **argv)
 }
 EOF
 
+  sed -i "s/@WPE_SUPPORT_DIR@/${support_dir}/g" "${src}"
+
   "${cc}" --sysroot="${QNX_TARGET}" -std=gnu11 -Wall -Wextra -O2 \
     "${src}" -o "${out}"
-  cp "${out}" "${bundle_root}/libexec/wpe-webkit-1.0/WPENetworkProcess"
-  chmod 0755 "${out}" "${bundle_root}/libexec/wpe-webkit-1.0/WPENetworkProcess"
+  cp "${out}" "${bundle_root}/libexec/${support_dir}/WPENetworkProcess"
+  chmod 0755 "${out}" "${bundle_root}/libexec/${support_dir}/WPENetworkProcess"
   rm -f "${src}"
 }
 
@@ -540,7 +562,7 @@ rm -rf "${bundle_root}"
 mkdir -p "${bundle_root}/lib"
 
 declare -A processed
-queue_names=("libWPEWebKit-1.0.so.3")
+queue_names=("${webkit_soname}")
 queue_sources=("${main_lib}")
 gio_module_sources=()
 
@@ -596,38 +618,38 @@ done
 # physical file in the BAR: duplicate regular files defeat the prefault page
 # cache and triple the installed WebKit footprint. Avoid symlinks because the
 # Windows staging and BB10 BAR paths do not preserve them reliably.
-patch_webkit_runtime_paths "${bundle_root}/lib/libWPEWebKit-1.0.so.3"
-if [[ ! -f "${bundle_root}/lib/libWPEWebKit-1.0.so.3" ]]; then
+patch_webkit_runtime_paths "${bundle_root}/lib/${webkit_soname}"
+if [[ ! -f "${bundle_root}/lib/${webkit_soname}" ]]; then
   echo "Canonical WebKit runtime DSO missing from bundle" >&2
   exit 31
 fi
-echo "BB10_WPE_SINGLE_WEBKIT_DSO_OK name=libWPEWebKit-1.0.so.3"
+echo "BB10_WPE_SINGLE_WEBKIT_DSO_OK name=${webkit_soname}"
 patch_bb10_runtime_library_names
 copy_icu_data_file
 copy_ca_cert_file || true
 copy_gio_tls_modules
 
 if [[ -e "${web_process}" && -e "${network_process}" ]]; then
-  mkdir -p "${bundle_root}/libexec/wpe-webkit-1.0"
-  cp -L "${web_process}" "${bundle_root}/libexec/wpe-webkit-1.0/WPEWebProcess.bin"
-  cp -L "${network_process}" "${bundle_root}/libexec/wpe-webkit-1.0/WPENetworkProcess.bin"
-  chmod 0755 "${bundle_root}/libexec/wpe-webkit-1.0/WPEWebProcess.bin" \
-    "${bundle_root}/libexec/wpe-webkit-1.0/WPENetworkProcess.bin"
+  mkdir -p "${bundle_root}/libexec/${support_dir}"
+  cp -L "${web_process}" "${bundle_root}/libexec/${support_dir}/WPEWebProcess.bin"
+  cp -L "${network_process}" "${bundle_root}/libexec/${support_dir}/WPENetworkProcess.bin"
+  chmod 0755 "${bundle_root}/libexec/${support_dir}/WPEWebProcess.bin" \
+    "${bundle_root}/libexec/${support_dir}/WPENetworkProcess.bin"
   compile_wpe_process_wrapper
 else
   echo "WPE process executables not found; bundle will remain loader-smoke only" >&2
 fi
 
 if [[ -e "${injected_bundle}" ]]; then
-  mkdir -p "${bundle_root}/lib/wpe-webkit-1.0/injected-bundle"
-  cp -L "${injected_bundle}" "${bundle_root}/lib/wpe-webkit-1.0/injected-bundle/libWPEInjectedBundle.so"
-  chmod 0644 "${bundle_root}/lib/wpe-webkit-1.0/injected-bundle/libWPEInjectedBundle.so"
+  mkdir -p "${bundle_root}/lib/${support_dir}/injected-bundle"
+  cp -L "${injected_bundle}" "${bundle_root}/lib/${support_dir}/injected-bundle/libWPEInjectedBundle.so"
+  chmod 0644 "${bundle_root}/lib/${support_dir}/injected-bundle/libWPEInjectedBundle.so"
 fi
 
 if [[ -e "${inspector_resources}" ]]; then
-  mkdir -p "${bundle_root}/lib/wpe-webkit-1.0"
-  cp -L "${inspector_resources}" "${bundle_root}/lib/wpe-webkit-1.0/libWPEWebInspectorResources.so"
-  chmod 0644 "${bundle_root}/lib/wpe-webkit-1.0/libWPEWebInspectorResources.so"
+  mkdir -p "${bundle_root}/lib/${support_dir}"
+  cp -L "${inspector_resources}" "${bundle_root}/lib/${support_dir}/libWPEWebInspectorResources.so"
+  chmod 0644 "${bundle_root}/lib/${support_dir}/libWPEWebInspectorResources.so"
 fi
 
 while IFS= read -r elf; do
@@ -639,12 +661,12 @@ for lib in "${bundle_root}/lib"/*.so*; do
   clear_runtime_paths "${lib}"
 done
 
-cat > "${bundle_root}/README.txt" <<'EOF'
+cat > "${bundle_root}/README.txt" <<EOF
 BB10Browser WPE WebKit loader-smoke runtime bundle.
 
 This bundle is for Gate 3C+ WPE runtime smoke:
 
-  dlopen("libWPEWebKit-1.0.so.3", RTLD_NOW | RTLD_GLOBAL)
+  dlopen("${webkit_soname}", RTLD_NOW | RTLD_GLOBAL)
   optional WPEWebProcess / WPENetworkProcess launch tests
 
 It does not prove local HTML rendering by itself. Rendering still needs the
@@ -659,7 +681,7 @@ EOF
   find "${bundle_root}/lib" -maxdepth 1 -type f -printf '%f\n' | sort
   echo
   echo "WebKit support files:"
-  find "${bundle_root}" -type f \( -path '*/libexec/*' -o -path '*/wpe-webkit-1.0/*' \) -printf '%P\n' | sort
+  find "${bundle_root}" -type f \( -path '*/libexec/*' -o -path "*/${support_dir}/*" \) -printf '%P\n' | sort
   echo
   echo "NEEDED closure:"
   for lib in "${bundle_root}/lib"/*.so*; do
@@ -680,4 +702,4 @@ fi
 echo "WPE runtime bundle OK:"
 echo "${bundle_root}"
 find "${bundle_root}/lib" -maxdepth 1 -type f -printf '%f\n' | sort
-find "${bundle_root}" -type f \( -path '*/libexec/*' -o -path '*/wpe-webkit-1.0/*' \) -printf '%P\n' | sort
+find "${bundle_root}" -type f \( -path '*/libexec/*' -o -path "*/${support_dir}/*" \) -printf '%P\n' | sort

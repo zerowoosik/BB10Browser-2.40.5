@@ -145,3 +145,11 @@ echo "SOUP3_HTTP2_LINK_VERIFY"
 readelf -d "${lib}" | grep -E 'SONAME|libsoup-3.0'
 readelf -d "${deps_prefix}/lib/libsoup-3.0.so" | grep -E 'SONAME|libnghttp2'
 echo "WPE_2405_SOUP3_OPT_BUILD_OK lib=${lib} size=$(stat -c %s "${lib}") sha256=$(sha256sum "${lib}" | awk '{print $1}')"
+
+echo "Bundling WPE API 2.0/Soup3 runtime closure"
+WPE_API_VERSION=2.0 \
+WPE_BUILD_DIR="${build_dir}" \
+WPE_DEPS_PREFIX="${deps_prefix}" \
+WPE_ICU_PREFIX="${icu_prefix}" \
+WPE_BUNDLE_ROOT=/workspace/.bb10-build/wpe-runtime/qnx-arm-wpe-soup3-opt \
+  bash "${script_dir}/wpe-runtime-bundle.sh"

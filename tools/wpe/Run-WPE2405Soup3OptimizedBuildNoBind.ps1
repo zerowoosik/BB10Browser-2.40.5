@@ -60,10 +60,19 @@ if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination
 New-Item -ItemType Directory -Force -Path $destination | Out-Null
 & $docker --context $context cp "${exportContainer}:/workspace/.bb10-build/wpe-gcc9/configure-wpe-2.40.5-soup3-opt/lib/." $destination
 $copyExit = $LASTEXITCODE
-& $docker --context $context rm $exportContainer | Out-Null
 if ($copyExit -ne 0) { throw "Soup3 WPE library export failed with exit code $copyExit" }
 
 $bundleLib = Get-ChildItem -LiteralPath $destination -Filter 'libWPEWebKit-2.0.so.*' -File | Sort-Object Name | Select-Object -Last 1
 if ($null -eq $bundleLib) { throw "exported WPE API 2.0 library is missing in $destination" }
+
+$runtimeDestination = Join-Path $ProjectPath '.bb10-build\wpe-runtime\qnx-arm-wpe-soup3-opt'
+if (Test-Path -LiteralPath $runtimeDestination) { Remove-Item -LiteralPath $runtimeDestination -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $runtimeDestination | Out-Null
+& $docker --context $context cp "${exportContainer}:/workspace/.bb10-build/wpe-runtime/qnx-arm-wpe-soup3-opt/." $runtimeDestination
+$runtimeCopyExit = $LASTEXITCODE
+& $docker --context $context rm $exportContainer | Out-Null
+if ($runtimeCopyExit -ne 0) { throw "Soup3 WPE runtime export failed with exit code $runtimeCopyExit" }
+
 Write-Host "WPE_2405_SOUP3_OPT_EXPORT_OK library=$($bundleLib.FullName)"
+Write-Host "WPE_2405_SOUP3_RUNTIME_EXPORT_OK root=$runtimeDestination"
 Write-Host "Soup3 WPE build log: $logPath"

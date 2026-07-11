@@ -1647,7 +1647,7 @@ static int browser_configured_cache_model(void)
 static void browser_prefault_runtime(void)
 {
     static const char *const relative_paths[] = {
-        "lib/libWPEWebKit-1.0.so.3",
+        "lib/libWPEWebKit-2.0.so.1",
         /* Standalone JSC is a diagnostics-only runtime. Production WPE has
          * JSC in libWPEWebKit and never runs the startup smoke, so warming
          * the extra 10.6MB DSO only delays the first visible frame. */
@@ -1658,10 +1658,11 @@ static void browser_prefault_runtime(void)
         "lib/libpixman-1.so.42",
         "lib/libjpeg.so.8",
         "lib/libglib-2.0.so.0",
-        "lib/libsoup-2.4.so.1",
+        "lib/libsoup-3.0.so.0",
+        "lib/libnghttp2.so.38",
         "lib/libepoxy.so.0",
-        "libexec/wpe-webkit-1.0/WPEWebProcess.bin",
-        "libexec/wpe-webkit-1.0/WPENetworkProcess.bin",
+        "libexec/wpe-webkit-2.0/WPEWebProcess.bin",
+        "libexec/wpe-webkit-2.0/WPENetworkProcess.bin",
         NULL
     };
     char cfg[16];
@@ -1707,7 +1708,7 @@ static void browser_prefault_runtime(void)
         files++;
     }
     }
-    app_log("GATE0_PREFAULT files=%d mb=%lld ms=%lld webkit=libWPEWebKit-1.0.so.3",
+    app_log("GATE0_PREFAULT files=%d mb=%lld ms=%lld webkit=libWPEWebKit-2.0.so.1",
             files, total_bytes >> 20, now_ms() - started_ms);
 }
 
@@ -1799,14 +1800,14 @@ static void configure_wpe_child_environment(void)
 
     snprintf(native_dir, sizeof(native_dir), "/apps/%s/native", package_name);
     snprintf(lib_dir, sizeof(lib_dir), "%s/lib", native_dir);
-    snprintf(exec_dir, sizeof(exec_dir), "%s/libexec/wpe-webkit-1.0", native_dir);
+    snprintf(exec_dir, sizeof(exec_dir), "%s/libexec/wpe-webkit-2.0", native_dir);
     snprintf(gio_modules_dir, sizeof(gio_modules_dir), "%s/gio/modules", lib_dir);
     snprintf(ca_cert_file, sizeof(ca_cert_file), "%s/cacert.pem", lib_dir);
     snprintf(shared_ca_cert_file, sizeof(shared_ca_cert_file), "%s", SHARED_CA_CERT_FILE);
     snprintf(web_process, sizeof(web_process), "%s/WPEWebProcess", exec_dir);
     snprintf(network_process, sizeof(network_process), "%s/WPENetworkProcess", exec_dir);
-    snprintf(wpe_lib_runtime_dir, sizeof(wpe_lib_runtime_dir), "%s/wpe-webkit-1.0", lib_dir);
-    snprintf(wpe_libexec_runtime_dir, sizeof(wpe_libexec_runtime_dir), "%s/libexec/wpe-webkit-1.0", native_dir);
+    snprintf(wpe_lib_runtime_dir, sizeof(wpe_lib_runtime_dir), "%s/wpe-webkit-2.0", lib_dir);
+    snprintf(wpe_libexec_runtime_dir, sizeof(wpe_libexec_runtime_dir), "%s/libexec/wpe-webkit-2.0", native_dir);
     snprintf(injected_bundle, sizeof(injected_bundle), "%s/injected-bundle/libWPEInjectedBundle.so", wpe_lib_runtime_dir);
 
     if (old_library_path && old_library_path[0]) {
@@ -2447,9 +2448,9 @@ static void configure_wpe_child_environment(void)
     tmp_mkdir_errno = errno;
     app_log("runtime tmp mkdir rc=%d errno=%d", tmp_mkdir_rc, tmp_mkdir_errno);
     ensure_runtime_symlink("data/wpe-lib", wpe_lib_runtime_dir);
-    ensure_runtime_symlink("data/wpe-webkit-1.0", wpe_libexec_runtime_dir);
+    ensure_runtime_symlink("data/wpe-webkit-2.0", wpe_libexec_runtime_dir);
     ensure_runtime_symlink("/tmp/wpe-lib", wpe_lib_runtime_dir);
-    ensure_runtime_symlink("/tmp/wpe-webkit-1.0", wpe_libexec_runtime_dir);
+    ensure_runtime_symlink("/tmp/wpe-webkit-2.0", wpe_libexec_runtime_dir);
 
     app_log("wpe env package=%s native=%s exec=%s old_ld=%s new_ld=%s locale=%s lang=%s language=%s lc_all=%s charset=%s gio_vfs=%s gio_tls=%s gio_modules=%s ssl_cert=%s cache=%s fontconfig_cache=%s dbus_session=%s",
             package_name,
@@ -6350,9 +6351,9 @@ static void run_jsc_runtime_smoke(app_state_t *state)
 static void run_wpe_loader_smoke(app_state_t *state)
 {
     static const char *library_candidates[] = {
-        "libWPEWebKit-1.0.so.3",
-        "lib/libWPEWebKit-1.0.so.3",
-        "app/native/lib/libWPEWebKit-1.0.so.3"
+        "libWPEWebKit-2.0.so.1",
+        "lib/libWPEWebKit-2.0.so.1",
+        "app/native/lib/libWPEWebKit-2.0.so.1"
     };
     static const char *wpe_core_candidates[] = {
         "libwpe-1.0.so.1",

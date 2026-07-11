@@ -14,15 +14,19 @@ RELEASE_OUT := arm/o.le-v7
 BAR_DEBUG := $(APP_NAME)-Device-Debug.bar
 BAR_RELEASE := $(APP_NAME)-Device-Release-unsigned.bar
 
-WPE_RUNTIME_LIB_SRC := .bb10-build\wpe-runtime\qnx-arm-wpe-smoke\lib
-WPE_RUNTIME_LIBEXEC_SRC := .bb10-build\wpe-runtime\qnx-arm-wpe-smoke\libexec
+WPE_RUNTIME_ROOT ?= .bb10-build\wpe-runtime\qnx-arm-wpe-soup3-opt
+WPE_RUNTIME_LIB_SRC := $(WPE_RUNTIME_ROOT)\lib
+WPE_RUNTIME_LIBEXEC_SRC := $(WPE_RUNTIME_ROOT)\libexec
 WPE_BACKEND_LIB_SRC := .bb10-build\wpe-backend-bb10
-WPE_DEPS_PREFIX := .bb10-build/wpe-deps/qnx-arm
+WPE_DEPS_PREFIX := .bb10-build/wpe-deps-soup3-opt/qnx-arm
+WPE_WEBKIT_SONAME ?= libWPEWebKit-2.0.so.1
+WPE_WEBKIT_SUPPORT_DIR ?= wpe-webkit-2.0
 RUNTIME_PACKAGE_LIB_DIR := package\runtime-lib
 RUNTIME_PACKAGE_LIBEXEC_DIR := package\runtime-libexec
 
 SRCS := main.c bbutil.c hangul.c
 COMMON_CFLAGS := -Vgcc_ntoarmv7le -Wall -Wextra \
+	-march=armv7-a -mthumb -mfpu=neon -mfloat-abi=softfp \
 	-DUSING_GL20 \
 	-I$(QNX_TARGET)/usr/include/freetype2 \
 	-I$(WPE_DEPS_PREFIX)/include/glib-2.0 \
@@ -75,17 +79,17 @@ prepare-wpe-runtime:
 	@if exist "$(WPE_RUNTIME_LIB_SRC)\cacert.pem" copy /Y "$(WPE_RUNTIME_LIB_SRC)\cacert.pem" "$(RUNTIME_PACKAGE_LIB_DIR)\"
 	@if exist "$(WPE_RUNTIME_LIB_SRC)\gio" xcopy /E /I /Y "$(WPE_RUNTIME_LIB_SRC)\gio" "$(RUNTIME_PACKAGE_LIB_DIR)\gio\"
 	@copy /Y "$(WPE_BACKEND_LIB_SRC)\libWPEBackend-bb10.so" "$(RUNTIME_PACKAGE_LIB_DIR)\"
-	@if not exist "$(RUNTIME_PACKAGE_LIB_DIR)\libWPEWebKit-1.0.so.3" (echo Missing staged WebKit DSO for strip & exit /B 1)
-	$(STRIP) --strip-unneeded "$(RUNTIME_PACKAGE_LIB_DIR)\libWPEWebKit-1.0.so.3"
-	@if not exist "$(RUNTIME_PACKAGE_LIB_DIR)\wpe-webkit-1.0" mkdir "$(RUNTIME_PACKAGE_LIB_DIR)\wpe-webkit-1.0"
-	@echo BB10 WPE support directory marker > "$(RUNTIME_PACKAGE_LIB_DIR)\wpe-webkit-1.0\BB10_WPE_RUNTIME_DIR.txt"
-	@if exist "$(WPE_RUNTIME_LIB_SRC)\wpe-webkit-1.0" xcopy /E /I /Y "$(WPE_RUNTIME_LIB_SRC)\wpe-webkit-1.0" "$(RUNTIME_PACKAGE_LIB_DIR)\wpe-webkit-1.0\"
-	@if not exist "$(RUNTIME_PACKAGE_LIB_DIR)\wpe-webkit-1.0\injected-bundle\libWPEInjectedBundle.so" echo Optional WPE injected bundle not packaged; runtime will log WPE_INJECTED_BUNDLE_STATUS present=0
+	@if not exist "$(RUNTIME_PACKAGE_LIB_DIR)\$(WPE_WEBKIT_SONAME)" (echo Missing staged WebKit DSO for strip & exit /B 1)
+	$(STRIP) --strip-unneeded "$(RUNTIME_PACKAGE_LIB_DIR)\$(WPE_WEBKIT_SONAME)"
+	@if not exist "$(RUNTIME_PACKAGE_LIB_DIR)\$(WPE_WEBKIT_SUPPORT_DIR)" mkdir "$(RUNTIME_PACKAGE_LIB_DIR)\$(WPE_WEBKIT_SUPPORT_DIR)"
+	@echo BB10 WPE support directory marker > "$(RUNTIME_PACKAGE_LIB_DIR)\$(WPE_WEBKIT_SUPPORT_DIR)\BB10_WPE_RUNTIME_DIR.txt"
+	@if exist "$(WPE_RUNTIME_LIB_SRC)\$(WPE_WEBKIT_SUPPORT_DIR)" xcopy /E /I /Y "$(WPE_RUNTIME_LIB_SRC)\$(WPE_WEBKIT_SUPPORT_DIR)" "$(RUNTIME_PACKAGE_LIB_DIR)\$(WPE_WEBKIT_SUPPORT_DIR)\"
+	@if not exist "$(RUNTIME_PACKAGE_LIB_DIR)\$(WPE_WEBKIT_SUPPORT_DIR)\injected-bundle\libWPEInjectedBundle.so" echo Optional WPE injected bundle not packaged; runtime will log WPE_INJECTED_BUNDLE_STATUS present=0
 	@if exist "$(WPE_RUNTIME_LIBEXEC_SRC)" xcopy /E /I /Y "$(WPE_RUNTIME_LIBEXEC_SRC)" "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\"
-	@if not exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPEWebProcess.bin" (echo Missing packaged WPEWebProcess.bin from $(WPE_RUNTIME_LIBEXEC_SRC) & exit /B 1)
-	@if not exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPENetworkProcess.bin" (echo Missing packaged WPENetworkProcess.bin from $(WPE_RUNTIME_LIBEXEC_SRC) & exit /B 1)
-	$(QCC) -Vgcc_ntoarmv7le -Wc,-std=gnu99 -O2 -Wall -o "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPEWebProcess" tools\wpe\wpe-process-env-wrapper.c
-	@copy /Y "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPEWebProcess" "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPENetworkProcess"
+	@if not exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\$(WPE_WEBKIT_SUPPORT_DIR)\WPEWebProcess.bin" (echo Missing packaged WPEWebProcess.bin from $(WPE_RUNTIME_LIBEXEC_SRC) & exit /B 1)
+	@if not exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\$(WPE_WEBKIT_SUPPORT_DIR)\WPENetworkProcess.bin" (echo Missing packaged WPENetworkProcess.bin from $(WPE_RUNTIME_LIBEXEC_SRC) & exit /B 1)
+	@if not exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\$(WPE_WEBKIT_SUPPORT_DIR)\WPEWebProcess" (echo Missing bundled WPEWebProcess wrapper & exit /B 1)
+	@if not exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\$(WPE_WEBKIT_SUPPORT_DIR)\WPENetworkProcess" (echo Missing bundled WPENetworkProcess wrapper & exit /B 1)
 
 package-dev: package-wpe-smoke
 
