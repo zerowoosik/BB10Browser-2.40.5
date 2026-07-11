@@ -73,9 +73,17 @@ if (Test-Path -LiteralPath $runtimeDestination) { Remove-Item -LiteralPath $runt
 New-Item -ItemType Directory -Force -Path $runtimeDestination | Out-Null
 & $docker --context $context cp "${exportContainer}:/workspace/.bb10-build/wpe-runtime/qnx-arm-wpe-soup3-opt/." $runtimeDestination
 $runtimeCopyExit = $LASTEXITCODE
-& $docker --context $context rm $exportContainer | Out-Null
 if ($runtimeCopyExit -ne 0) { throw "Soup3 WPE runtime export failed with exit code $runtimeCopyExit" }
+
+$backendDestination = Join-Path $ProjectPath '.bb10-build\wpe-backend-bb10-soup3-opt'
+if (Test-Path -LiteralPath $backendDestination) { Remove-Item -LiteralPath $backendDestination -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $backendDestination | Out-Null
+& $docker --context $context cp "${exportContainer}:/workspace/.bb10-build/wpe-backend-bb10-soup3-opt/." $backendDestination
+$backendCopyExit = $LASTEXITCODE
+& $docker --context $context rm $exportContainer | Out-Null
+if ($backendCopyExit -ne 0) { throw "Soup3 optimized WPE backend export failed with exit code $backendCopyExit" }
 
 Write-Host "WPE_2405_SOUP3_OPT_EXPORT_OK library=$($bundleLib.FullName)"
 Write-Host "WPE_2405_SOUP3_RUNTIME_EXPORT_OK root=$runtimeDestination"
+Write-Host "WPE_2405_SOUP3_BACKEND_EXPORT_OK root=$backendDestination"
 Write-Host "Soup3 WPE build log: $logPath"

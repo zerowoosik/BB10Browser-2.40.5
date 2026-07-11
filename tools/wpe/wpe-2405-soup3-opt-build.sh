@@ -164,3 +164,12 @@ WPE_DEPS_PREFIX="${deps_prefix}" \
 WPE_ICU_PREFIX="${icu_prefix}" \
 WPE_BUNDLE_ROOT=/workspace/.bb10-build/wpe-runtime/qnx-arm-wpe-soup3-opt \
   bash "${script_dir}/wpe-runtime-bundle.sh"
+
+echo "Building optimized BB10 Screen/EGL backend"
+BB10_GCC9_ROOT="${toolchain_root}" \
+BB10_NDK_TARGET="${QNX_TARGET}" \
+WPE_DEPS_PREFIX="${deps_prefix}" \
+WPE_OPT_FLAGS="${opt_flags}" \
+BB10_WPE_BACKEND_SOURCE="/workspace/tools/wpe/wpe-bb10-backend-skeleton.c" \
+BB10_WPE_BACKEND_OUT="/workspace/.bb10-build/wpe-backend-bb10-soup3-opt" \
+  bash "${script_dir}/wpe-bb10-backend-build-probe.sh"

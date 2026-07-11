@@ -7,6 +7,7 @@ bb10_ndk_target="${BB10_NDK_TARGET:-/bbndk_api/target_10_3_1_995/qnx6}"
 source_file="${BB10_WPE_BACKEND_SOURCE:-/host-project/tools/wpe/wpe-bb10-backend-skeleton.c}"
 out_dir="${BB10_WPE_BACKEND_OUT:-/host-project/.bb10-build/wpe-backend-bb10}"
 out_lib="${out_dir}/libWPEBackend-bb10.so"
+opt_flags="${WPE_OPT_FLAGS:--O2 -march=armv7-a -mthumb -mtune=cortex-a15 -mfpu=neon -mfloat-abi=softfp -fomit-frame-pointer}"
 
 # The named GCC9 toolchain volume carries the same BB10 screen/EGL headers and
 # libraries in its unified QNX sysroot, while older standalone probes mounted
@@ -51,7 +52,9 @@ done
 
 mkdir -p "${out_dir}"
 
+read -r -a opt_flag_array <<< "${opt_flags}"
 "${cc}" -std=gnu11 -Wall -Wextra -Werror -fPIC -shared \
+  "${opt_flag_array[@]}" \
   -I"${deps_prefix}/include/wpe-1.0" \
   -I"${screen_include}" \
   -I"${bb10_ndk_target}/../target-override/usr/include" \
