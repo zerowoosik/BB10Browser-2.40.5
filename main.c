@@ -17,9 +17,6 @@
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 
-#include <nettle/aes.h>
-#include <nettle/sha2.h>
-
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -1204,6 +1201,23 @@ static void browser_force_repaint(const char *reason);
 
 #define NETTLE_BENCHMARK_BLOCK_BYTES (1024u * 1024u)
 #define NETTLE_BENCHMARK_ROUNDS 64u
+#define NETTLE_BENCHMARK_AES128_KEY_BYTES 16u
+#define NETTLE_BENCHMARK_SHA256_DIGEST_BYTES 32u
+
+typedef union {
+    uint64_t alignment;
+    unsigned char bytes[512];
+} NettleBenchmarkContext;
+
+typedef void (*NettleAes128SetEncryptKeyFn)(void *context,
+        const unsigned char *key);
+typedef void (*NettleAes128EncryptFn)(const void *context, size_t length,
+        unsigned char *destination, const unsigned char *source);
+typedef void (*NettleSha256InitFn)(void *context);
+typedef void (*NettleSha256UpdateFn)(void *context, size_t length,
+        const unsigned char *data);
+typedef void (*NettleSha256DigestFn)(void *context, size_t length,
+        unsigned char *digest);
 
 static double nettle_benchmark_elapsed_seconds(const struct timespec *start,
         const struct timespec *end)
@@ -1218,7 +1232,7 @@ static double nettle_benchmark_elapsed_seconds(const struct timespec *start,
  * legacy and armv7-neon in separate launches. The normal default is off. */
 static bool run_nettle_benchmark_if_requested(void)
 {
-    static const unsigned char key[AES128_KEY_SIZE] = {
+    static const unsigned char key[NETTLE_BENCHMARK_AES128_KEY_BYTES] = {
         0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
         0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f
     };
@@ -1226,11 +1240,18 @@ static bool run_nettle_benchmark_if_requested(void)
     const char *source_path = NULL;
     const char *override = getenv("NETTLE_FAT_OVERRIDE");
     const char *profile = override ? "armv7-neon" : "legacy";
+    const char *dynamic_error;
+    void *nettle_handle;
+    NettleAes128SetEncryptKeyFn aes128_set_encrypt_key_fn;
+    NettleAes128EncryptFn aes128_encrypt_fn;
+    NettleSha256InitFn sha256_init_fn;
+    NettleSha256UpdateFn sha256_update_fn;
+    NettleSha256DigestFn sha256_digest_fn;
     unsigned char *source;
     unsigned char *destination;
-    struct aes128_ctx aes;
-    struct sha256_ctx sha;
-    unsigned char digest[SHA256_DIGEST_SIZE];
+    NettleBenchmarkContext aes;
+    NettleBenchmarkContext sha;
+    unsigned char digest[NETTLE_BENCHMARK_SHA256_DIGEST_BYTES];
     struct timespec start;
     struct timespec end;
     double seconds;
@@ -1247,6 +1268,35 @@ static bool run_nettle_benchmark_if_requested(void)
         return false;
     }
 
+    nettle_handle = dlopen("libnettle.so.8", RTLD_NOW | RTLD_LOCAL);
+    if (!nettle_handle) {
+        dynamic_error = dlerror();
+        app_log("GATE0_NETTLE_BENCH_FAIL reason=dlopen error=%s",
+                dynamic_error ? dynamic_error : "unknown");
+        flush_runtime_logs_if_due(true);
+        return false;
+    }
+    dlerror();
+    aes128_set_encrypt_key_fn = (NettleAes128SetEncryptKeyFn)
+        dlsym(nettle_handle, "nettle_aes128_set_encrypt_key");
+    aes128_encrypt_fn = (NettleAes128EncryptFn)
+        dlsym(nettle_handle, "nettle_aes128_encrypt");
+    sha256_init_fn = (NettleSha256InitFn)
+        dlsym(nettle_handle, "nettle_sha256_init");
+    sha256_update_fn = (NettleSha256UpdateFn)
+        dlsym(nettle_handle, "nettle_sha256_update");
+    sha256_digest_fn = (NettleSha256DigestFn)
+        dlsym(nettle_handle, "nettle_sha256_digest");
+    dynamic_error = dlerror();
+    if (!aes128_set_encrypt_key_fn || !aes128_encrypt_fn ||
+            !sha256_init_fn || !sha256_update_fn || !sha256_digest_fn) {
+        app_log("GATE0_NETTLE_BENCH_FAIL reason=dlsym error=%s",
+                dynamic_error ? dynamic_error : "missing-symbol");
+        dlclose(nettle_handle);
+        flush_runtime_logs_if_due(true);
+        return false;
+    }
+
     source = malloc(NETTLE_BENCHMARK_BLOCK_BYTES);
     destination = malloc(NETTLE_BENCHMARK_BLOCK_BYTES);
     if (!source || !destination) {
@@ -1254,19 +1304,22 @@ static bool run_nettle_benchmark_if_requested(void)
                 (void *)source, (void *)destination);
         free(source);
         free(destination);
+        dlclose(nettle_handle);
         flush_runtime_logs_if_due(true);
         return false;
     }
 
     memset(source, 0x5a, NETTLE_BENCHMARK_BLOCK_BYTES);
+    memset(&aes, 0, sizeof(aes));
+    memset(&sha, 0, sizeof(sha));
     app_log("GATE0_NETTLE_BENCH_BEGIN profile=%s override=%s bytes=%u source=%s",
             profile, override ? override : "none", total_bytes,
             source_path ? source_path : "?");
 
-    aes128_set_encrypt_key(&aes, key);
+    aes128_set_encrypt_key_fn(aes.bytes, key);
     clock_gettime(CLOCK_MONOTONIC, &start);
     for (round = 0; round < NETTLE_BENCHMARK_ROUNDS; ++round)
-        aes128_encrypt(&aes, NETTLE_BENCHMARK_BLOCK_BYTES,
+        aes128_encrypt_fn(aes.bytes, NETTLE_BENCHMARK_BLOCK_BYTES,
                 destination, source);
     clock_gettime(CLOCK_MONOTONIC, &end);
     seconds = nettle_benchmark_elapsed_seconds(&start, &end);
@@ -1276,9 +1329,9 @@ static bool run_nettle_benchmark_if_requested(void)
 
     clock_gettime(CLOCK_MONOTONIC, &start);
     for (round = 0; round < NETTLE_BENCHMARK_ROUNDS; ++round) {
-        sha256_init(&sha);
-        sha256_update(&sha, NETTLE_BENCHMARK_BLOCK_BYTES, source);
-        sha256_digest(&sha, sizeof(digest), digest);
+        sha256_init_fn(sha.bytes);
+        sha256_update_fn(sha.bytes, NETTLE_BENCHMARK_BLOCK_BYTES, source);
+        sha256_digest_fn(sha.bytes, sizeof(digest), digest);
     }
     clock_gettime(CLOCK_MONOTONIC, &end);
     seconds = nettle_benchmark_elapsed_seconds(&start, &end);
@@ -1288,6 +1341,7 @@ static bool run_nettle_benchmark_if_requested(void)
 
     free(source);
     free(destination);
+    dlclose(nettle_handle);
     app_log("GATE0_NETTLE_BENCH_DONE profile=%s", profile);
     flush_runtime_logs_if_due(true);
     return true;
