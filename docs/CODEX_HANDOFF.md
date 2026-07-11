@@ -282,6 +282,23 @@ ENABLE_C_LOOP=OFF
   500, scale 75면 유효값은 약 375다. 첫 b92 검증은 개별 threshold default,
   RegExp/Concurrent off를 유지하고 scale 75만 시험한다.
 
+### b93 — Term49 한글 입력·터치 피드백·60fps 페이싱
+
+- Term49 `src/hangul.c`의 두벌식 조합 로직을 앱에 이식했다. `Shift+Space`가
+  한/A를 전환하며, 현재 상태는 네이티브 상단 툴바 우측에 항상 표시된다.
+  조합된 한글은 현재 포커스된 Web input/textarea/contenteditable에 삽입되고
+  bubbling `input` 이벤트를 발생시켜 React 계열 입력 필드도 갱신한다.
+- `hangul-input.txt=on|off` (기본 on): 한글 입력기와 한/A 표시 전체를 제어한다.
+- `touch-highlight.txt=on|off` (기본 on): 실제 hit-test된 DOM 요소에 파란
+  outline을 표시한다. 스크롤 판정 시 즉시 제거하고 tap은 180ms 유지한다.
+- `active-frame-ms.txt`의 코드 기본값을 16ms로 변경해 터치/스크롤 활성 구간을
+  약 60fps로 만든다. 유휴는 최소 100ms, deep idle은 500ms로 유지한다.
+- `loading-frame-ms.txt=16..100` (기본 33): 로딩 구간만 별도로 조절한다.
+- `all-frame-ms.txt=off|16..100` (기본 off): 값이 있으면 loading/active/idle/
+  deep-idle을 모두 덮어쓴다. `16`은 전 구간 약 60fps지만 지속 GPU 부하와
+  안정성 위험이 있으므로 명시적 실험값이다.
+- 모두 앱 단독 변경이며 WPE/JSC 라이브러리 재빌드는 필요 없다.
+
 ## 4. 현재 기기 설정값
 
 경로:
@@ -319,7 +336,7 @@ ENABLE_C_LOOP=OFF
 | `jsc-dfg-threshold.txt` | `default` | b92 첫 실행은 upstream threshold 유지 |
 | `jsc-jit-scale.txt` | `75` | b92 첫 A/B 대상 |
 
-b89~b92에서 추가된 노브의 코드 기본값은 다음과 같다.
+b89~b93에서 추가된 노브의 코드 기본값은 다음과 같다.
 
 | 파일 | 기본값 | 의미 |
 |---|---:|---|
@@ -335,12 +352,18 @@ b89~b92에서 추가된 노브의 코드 기본값은 다음과 같다.
 | `jsc-concurrent-jit.txt` | `off` | Concurrent JIT 독립 A/B |
 | `jsc-baseline-threshold.txt` | `default` | Baseline warm-up pre-scale threshold |
 | `jsc-dfg-threshold.txt` | `default` | DFG warm-up 계열 pre-scale threshold |
+| `hangul-input.txt` | `on` | Shift+Space 두벌식 입력 및 네이티브 한/A 표시 |
+| `touch-highlight.txt` | `on` | 실제 DOM 터치 대상 outline 피드백 |
+| `active-frame-ms.txt` | `16` | 터치/스크롤 활성 구간 약 60fps |
+| `loading-frame-ms.txt` | `33` | 로딩 구간 약 30fps |
+| `all-frame-ms.txt` | `off` | 전 구간 frame interval 강제 override |
 
 b90 A/B 완료 후 Q20은 `nettle-mode.txt=legacy`,
 `nettle-benchmark.txt=off`로 복구했다. 현재 소스 기본값은 여전히
-`armv7-neon`이며 이번 b92는 JSC 노브만 다루므로 변경하지 않는다.
+`armv7-neon`이며 b93도 해당 Nettle 기본값은 변경하지 않는다.
 
-동적 페이싱은 load/active 33ms, idle 99ms, deep-idle 500ms로 변한다.
+동적 페이싱의 b93 코드 기본값은 load 33ms, active 16ms, idle 100ms,
+deep-idle 500ms다. `all-frame-ms.txt`가 유효하면 네 구간 모두 그 값으로 바뀐다.
 child stdio는 기본 `/dev/shmem/wpe-child-*`에 기록되어 재부팅 시 사라진다.
 사용자 결정에 따라 `debug.log`만 buffered flash black box로 유지한다.
 

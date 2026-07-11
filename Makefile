@@ -20,7 +20,7 @@ WPE_BACKEND_LIB_SRC := .bb10-build\wpe-backend-bb10
 RUNTIME_PACKAGE_LIB_DIR := package\runtime-lib
 RUNTIME_PACKAGE_LIBEXEC_DIR := package\runtime-libexec
 
-SRCS := main.c bbutil.c
+SRCS := main.c bbutil.c hangul.c
 COMMON_CFLAGS := -Vgcc_ntoarmv7le -Wall -Wextra \
 	-DUSING_GL20 \
 	-I$(QNX_TARGET)/usr/include/freetype2 \

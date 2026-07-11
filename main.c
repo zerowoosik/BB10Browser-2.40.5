@@ -30,14 +30,16 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <sys/keycodes.h>
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "bbutil.h"
+#include "hangul.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b92"
+#define APP_VERSION "b93"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -1208,6 +1210,14 @@ static bool g_browser_dom_debug_enabled = false;
 static bool g_startup_smoke_enabled = false;
 /* b74: zoom applied at gate5, kept for forced-repaint nudges. */
 static int g_browser_zoom_pct = 100;
+/* b93: Term49-compatible Shift+Space two-beolsik input and persistent A/한
+ * toolbar status. The feature is app-side and can be disabled without touching
+ * WPE using hangul-input.txt=off. */
+static bool g_hangul_input_feature_enabled = true;
+static bool g_hangul_shift_held;
+/* b93: document-start touch feedback is on by default and can be disabled for
+ * compatibility tests with touch-highlight.txt=off. */
+static bool g_touch_highlight_enabled = true;
 /* b82: keep the persistent website data manager (cookies/localStorage), but
  * default the remote-resource cache to DOCUMENT_VIEWER. This prevents the
  * ~55MB WebKitCache population from overlapping WPE code paging and Screen
@@ -3679,10 +3689,34 @@ static void browser_install_document_start_policy(void)
         "function add(){var h=document.head||document.documentElement;if(!h)return false;"
         "for(var i=0;i<hs.length;i++){var l=document.createElement('link');l.rel='preconnect';l.href=hs[i];l.crossOrigin='anonymous';h.appendChild(l);}return true;}"
         "if(!add()){new MutationObserver(function(m,o){if(add())o.disconnect();}).observe(document,{childList:true,subtree:true});}})();";
+    static const char *touch_feedback_script =
+        "(function(){'use strict';if(window.__bb10TouchFeedback)return;"
+        "var active=null,timer=0;"
+        "function clear(delay){if(timer){clearTimeout(timer);timer=0;}"
+        "function now(){if(active){try{active.removeAttribute('data-bb10-touch-active');}catch(e){}active=null;}}"
+        "if(delay>0)timer=setTimeout(now,delay);else now();}"
+        "function actionable(n){var s='a,button,input,select,textarea,summary,[role=button],[onclick]';"
+        "while(n&&n!==document&&n!==document.documentElement){var m=n.matches||n.webkitMatchesSelector;"
+        "if(m&&m.call(n,s))return n;n=n.parentElement;}return null;}"
+        "function show(x,y){clear(0);var n=document.elementFromPoint(Number(x)||0,Number(y)||0);"
+        "if(!n)return false;n=actionable(n)||n;if(n===document.body||n===document.documentElement)return false;"
+        "try{n.setAttribute('data-bb10-touch-active','1');active=n;return true;}catch(e){return false;}}"
+        "window.__bb10TouchFeedback={show:show,clear:clear};"
+        "function css(){if(document.getElementById('__bb10_touch_feedback'))return;"
+        "var s=document.createElement('style');s.id='__bb10_touch_feedback';"
+        "s.textContent=\"[data-bb10-touch-active='1']{outline:3px solid #18a0fb!important;outline-offset:2px!important;box-shadow:0 0 0 3px rgba(24,160,251,.25),inset 0 0 0 9999px rgba(24,160,251,.10)!important;}\";"
+        "(document.head||document.documentElement).appendChild(s);}css();"
+        "document.addEventListener('mousedown',function(e){show(e.clientX,e.clientY);},true);"
+        "document.addEventListener('mouseup',function(){clear(180);},true);"
+        "document.addEventListener('dragstart',function(){clear(0);},true);})();";
     char policy_buf[24];
     char preconnect_buf[24];
+    char hangul_buf[24];
+    char touch_buf[24];
     const char *policy_source = NULL;
     const char *preconnect_source = NULL;
+    const char *hangul_source = NULL;
+    const char *touch_source = NULL;
     bool policy_enabled = true;
     bool preconnect_naver = false;
     void *manager;
@@ -3698,6 +3732,19 @@ static void browser_install_document_start_policy(void)
         preconnect_naver = strcasecmp(preconnect_buf, "naver") == 0 ||
             browser_text_is_true(preconnect_buf);
     }
+    if (read_config_text(LOG_DIR "/hangul-input.txt", "data/hangul-input.txt",
+                hangul_buf, sizeof(hangul_buf), &hangul_source)) {
+        g_hangul_input_feature_enabled = strcasecmp(hangul_buf, "off") != 0 &&
+            hangul_buf[0] != '0';
+    }
+    if (read_config_text(LOG_DIR "/touch-highlight.txt", "data/touch-highlight.txt",
+                touch_buf, sizeof(touch_buf), &touch_source)) {
+        g_touch_highlight_enabled = strcasecmp(touch_buf, "off") != 0 &&
+            touch_buf[0] != '0';
+    }
+    app_log("GATE9_HANGUL_INPUT enabled=%d mode=A toggle=Shift+Space source=%s",
+            g_hangul_input_feature_enabled ? 1 : 0,
+            hangul_source ? hangul_source : "default-on");
 
     if (!g_webkit_view || !g_webkit_web_view_get_user_content_manager_fn ||
             !g_webkit_user_content_manager_add_style_sheet_fn ||
@@ -3748,6 +3795,20 @@ static void browser_install_document_start_policy(void)
     } else {
         app_log("GATE5_PRECONNECT profile=off hosts=0 source=%s",
                 preconnect_source ? preconnect_source : "default-off");
+    }
+
+    if (g_touch_highlight_enabled && g_webkit_user_script_new_fn &&
+            g_webkit_user_script_unref_fn) {
+        content = g_webkit_user_script_new_fn(touch_feedback_script, 1, 0, NULL, NULL);
+        if (content) {
+            g_webkit_user_content_manager_add_script_fn(manager, content);
+            g_webkit_user_script_unref_fn(content);
+        }
+        app_log("GATE9_TOUCH_HIGHLIGHT enabled=1 installed=%d source=%s",
+                content ? 1 : 0, touch_source ? touch_source : "default-on");
+    } else {
+        app_log("GATE9_TOUCH_HIGHLIGHT enabled=0 source=%s",
+                touch_source ? touch_source : "config-off");
     }
 }
 
@@ -4312,13 +4373,11 @@ static void browser_check_poisoned_session(app_state_t *state)
  * activity state (deep idle, memory governor) show a stale frozen frame:
  * WebKit dropped their tiles while hidden and repaints only on damage -
  * the b58 lesson. A hair's-width zoom toggle damages everything. */
-/* b74: active frame interval from active-frame-ms.txt (16-100, default 33).
- * berrybrowser runs the same phone at 60fps; with the real killers fixed
- * (kernel trap, fence combo) the fps ceiling becomes an experiment knob
- * instead of a rebuild. Re-read at most once per 5s. */
+/* b74/b93: touch/scroll-active interval. b93 moves this band to 16ms (~60fps)
+ * while keeping load and idle at their established stability values. */
 static int browser_active_frame_ms(void)
 {
-    static int cached = 33;
+    static int cached = 16;
     static long long last_read_ms;
 
     if (now_ms() - last_read_ms >= 5000) {
@@ -4331,6 +4390,55 @@ static int browser_active_frame_ms(void)
             long parsed = strtol(buf, &end, 10);
             if (end != buf && parsed >= 16 && parsed <= 100)
                 cached = (int)parsed;
+        }
+    }
+    return cached;
+}
+
+/* Loading remains 30fps by default. Set loading-frame-ms.txt=16 to test a
+ * 60fps first-paint without also forcing deep-idle animation to stay hot. */
+static int browser_loading_frame_ms(void)
+{
+    static int cached = 33;
+    static long long last_read_ms;
+
+    if (now_ms() - last_read_ms >= 5000) {
+        char buf[16];
+        const char *src = NULL;
+        last_read_ms = now_ms();
+        if (read_config_text(LOG_DIR "/loading-frame-ms.txt",
+                    "data/loading-frame-ms.txt", buf, sizeof(buf), &src)) {
+            char *end = NULL;
+            long parsed = strtol(buf, &end, 10);
+            if (end != buf && parsed >= 16 && parsed <= 100) {
+                cached = (int)parsed;
+            }
+        }
+    }
+    return cached;
+}
+
+/* all-frame-ms.txt is the explicit full-session override requested for b93.
+ * 16 means loading, active, idle and deep idle all run at roughly 60fps. It is
+ * off by default because sustained 60fps removes the proven idle safety band. */
+static int browser_all_frame_ms(void)
+{
+    static int cached;
+    static long long last_read_ms;
+
+    if (now_ms() - last_read_ms >= 5000) {
+        char buf[16];
+        const char *src = NULL;
+        last_read_ms = now_ms();
+        if (read_config_text(LOG_DIR "/all-frame-ms.txt",
+                    "data/all-frame-ms.txt", buf, sizeof(buf), &src)) {
+            char *end = NULL;
+            long parsed = strtol(buf, &end, 10);
+            if (strcasecmp(buf, "off") == 0 || parsed == 0) {
+                cached = 0;
+            } else if (end != buf && parsed >= 16 && parsed <= 100) {
+                cached = (int)parsed;
+            }
         }
     }
     return cached;
@@ -4352,16 +4460,32 @@ static void browser_update_idle_pacing(app_state_t *state)
 {
     int target_ms;
     const char *phase;
+    int active_ms;
+    int loading_ms;
+    int all_ms;
+    int idle_ms;
 
     if (!state || !state->browser_ready) {
         return;
     }
 
-    if (state->browser_load_in_progress) {
+    active_ms = browser_active_frame_ms();
+    loading_ms = browser_loading_frame_ms();
+    all_ms = browser_all_frame_ms();
+    idle_ms = active_ms * 3;
+    if (idle_ms < 100) {
+        idle_ms = 100;
+    }
+
+    if (all_ms > 0) {
+        target_ms = all_ms;
+        phase = "all-override";
+    } else if (state->browser_load_in_progress) {
         /* b64: back to 30fps during load — the b63 5fps ceiling was the
          * wrong medicine (the burst is inside one frame; frame spacing
          * cannot split it). The lib's upload drain budget bounds it now. */
-        target_ms = 33;
+        target_ms = loading_ms;
+        phase = "loading";
     } else if (state->browser_last_load_finish_ms > 0 &&
             now_ms() - state->browser_last_load_finish_ms > 60000 &&
             (state->browser_last_touch_ms <= 0 ||
@@ -4373,13 +4497,16 @@ static void browser_update_idle_pacing(app_state_t *state)
          * content repaints nothing either way and a touch restores 30fps
          * on the next pacing tick. */
         target_ms = 500;
+        phase = "deep-idle";
     } else if (state->browser_last_load_finish_ms > 0 &&
             now_ms() - state->browser_last_load_finish_ms > 10000 &&
             (state->browser_last_touch_ms <= 0 ||
              now_ms() - state->browser_last_touch_ms > 10000)) {
-        target_ms = browser_active_frame_ms() * 3; /* idle */
+        target_ms = idle_ms;
+        phase = "idle";
     } else {
-        target_ms = browser_active_frame_ms(); /* active */
+        target_ms = active_ms;
+        phase = "active";
     }
 
     if (target_ms == state->browser_pacing_ms) {
@@ -4402,9 +4529,6 @@ static void browser_update_idle_pacing(app_state_t *state)
             browser_force_repaint("idle-hide-removed");
         }
     }
-    phase = state->browser_load_in_progress ? "loading" :
-            (target_ms == 500 ? "deep-idle" :
-             (target_ms == browser_active_frame_ms() * 3 ? "idle" : "active"));
     if (!write_wpe_pacing_file(target_ms, phase)) {
         /* Do not turn a missing shmem transport into a new fopen/log storm.
          * Keep the backend's last safe interval and retry only on phase change. */
@@ -5705,6 +5829,52 @@ static void draw_line(const char *text, int x, int y, float r, float g, float b)
     }
 }
 
+static void draw_solid_rect(int x, int y, int width, int height,
+        float r, float g, float b, float a)
+{
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(x, y, width, height);
+    glClearColor(r, g, b, a);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glDisable(GL_SCISSOR_TEST);
+}
+
+/* bbutil's tiny status font atlas is Latin-only. Draw the 한 badge as a small
+ * native vector glyph so the Term49-style A/한 state remains readable without
+ * bundling another font or lowering the WebView resolution. */
+static void draw_hangul_input_indicator(const app_state_t *state)
+{
+    int x;
+    int y;
+    const float white = 0.96f;
+
+    if (!state || !g_hangul_input_feature_enabled || state->screen_width < 60 ||
+            state->screen_height < 40) {
+        return;
+    }
+    x = state->screen_width - 45;
+    y = state->screen_height - 35;
+    draw_solid_rect(x, y, 35, 27, 0.04f, 0.48f, 0.75f, 1.0f);
+
+    if (!hangul_enabled()) {
+        draw_line("A", x + 10, y + 5, white, white, white);
+        return;
+    }
+
+    /* Compact 한: ㅎ (upper-left), ㅏ (right), ㄴ (bottom). */
+    draw_solid_rect(x + 6, y + 21, 13, 2, white, white, white, 1.0f);
+    draw_solid_rect(x + 8, y + 13, 10, 2, white, white, white, 1.0f);
+    draw_solid_rect(x + 7, y + 14, 2, 6, white, white, white, 1.0f);
+    draw_solid_rect(x + 17, y + 14, 2, 6, white, white, white, 1.0f);
+    draw_solid_rect(x + 24, y + 10, 2, 13, white, white, white, 1.0f);
+    draw_solid_rect(x + 20, y + 16, 8, 2, white, white, white, 1.0f);
+    draw_solid_rect(x + 7, y + 5, 2, 6, white, white, white, 1.0f);
+    draw_solid_rect(x + 7, y + 5, 19, 2, white, white, white, 1.0f);
+}
+
 static void render_status(const app_state_t *state)
 {
     char line[256];
@@ -5721,6 +5891,7 @@ static void render_status(const app_state_t *state)
                 38, state->screen_height - 170, 0.24f, 0.31f, 0.39f);
         draw_line(state->browser_status[0] ? state->browser_status : "Please wait",
                 38, state->screen_height - 215, 0.38f, 0.45f, 0.53f);
+        draw_hangul_input_indicator(state);
         bbutil_swap();
         return;
     }
@@ -5754,6 +5925,8 @@ static void render_status(const app_state_t *state)
                 state->url_editing ? ">" : "",
                 state->browser_url[0] ? state->browser_url : BROWSER_DEFAULT_URL);
         draw_line(line, 12, state->screen_height - 62, 0.94f, 0.98f, 1.0f);
+
+        draw_hangul_input_indicator(state);
 
         bbutil_swap();
         return;
@@ -5880,10 +6053,85 @@ static char printable_key_char(int sym, int cap, int alternate_sym)
     return '\0';
 }
 
-static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int cap, int alternate_sym)
+static bool is_shift_key(int sym, int cap)
+{
+    return sym == KEYCODE_LEFT_SHIFT || sym == KEYCODE_RIGHT_SHIFT ||
+        cap == KEYCODE_LEFT_SHIFT || cap == KEYCODE_RIGHT_SHIFT;
+}
+
+static bool is_space_key(int sym, int cap)
+{
+    return sym == KEYCODE_SPACE || cap == KEYCODE_SPACE || sym == ' ' || cap == ' ';
+}
+
+static void browser_insert_hangul_text(const hangul_char_t *characters, int count,
+        const char *reason)
+{
+    char escaped[96];
+    char script[2300];
+    size_t offset = 0;
+    int i;
+
+    if (!characters || count <= 0 || !g_webkit_view ||
+            !g_webkit_web_view_run_javascript_fn) {
+        return;
+    }
+    escaped[0] = '\0';
+    for (i = 0; i < count && offset + 7 < sizeof(escaped); ++i) {
+        int written = snprintf(escaped + offset, sizeof(escaped) - offset,
+                "\\u%04x", (unsigned)characters[i]);
+        if (written <= 0 || (size_t)written >= sizeof(escaped) - offset) {
+            break;
+        }
+        offset += (size_t)written;
+    }
+    if (!offset) {
+        return;
+    }
+
+    snprintf(script, sizeof(script),
+        "(function(){try{var t=document.activeElement,s='%s';if(!t)return false;"
+        "var tag=String(t.tagName||'').toLowerCase();"
+        "if(tag==='input'||tag==='textarea'){var a=typeof t.selectionStart==='number'?t.selectionStart:String(t.value||'').length;"
+        "var b=typeof t.selectionEnd==='number'?t.selectionEnd:a,v=String(t.value||''),nv=v.slice(0,a)+s+v.slice(b);"
+        "var p=tag==='textarea'?window.HTMLTextAreaElement&&HTMLTextAreaElement.prototype:window.HTMLInputElement&&HTMLInputElement.prototype;"
+        "var d=p&&Object.getOwnPropertyDescriptor(p,'value');if(d&&d.set)d.set.call(t,nv);else t.value=nv;"
+        "try{t.setSelectionRange(a+s.length,a+s.length);}catch(x){}"
+        "var e;try{e=new InputEvent('input',{bubbles:true,inputType:'insertText',data:s});}catch(x){e=document.createEvent('Event');e.initEvent('input',true,false);}"
+        "t.dispatchEvent(e);return true;}"
+        "if(t.isContentEditable){if(document.execCommand&&document.execCommand('insertText',false,s))return true;"
+        "var q=window.getSelection&&getSelection();if(q&&q.rangeCount){var r=q.getRangeAt(0);r.deleteContents();var n=document.createTextNode(s);r.insertNode(n);r.setStartAfter(n);r.collapse(true);q.removeAllRanges();q.addRange(r);"
+        "var e2=document.createEvent('Event');e2.initEvent('input',true,false);t.dispatchEvent(e2);return true;}}"
+        "return false;}catch(e){return false;}})()", escaped);
+    g_webkit_web_view_run_javascript_fn(g_webkit_view, script, NULL, NULL, NULL);
+    app_log("GATE9_HANGUL_INSERT queued chars=%d first=U+%04X reason=%s",
+            count, (unsigned)characters[0], reason ? reason : "compose");
+}
+
+static void browser_flush_hangul(const char *reason)
+{
+    hangul_char_t output[4];
+    int count;
+
+    if (!hangul_enabled()) {
+        return;
+    }
+    count = hangul_flush(output, (int)(sizeof(output) / sizeof(output[0])));
+    if (count > 0) {
+        browser_insert_hangul_text(output, count, reason);
+    }
+}
+
+static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int cap,
+        int alternate_sym, int modifiers)
 {
     char ch;
     size_t length;
+    int effective_modifiers = modifiers;
+
+    if (is_shift_key(sym, cap)) {
+        g_hangul_shift_held = (flags & SCREEN_FLAG_KEY_DOWN) != 0;
+    }
 
     if ((flags & SCREEN_FLAG_KEY_DOWN) == 0) {
         return;
@@ -5893,9 +6141,23 @@ static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int 
     }
 
     ch = printable_key_char(sym, cap, alternate_sym);
-    app_log("keyboard event keys=%d flags=0x%x sym=%d cap=%d alt=%d ch=%c editing=%d",
+    if (g_hangul_shift_held) {
+        effective_modifiers |= KEYMOD_SHIFT;
+    }
+    app_log("keyboard event keys=%d flags=0x%x sym=%d cap=%d alt=%d mod=0x%x ch=%c editing=%d ime=%s",
             state->keys, flags, sym, cap, alternate_sym,
-            ch ? ch : '.', state->url_editing ? 1 : 0);
+            effective_modifiers, ch ? ch : '.', state->url_editing ? 1 : 0,
+            hangul_enabled() ? "han" : "A");
+
+    if (g_hangul_input_feature_enabled && is_space_key(sym, cap) &&
+            (effective_modifiers & KEYMOD_SHIFT)) {
+        browser_flush_hangul("ime-toggle");
+        hangul_toggle();
+        g_native_overlay_dirty = true;
+        app_log("GATE9_HANGUL_TOGGLE mode=%s trigger=Shift+Space",
+                hangul_enabled() ? "han" : "A");
+        return;
+    }
 
     if (state->url_editing) {
         if (is_enter_key(sym, cap)) {
@@ -5928,6 +6190,21 @@ static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int 
             return;
         }
         return;
+    }
+
+    if (g_hangul_input_feature_enabled && hangul_enabled()) {
+        hangul_char_t output[4];
+        int consumed = 0;
+        int count = hangul_process_key(sym, effective_modifiers, output,
+                (int)(sizeof(output) / sizeof(output[0])), &consumed);
+
+        if (count > 0) {
+            browser_insert_hangul_text(output, count, "compose");
+        }
+        if (consumed) {
+            app_log("GATE9_HANGUL_KEY consumed=1 sym=%d output=%d", sym, count);
+            return;
+        }
     }
 
     /* b61: physical keys are TEXT for the focused web page, not app
@@ -6040,6 +6317,38 @@ static int browser_scroll_scale_percent(void)
     return cached;
 }
 
+static void browser_touch_highlight_show(int web_x, int web_y)
+{
+    char script[256];
+    int css_x;
+    int css_y;
+
+    if (!g_touch_highlight_enabled || !g_webkit_view ||
+            !g_webkit_web_view_run_javascript_fn) {
+        return;
+    }
+    css_x = web_x * 100 / (g_browser_zoom_pct > 0 ? g_browser_zoom_pct : 100);
+    css_y = web_y * 100 / (g_browser_zoom_pct > 0 ? g_browser_zoom_pct : 100);
+    snprintf(script, sizeof(script),
+            "window.__bb10TouchFeedback&&window.__bb10TouchFeedback.show(%d,%d)",
+            css_x, css_y);
+    g_webkit_web_view_run_javascript_fn(g_webkit_view, script, NULL, NULL, NULL);
+}
+
+static void browser_touch_highlight_clear(int delay_ms)
+{
+    char script[192];
+
+    if (!g_touch_highlight_enabled || !g_webkit_view ||
+            !g_webkit_web_view_run_javascript_fn) {
+        return;
+    }
+    snprintf(script, sizeof(script),
+            "window.__bb10TouchFeedback&&window.__bb10TouchFeedback.clear(%d)",
+            delay_ms > 0 ? delay_ms : 0);
+    g_webkit_web_view_run_javascript_fn(g_webkit_view, script, NULL, NULL, NULL);
+}
+
 static void browser_dispatch_click(int web_x, int web_y, uint32_t event_time)
 {
     struct wpe_input_pointer_event pointer_event;
@@ -6124,6 +6433,7 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
         state->browser_touch_start_ms = now_ms();
         state->browser_touch_last_x = web_x;
         state->browser_touch_last_y = web_y;
+        browser_touch_highlight_show(web_x, web_y);
         app_log("GATE9_TOUCH_DOWN web=%d,%d id=%d", web_x, web_y, effective_touch_id);
     } else if (screen_event_type == SCREEN_EVENT_MTOUCH_MOVE) {
         int delta_x;
@@ -6145,6 +6455,7 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
                 return true; /* still a potential tap; ignore jitter */
             }
             state->browser_touch_moved = true;
+            browser_touch_highlight_clear(0);
         }
 
         state->browser_touch_last_x = web_x;
@@ -6163,13 +6474,16 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
                 now_ms() - state->browser_touch_start_ms <= BROWSER_TOUCH_TAP_MAX_MS) {
             browser_dispatch_click(state->browser_touch_start_x,
                     state->browser_touch_start_y, event_time);
+            browser_touch_highlight_clear(180);
             app_log("GATE9_TOUCH_TAP_CLICK web=%d,%d", state->browser_touch_start_x,
                     state->browser_touch_start_y);
         } else if (!state->browser_touch_moved) {
+            browser_touch_highlight_clear(0);
             app_log("GATE9_TOUCH_LONG_IGNORED web=%d,%d held_ms=%lld",
                     state->browser_touch_start_x, state->browser_touch_start_y,
                     now_ms() - state->browser_touch_start_ms);
         } else {
+            browser_touch_highlight_clear(0);
             app_log("GATE9_TOUCH_SCROLL_END web=%d,%d", web_x, web_y);
         }
         state->browser_touch_active = false;
@@ -6228,6 +6542,7 @@ static void handle_screen_event(bps_event_t *event, app_state_t *state)
     int key_sym = 0;
     int key_cap = 0;
     int key_alternate_sym = 0;
+    int key_modifiers = 0;
     bool touch_command_handled = false;
     const char *type_name = NULL;
 
@@ -6288,7 +6603,9 @@ static void handle_screen_event(bps_event_t *event, app_state_t *state)
         screen_get_event_property_iv(screen_event, SCREEN_PROPERTY_KEY_SYM, &key_sym);
         screen_get_event_property_iv(screen_event, SCREEN_PROPERTY_KEY_CAP, &key_cap);
         screen_get_event_property_iv(screen_event, SCREEN_PROPERTY_KEY_ALTERNATE_SYM, &key_alternate_sym);
-        browser_handle_keyboard(state, key_flags, key_sym, key_cap, key_alternate_sym);
+        screen_get_event_property_iv(screen_event, SCREEN_PROPERTY_KEY_MODIFIERS, &key_modifiers);
+        browser_handle_keyboard(state, key_flags, key_sym, key_cap, key_alternate_sym,
+                key_modifiers);
         break;
     case SCREEN_EVENT_CREATE: {
         /* b40: a window joined our group (the WebProcess webview). Historic
