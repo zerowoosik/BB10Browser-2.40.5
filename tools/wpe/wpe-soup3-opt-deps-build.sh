@@ -10,7 +10,7 @@ icu_prefix="${WPE_ICU_PREFIX:-/workspace/.bb10-build/icu/qnx-arm-icu-66_1}"
 jobs="${WPE_DEPS_JOBS:-8}"
 nghttp2_version="${NGHTTP2_VERSION:-1.52.0}"
 libsoup_version="${LIBSOUP3_VERSION:-3.4.2}"
-arm_flags="${WPE_OPT_FLAGS:--O2 -fPIC -march=armv7-a -mthumb -mtune=krait -mfpu=neon -mfloat-abi=softfp -fomit-frame-pointer}"
+arm_flags="${WPE_OPT_FLAGS:--O2 -fPIC -march=armv7-a -mthumb -mtune=cortex-a15 -mfpu=neon -mfloat-abi=softfp -fomit-frame-pointer}"
 
 export QNX_HOST="${toolchain_root}/x86_64-linux"
 export QNX_TARGET="${toolchain_root}/arm-blackberry-qnx8eabi"
@@ -120,8 +120,8 @@ endian = 'little'
 pkg_config_libdir = ['${prefix}/lib/pkgconfig', '${icu_prefix}/lib/pkgconfig', '${QNX_TARGET}/usr/lib/pkgconfig', '${QNX_TARGET}/usr/share/pkgconfig']
 
 [built-in options]
-c_args = ['--sysroot=${QNX_TARGET}', '-I${prefix}/include', '-I${icu_prefix}/include', '-D__QNXNTO__', '-O2', '-fPIC', '-march=armv7-a', '-mthumb', '-mtune=krait', '-mfpu=neon', '-mfloat-abi=softfp', '-fomit-frame-pointer', '-include', 'stdint.h']
-cpp_args = ['--sysroot=${QNX_TARGET}', '-I${prefix}/include', '-I${icu_prefix}/include', '-D__QNXNTO__', '-O2', '-fPIC', '-march=armv7-a', '-mthumb', '-mtune=krait', '-mfpu=neon', '-mfloat-abi=softfp', '-fomit-frame-pointer']
+c_args = ['--sysroot=${QNX_TARGET}', '-I${prefix}/include', '-I${icu_prefix}/include', '-D__QNXNTO__', '-O2', '-fPIC', '-march=armv7-a', '-mthumb', '-mtune=cortex-a15', '-mfpu=neon', '-mfloat-abi=softfp', '-fomit-frame-pointer', '-include', 'stdint.h']
+cpp_args = ['--sysroot=${QNX_TARGET}', '-I${prefix}/include', '-I${icu_prefix}/include', '-D__QNXNTO__', '-O2', '-fPIC', '-march=armv7-a', '-mthumb', '-mtune=cortex-a15', '-mfpu=neon', '-mfloat-abi=softfp', '-fomit-frame-pointer']
 c_link_args = ['--sysroot=${QNX_TARGET}', '-L${prefix}/lib', '-L${icu_prefix}/lib', '-Wl,-rpath-link,${prefix}/lib', '-Wl,-rpath-link,${icu_prefix}/lib', '-Wl,-rpath-link,${QNX_TARGET}/usr/lib', '-lsocket']
 cpp_link_args = ['--sysroot=${QNX_TARGET}', '-L${prefix}/lib', '-L${icu_prefix}/lib', '-Wl,-rpath-link,${prefix}/lib', '-Wl,-rpath-link,${icu_prefix}/lib', '-Wl,-rpath-link,${QNX_TARGET}/usr/lib', '-lsocket']
 EOF

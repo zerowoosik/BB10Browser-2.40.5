@@ -9,7 +9,7 @@ readelf="${toolchain_root}/bin/arm-blackberry-qnx8eabi-readelf"
 objdump="${toolchain_root}/bin/arm-blackberry-qnx8eabi-objdump"
 sysroot="${toolchain_root}/arm-blackberry-qnx8eabi"
 common=(--sysroot="${sysroot}" -Wall -Wextra -Werror -march=armv7-a -mfloat-abi=softfp)
-optimized=(-O2 -mthumb -mtune=krait -mfpu=neon -fomit-frame-pointer)
+optimized=(-O2 -mthumb -mtune=cortex-a15 -mfpu=neon -fomit-frame-pointer)
 
 for path in "${compiler}" "${readelf}" "${objdump}" "${source_file}"; do
     [[ -e "${path}" ]] || { echo "missing ARMv7 smoke input: ${path}" >&2; exit 20; }
