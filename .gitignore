@@ -1,4 +1,5 @@
 .bb10-build/
+.DS_Store
 *.bar
 *.o
 *.a

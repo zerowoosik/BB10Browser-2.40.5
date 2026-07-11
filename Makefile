@@ -13,7 +13,6 @@ RELEASE_OUT := arm/o.le-v7
 BAR_DEBUG := $(APP_NAME)-Device-Debug.bar
 BAR_RELEASE := $(APP_NAME)-Device-Release-unsigned.bar
 
-JSC_RUNTIME_LIB_SRC := .bb10-build\jsc-runtime\qnx-arm-jsc-smoke\lib
 WPE_RUNTIME_LIB_SRC := .bb10-build\wpe-runtime\qnx-arm-wpe-smoke\lib
 WPE_RUNTIME_LIBEXEC_SRC := .bb10-build\wpe-runtime\qnx-arm-wpe-smoke\libexec
 WPE_BACKEND_LIB_SRC := .bb10-build\wpe-backend-bb10
@@ -34,7 +33,7 @@ COMMON_LDFLAGS := -L$(QNX_TARGET)/../target-override/armle-v7/lib \
 	-lbps -lscreen -lEGL -lGLESv2 -lfreetype -lpng -lm
 RELEASE_LDFLAGS := -Wl,-z,relro -Wl,-z,now -pie
 
-.PHONY: all debug release clean prepare-jsc-runtime prepare-wpe-runtime package-debug package-dev package-wpe-smoke package-release list-bar list-manifest
+.PHONY: all debug release clean prepare-wpe-runtime package-debug package-dev package-wpe-smoke package-release list-bar list-manifest
 
 all: debug
 
@@ -53,15 +52,6 @@ clean:
 	@if exist "$(BAR_RELEASE)" del /Q "$(BAR_RELEASE)"
 	@if exist "$(RUNTIME_PACKAGE_LIB_DIR)" rmdir /S /Q "$(RUNTIME_PACKAGE_LIB_DIR)"
 	@if exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)" rmdir /S /Q "$(RUNTIME_PACKAGE_LIBEXEC_DIR)"
-	@if exist "package\jsc-lib" rmdir /S /Q "package\jsc-lib"
-	@if exist "package\wpe-lib" rmdir /S /Q "package\wpe-lib"
-
-prepare-jsc-runtime:
-	@if not exist "$(JSC_RUNTIME_LIB_SRC)" (echo Missing JSC runtime lib directory: $(JSC_RUNTIME_LIB_SRC) & exit /B 1)
-	@if not exist "package" mkdir "package"
-	@if exist "$(RUNTIME_PACKAGE_LIB_DIR)" rmdir /S /Q "$(RUNTIME_PACKAGE_LIB_DIR)"
-	@mkdir "$(RUNTIME_PACKAGE_LIB_DIR)"
-	@copy /Y "$(JSC_RUNTIME_LIB_SRC)\*.so*" "$(RUNTIME_PACKAGE_LIB_DIR)\"
 
 prepare-wpe-runtime:
 	@if not exist "$(WPE_RUNTIME_LIB_SRC)" (echo Missing WPE runtime lib directory: $(WPE_RUNTIME_LIB_SRC) & exit /B 1)
@@ -84,18 +74,15 @@ prepare-wpe-runtime:
 	@if not exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPENetworkProcess.bin" (echo Missing packaged WPENetworkProcess.bin from $(WPE_RUNTIME_LIBEXEC_SRC) & exit /B 1)
 	$(QCC) -Vgcc_ntoarmv7le -Wc,-std=gnu99 -O2 -Wall -o "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPEWebProcess" tools\wpe\wpe-process-env-wrapper.c
 	@copy /Y "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPEWebProcess" "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPENetworkProcess"
-	@if exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0" $(QCC) -Vgcc_ntoarmv7le -O2 -Wall -o "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPEWebProcess" tools\wpe\wpe-process-env-wrapper.c
-	@if exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0" copy /Y "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPEWebProcess" "$(RUNTIME_PACKAGE_LIBEXEC_DIR)\wpe-webkit-1.0\WPENetworkProcess"
 
-package-dev: debug prepare-jsc-runtime
-	$(PACKAGER) -package $(BAR_DEBUG) -devMode -configuration Device-Debug bar-descriptor.xml
+package-dev: package-wpe-smoke
 
 package-debug: package-wpe-smoke
 
 package-wpe-smoke: debug prepare-wpe-runtime
 	$(PACKAGER) -package $(BAR_DEBUG) -devMode -configuration Device-Debug bar-descriptor.xml
 
-package-release: release prepare-jsc-runtime
+package-release: release prepare-wpe-runtime
 	$(PACKAGER) -package $(BAR_RELEASE) -devMode -configuration Device-Release bar-descriptor.xml
 
 list-bar: list-manifest
