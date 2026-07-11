@@ -39,7 +39,7 @@
 #include "hangul.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b95"
+#define APP_VERSION "b96"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -96,9 +96,9 @@ static char g_wpe_pacing_file[WPE_PACING_PATH_LEN];
 /* Staged memory governor: keep usage inside a healthy band instead of letting
  * the page run until a hard cap kills it. */
 #define BROWSER_GOV_CACHE_CLEAR_MB 800
-#define BROWSER_GOV_SUSPEND_MB 720
-#define BROWSER_GOV_RESUME_MB 780
-#define BROWSER_GOV_INTERACTION_GRACE_MS 1500
+#define BROWSER_GOV_SUSPEND_MB 680
+#define BROWSER_GOV_RESUME_MB 720
+#define BROWSER_GOV_INTERACTION_GRACE_MS 15000
 #define BROWSER_GOV_CACHE_CLEAR_INTERVAL_MS 30000
 #define BROWSER_RECOVER_WINDOW_MS 60000
 #define BROWSER_RECOVER_MAX_PER_WINDOW 2
@@ -4362,7 +4362,15 @@ static void browser_run_memory_governor(app_state_t *state, long long free_mb, l
         app_log("GATE9_GOVERNOR_CLEAR_CACHE freemem_mb=%lld", free_mb);
     }
 
-    if (!state->browser_page_suspended && free_mb < BROWSER_GOV_SUSPEND_MB &&
+    /* b96: the normal Q20 working set sits around 700-740MB free. Suspending
+     * at 720MB therefore turned the governor into a one-way black-screen
+     * latch: a touch resumed the page briefly, then the same interaction
+     * pushed free RAM below 720MB and hid it again. Keep a loading or recently
+     * used page visible; the independent 650MB hard guard still terminates a
+     * real runaway WebProcess. */
+    if (!state->browser_page_suspended &&
+            !state->browser_load_in_progress &&
+            free_mb < BROWSER_GOV_SUSPEND_MB &&
             now >= state->browser_governor_interaction_grace_until_ms) {
         browser_governor_suspend_page(state, free_mb);
     } else if (state->browser_page_suspended && free_mb > BROWSER_GOV_RESUME_MB) {
@@ -4703,13 +4711,13 @@ static void browser_update_idle_pacing(app_state_t *state)
             now_ms() - state->browser_last_load_finish_ms > 60000 &&
             (state->browser_last_touch_ms <= 0 ||
              now_ms() - state->browser_last_touch_ms > 60000)) {
-        /* b71: deep idle. The quiet idle killer (b61 30min, E3 13min:
+        /* b71/b96: deep idle. The quiet idle killer (b61 30min, E3 13min:
          * watchdog reset with healthy memory and zero GL errors) tracks
          * cumulative frame count — naver's ticker/ads keep 10fps alive
-         * forever. 2fps cuts the driver's slow exhaustion 5x; static
-         * content repaints nothing either way and a touch restores 30fps
-         * on the next pacing tick. */
-        target_ms = 500;
+         * forever. The current WPE backend accepts at most 600ms dynamically,
+         * so use that real ceiling (~1.7fps) while the page remains visible;
+         * a touch restores the active rate on the next pacing tick. */
+        target_ms = 600;
         phase = "deep-idle";
     } else if (state->browser_last_load_finish_ms > 0 &&
             now_ms() - state->browser_last_load_finish_ms > 10000 &&
@@ -4725,10 +4733,11 @@ static void browser_update_idle_pacing(app_state_t *state)
     if (target_ms == state->browser_pacing_ms) {
         return;
     }
-    /* b83: the b72 deep-idle page hide is removed by decision. Hiding
+    /* b83/b96: the b72 deep-idle page hide is removed by decision. Hiding
      * dropped the rendered tiles (black screen) and the touch wake never
      * fired (b80 loop rework x pacing state machine interaction). Deep
-     * idle now only paces frames at 500ms (2fps); the page stays visible.
+     * idle now only paces frames at 600ms (~1.7fps), the current backend's
+     * dynamic ceiling; the page stays visible.
      * The memory governor's own hide path is unaffected. Trade-off
      * accepted knowingly: idle ad-refresh bursts return; cache-model=0
      * (b82) is the current defense against their I/O. */
@@ -6757,10 +6766,11 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
                     BROWSER_TOOLBAR_HEIGHT);
             return false;
         }
-        /* b95: b94 could resume a low-memory page on touch-down and suspend
+        /* b95/b96: b94 could resume a low-memory page on touch-down and suspend
          * it again 2ms later, before release dispatched the actual click.
-         * The hard 650MB guard remains active; only the soft 720MB pause gets
-         * a short grace period long enough to deliver this interaction. */
+         * The hard 650MB guard remains active; only the soft pause gets a
+         * 15-second sliding grace period so navigation and editor focus can
+         * complete before an idle low-memory page is hidden. */
         state->browser_governor_interaction_grace_until_ms =
             now_ms() + BROWSER_GOV_INTERACTION_GRACE_MS;
         browser_governor_resume_page(state, "touch");
