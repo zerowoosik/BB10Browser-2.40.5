@@ -140,8 +140,12 @@ meson setup "${libsoup_build}" "${libsoup_src}" \
     -Dtests=false -Dinstalled_tests=false -Ddocs=disabled \
     -Dintrospection=disabled -Dvapi=disabled -Dgssapi=disabled \
     -Dsysprof=disabled -Dtls_check=false -Dbrotli=disabled -Dntlm=disabled
-meson compile -C "${libsoup_build}" -j "${jobs}"
-meson install -C "${libsoup_build}"
+# Only the shared library is needed by WebKit. A default `meson compile`
+# also builds example C executables; on QNX those pull ICU's C++ runtime
+# transitively through GIO and fail under the C linker despite the library
+# itself being complete.
+meson compile -C "${libsoup_build}" -j "${jobs}" libsoup-3.0
+meson install -C "${libsoup_build}" --no-rebuild
 
 pkg-config --modversion libnghttp2
 pkg-config --modversion libsoup-3.0
