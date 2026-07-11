@@ -35,7 +35,9 @@ RELEASE_CFLAGS := $(COMMON_CFLAGS) -O2 -fstack-protector-strong -D_FORTIFY_SOURC
 COMMON_LDFLAGS := -L$(QNX_TARGET)/../target-override/armle-v7/lib \
 	-L$(QNX_TARGET)/../target-override/armle-v7/usr/lib \
 	-L$(WPE_DEPS_PREFIX)/lib \
-	-lbps -lscreen -lEGL -lGLESv2 -lfreetype -lpng -lgobject-2.0 -lglib-2.0 -lm
+	-lbps -lscreen -lEGL -lGLESv2 -lfreetype -lpng \
+	$(WPE_DEPS_PREFIX)/lib/libgobject-2.0.so.0.7400.7 \
+	$(WPE_DEPS_PREFIX)/lib/libglib-2.0.so.0.7400.7 -lm
 RELEASE_LDFLAGS := -Wl,-z,relro -Wl,-z,now -pie
 
 .PHONY: all debug release clean prepare-wpe-runtime package-debug package-dev package-wpe-smoke package-release list-bar list-manifest
