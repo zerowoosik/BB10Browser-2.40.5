@@ -140,7 +140,7 @@ replace_once(
     "BB10BROWSER_QUIET_TEXTURE_BUDGET_V1")
 
 replace_once(
-    "Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.cpp",
+    "Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStore.cpp",
     '''        fprintf(stderr, "[WEBKIT] bb10 tile-coalesce enabled=%d\\n", enabled);
 ''',
     '''        const char* bb10Diagnostic = getenv("BB10_WPE_DIAGNOSTIC_TRACE"); // BB10BROWSER_QUIET_TILE_CONFIG_V1
@@ -150,7 +150,7 @@ replace_once(
     "BB10BROWSER_QUIET_TILE_CONFIG_V1")
 
 replace_once(
-    "Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.cpp",
+    "Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStore.cpp",
     '''            fprintf(stderr, "[WEBKIT] bb10 tile-coalesce removed=%u savedPixels=%llu totalRemoved=%llu totalPixels=%llu queued=%zu\\n",
                 removed, savedPixels, bb10TileCoalescedUpdates,
                 bb10TileCoalescedPixels, m_updates.size());
