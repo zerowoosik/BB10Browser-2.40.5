@@ -313,11 +313,11 @@ ENABLE_C_LOOP=OFF
 | `document-start-fast-policy.txt` | `on` | b91 조기 Malgun/animation/font-preload 정책 |
 | `loading-cover-poll-ms.txt` | `250` | b91 FCP cover A/B 주기 |
 | `preconnect.txt` | `naver` | b91 Pstatic 핵심 2호스트 preconnect |
-| `jsc-regexp-jit.txt` | `off` 예정 | b92 첫 실행은 RegExp JIT 비활성 |
-| `jsc-concurrent-jit.txt` | `off` 예정 | b92 첫 실행은 Concurrent JIT 비활성 |
-| `jsc-baseline-threshold.txt` | `default` 예정 | b92 첫 실행은 upstream threshold 유지 |
-| `jsc-dfg-threshold.txt` | `default` 예정 | b92 첫 실행은 upstream threshold 유지 |
-| `jsc-jit-scale.txt` | `75` 예정 | b92 첫 A/B 대상 |
+| `jsc-regexp-jit.txt` | `off` | b92 첫 실행은 RegExp JIT 비활성 |
+| `jsc-concurrent-jit.txt` | `off` | b92 첫 실행은 Concurrent JIT 비활성 |
+| `jsc-baseline-threshold.txt` | `default` | b92 첫 실행은 upstream threshold 유지 |
+| `jsc-dfg-threshold.txt` | `default` | b92 첫 실행은 upstream threshold 유지 |
+| `jsc-jit-scale.txt` | `75` | b92 첫 A/B 대상 |
 
 b89~b92에서 추가된 노브의 코드 기본값은 다음과 같다.
 
