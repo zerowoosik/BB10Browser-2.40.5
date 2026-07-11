@@ -37,7 +37,10 @@ COMMON_LDFLAGS := -L$(QNX_TARGET)/../target-override/armle-v7/lib \
 	-L$(WPE_DEPS_PREFIX)/lib \
 	-lbps -lscreen -lEGL -lGLESv2 -lfreetype -lpng \
 	$(WPE_DEPS_PREFIX)/lib/libgobject-2.0.so.0.7400.7 \
-	$(WPE_DEPS_PREFIX)/lib/libglib-2.0.so.0.7400.7 -lm
+	$(WPE_DEPS_PREFIX)/lib/libglib-2.0.so.0.7400.7 \
+	$(WPE_DEPS_PREFIX)/lib/libffi.so.9 \
+	$(WPE_DEPS_PREFIX)/lib/libpcre2-8.so \
+	$(WPE_DEPS_PREFIX)/lib/libintl.so.8 -lm
 RELEASE_LDFLAGS := -Wl,-z,relro -Wl,-z,now -pie
 
 .PHONY: all debug release clean prepare-wpe-runtime package-debug package-dev package-wpe-smoke package-release list-bar list-manifest
