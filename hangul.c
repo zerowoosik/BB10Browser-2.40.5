@@ -236,7 +236,8 @@ int hangul_process_key(int key, int modifiers, hangul_char_t *out, int out_cap,
 
     *consumed = 0;
 
-    if (key == KEYCODE_BACKSPACE && has_state()) {
+    if ((key == KEYCODE_BACKSPACE || key == 8 || key == 127 || key == 0xF008) &&
+            has_state()) {
         reset_state();
         *consumed = 1;
         return 0;

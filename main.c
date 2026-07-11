@@ -39,7 +39,7 @@
 #include "hangul.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b93"
+#define APP_VERSION "b94"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -123,6 +123,7 @@ static char g_wpe_pacing_file[WPE_PACING_PATH_LEN];
 #ifndef KEYCODE_MENU_ESCAPE
 #define KEYCODE_MENU_ESCAPE 27
 #endif
+#define BB10_QNX_KEYCODE_BACKSPACE 0xF008
 
 typedef void *JSClassRef;
 typedef void *JSGlobalContextRef;
@@ -177,6 +178,7 @@ typedef void *(*WebKitWebViewNewWithContextFn)(void *backend, void *context);
 typedef void (*WebKitWebViewLoadHTMLFn)(void *view, const char *content, const char *base_uri);
 typedef void (*WebKitWebViewLoadURIFn)(void *view, const char *uri);
 typedef const char *(*WebKitWebViewGetTitleFn)(void *view);
+typedef double (*WebKitWebViewGetEstimatedLoadProgressFn)(void *view);
 typedef void (*WebKitWebViewReloadFn)(void *view);
 typedef void (*WebKitWebViewSetZoomLevelFn)(void *view, double zoom_level);
 typedef void (*WebKitWebViewGoBackFn)(void *view);
@@ -372,6 +374,8 @@ typedef struct {
     long long browser_load_started_ms;
     bool browser_load_in_progress;
     bool browser_load_timed_out;
+    int browser_load_progress_pct;
+    long long browser_last_progress_refresh_ms;
     bool browser_naver_fallback_attempted;
     bool browser_auto_safe_attempted;
     bool browser_mode_configured;
@@ -455,6 +459,9 @@ static bool g_native_overlay_dirty = true;
 /* b86: keep an opaque, light native cover above the child WebKit window
  * until the remote document reports a real first-contentful-paint. */
 static bool g_loading_cover_visible = true;
+/* Once real web content has been shown, later navigations keep that content
+ * visible and report progress only in the persistent toolbar. */
+static bool g_loading_cover_retired;
 static bool g_loading_paint_probe_pending;
 static long long g_loading_cover_started_ms;
 static long long g_loading_paint_last_probe_ms;
@@ -489,6 +496,8 @@ static WPEViewBackendDispatchKeyboardEventFn g_wpe_view_backend_dispatch_keyboar
 static WebKitWebViewLoadHTMLFn g_webkit_web_view_load_html_fn;
 static WebKitWebViewLoadURIFn g_webkit_web_view_load_uri_fn;
 static WebKitWebViewGetTitleFn g_webkit_web_view_get_title_fn;
+static WebKitWebViewGetEstimatedLoadProgressFn
+    g_webkit_web_view_get_estimated_load_progress_fn;
 static WebKitWebViewReloadFn g_webkit_web_view_reload_fn;
 static WebKitWebViewSetZoomLevelFn g_webkit_web_view_set_zoom_level_fn;
 static WebKitWebViewGoBackFn g_webkit_web_view_go_back_fn;
@@ -2823,6 +2832,8 @@ static void browser_load_url(app_state_t *state, const char *input)
     state->browser_loads++;
     state->browser_load_started_ms = now_ms();
     state->browser_load_in_progress = true;
+    state->browser_load_progress_pct = 5;
+    state->browser_last_progress_refresh_ms = 0;
     state->browser_load_timed_out = false;
     state->browser_load_committed = false;
     state->browser_dom_probes = 0;
@@ -3192,6 +3203,44 @@ static bool browser_refresh_title(app_state_t *state)
     return true;
 }
 
+/* b94: WebKit's estimated progress is cheap to read but can change for every
+ * resource. Quantize it to 5% and poll at 200ms so the native toolbar remains
+ * informative without re-swapping the full Screen overlay continuously. */
+static void browser_refresh_load_progress(app_state_t *state)
+{
+    long long now;
+    int progress;
+
+    if (!state || !state->browser_ready || !state->browser_load_in_progress) {
+        return;
+    }
+    now = now_ms();
+    if (state->browser_last_progress_refresh_ms > 0 &&
+            now - state->browser_last_progress_refresh_ms < 200) {
+        return;
+    }
+    state->browser_last_progress_refresh_ms = now;
+
+    progress = state->browser_load_progress_pct;
+    if (g_webkit_view && g_webkit_web_view_get_estimated_load_progress_fn) {
+        double estimate = g_webkit_web_view_get_estimated_load_progress_fn(g_webkit_view);
+        if (estimate < 0.0) estimate = 0.0;
+        if (estimate > 1.0) estimate = 1.0;
+        progress = (int)(estimate * 100.0 + 0.5);
+    }
+    if (progress < 5) progress = 5;
+    if (progress > 95) progress = 95;
+    progress = ((progress + 2) / 5) * 5;
+
+    if (progress != state->browser_load_progress_pct) {
+        state->browser_load_progress_pct = progress;
+        g_native_overlay_dirty = true;
+        app_log("GATE5_LOAD_PROGRESS pct=%d source=%s",
+                progress,
+                g_webkit_web_view_get_estimated_load_progress_fn ? "webkit" : "event-fallback");
+    }
+}
+
 static void browser_dom_probe_finished_cb(void *source_object, void *result, void *user_data)
 {
     const char *reason = (const char *)user_data;
@@ -3358,6 +3407,7 @@ static void browser_loading_paint_finished_cb(void *source_object, void *result,
     if (generation == g_loading_cover_generation &&
             fcp_ms > 0 && g_loading_cover_visible) {
         g_loading_cover_visible = false;
+        g_loading_cover_retired = true;
         g_native_overlay_dirty = true;
         app_log("GATE0_LOADING_COVER_HIDE reason=fcp fcp_ms=%ld cover_ms=%lld",
                 fcp_ms,
@@ -3391,6 +3441,7 @@ static void browser_probe_loading_paint(app_state_t *state)
     now = now_ms();
     if (g_loading_cover_started_ms > 0 && now - g_loading_cover_started_ms >= 20000) {
         g_loading_cover_visible = false;
+        g_loading_cover_retired = true;
         g_native_overlay_dirty = true;
         app_log("GATE0_LOADING_COVER_HIDE reason=timeout cover_ms=%lld",
                 now - g_loading_cover_started_ms);
@@ -3695,19 +3746,17 @@ static void browser_install_document_start_policy(void)
         "function clear(delay){if(timer){clearTimeout(timer);timer=0;}"
         "function now(){if(active){try{active.removeAttribute('data-bb10-touch-active');}catch(e){}active=null;}}"
         "if(delay>0)timer=setTimeout(now,delay);else now();}"
-        "function actionable(n){var s='a,button,input,select,textarea,summary,[role=button],[onclick]';"
+        "function actionable(n){var s='a,button,input,select,textarea,label,summary,[role=button],[onclick]';"
         "while(n&&n!==document&&n!==document.documentElement){var m=n.matches||n.webkitMatchesSelector;"
         "if(m&&m.call(n,s))return n;n=n.parentElement;}return null;}"
-        "function show(x,y){clear(0);var n=document.elementFromPoint(Number(x)||0,Number(y)||0);"
-        "if(!n)return false;n=actionable(n)||n;if(n===document.body||n===document.documentElement)return false;"
+        "function show(n){clear(0);n=actionable(n);if(!n)return false;"
         "try{n.setAttribute('data-bb10-touch-active','1');active=n;return true;}catch(e){return false;}}"
-        "window.__bb10TouchFeedback={show:show,clear:clear};"
+        "window.__bb10TouchFeedback={clear:clear};"
         "function css(){if(document.getElementById('__bb10_touch_feedback'))return;"
         "var s=document.createElement('style');s.id='__bb10_touch_feedback';"
-        "s.textContent=\"[data-bb10-touch-active='1']{outline:3px solid #18a0fb!important;outline-offset:2px!important;box-shadow:0 0 0 3px rgba(24,160,251,.25),inset 0 0 0 9999px rgba(24,160,251,.10)!important;}\";"
+        "s.textContent=\"[data-bb10-touch-active='1']{outline:1px solid rgba(24,160,251,.9)!important;outline-offset:1px!important;box-shadow:inset 0 0 0 1px rgba(24,160,251,.16)!important;}\";"
         "(document.head||document.documentElement).appendChild(s);}css();"
-        "document.addEventListener('mousedown',function(e){show(e.clientX,e.clientY);},true);"
-        "document.addEventListener('mouseup',function(){clear(180);},true);"
+        "document.addEventListener('click',function(e){if(show(e.target))clear(160);},true);"
         "document.addEventListener('dragstart',function(){clear(0);},true);})();";
     char policy_buf[24];
     char preconnect_buf[24];
@@ -3859,26 +3908,35 @@ static void webkit_load_changed_cb(void *web_view, int load_event, void *user_da
     if (g_state.browser_ready && web_view == g_webkit_view) {
         browser_refresh_title(&g_state);
         if (load_event == 0) {
-            g_loading_cover_visible = true;
+            g_loading_cover_visible = !g_loading_cover_retired;
             g_loading_paint_probe_pending = false;
             g_loading_paint_last_probe_ms = 0;
             g_loading_cover_started_ms = now_ms();
             g_loading_cover_generation++;
             g_native_overlay_dirty = true;
-            app_log("GATE0_LOADING_COVER_SHOW reason=load-start");
+            app_log("GATE0_LOADING_COVER_%s reason=load-start mode=%s",
+                    g_loading_cover_visible ? "SHOW" : "SKIP",
+                    g_loading_cover_retired ? "persistent-toolbar" : "initial-cover");
             g_state.browser_load_in_progress = true;
+            g_state.browser_load_progress_pct = 5;
+            g_state.browser_last_progress_refresh_ms = 0;
             g_state.browser_load_timed_out = false;
             g_state.browser_load_committed = false;
             g_state.browser_dom_probes = 0;
             g_state.browser_last_dom_probe_ms = 0;
             g_state.browser_last_heartbeat_ms = 0;
-            if (g_state.browser_load_started_ms <= 0) {
-                g_state.browser_load_started_ms = now_ms();
-            }
+            /* Every navigation owns a fresh timeout/progress clock. b93 kept
+             * the first navigation timestamp and reported immediate 120s
+             * timeouts on later clicks. */
+            g_state.browser_load_started_ms = now_ms();
             set_browser_status(&g_state, "Started %s",
                     g_state.browser_committed_url[0] ? g_state.browser_committed_url : "(unknown)");
         } else if (load_event == 2) {
             g_state.browser_load_committed = true;
+            if (g_state.browser_load_progress_pct < 50) {
+                g_state.browser_load_progress_pct = 50;
+                g_native_overlay_dirty = true;
+            }
             set_browser_status(&g_state, "Committed");
             app_log("GATE8_COMMIT_BEGIN url=%s title=%s freemem_mb=%lld mode=%s",
                     g_state.browser_committed_url[0] ? g_state.browser_committed_url : "(unknown)",
@@ -3893,6 +3951,7 @@ static void webkit_load_changed_cb(void *web_view, int load_event, void *user_da
                     device_free_memory_mb());
         } else if (load_event == 3) {
             g_state.browser_load_in_progress = false;
+            g_state.browser_load_progress_pct = 100;
             g_state.browser_last_load_finish_ms = now_ms();
             g_state.browser_repaint_nudge_pending = true;
             g_state.browser_post_load_probes = 0;
@@ -3908,6 +3967,7 @@ static void webkit_load_changed_cb(void *web_view, int load_event, void *user_da
             browser_probe_dom("load-finished");
             if (g_loading_cover_visible) {
                 g_loading_cover_visible = false;
+                g_loading_cover_retired = true;
                 g_native_overlay_dirty = true;
                 app_log("GATE0_LOADING_COVER_HIDE reason=load-finished cover_ms=%lld",
                         g_loading_cover_started_ms > 0 ?
@@ -3933,6 +3993,7 @@ static int webkit_load_failed_cb(void *web_view,
             (error && error->message) ? error->message : "(null)");
     if (g_state.browser_ready && web_view == g_webkit_view) {
         g_state.browser_load_in_progress = false;
+        g_state.browser_load_progress_pct = 0;
         g_loading_cover_visible = false;
         g_loading_paint_probe_pending = false;
         g_native_overlay_dirty = true;
@@ -5079,6 +5140,9 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_get_settings_fn,
             WebKitWebViewGetSettingsFn,
             "webkit_web_view_get_settings");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_get_estimated_load_progress_fn,
+            WebKitWebViewGetEstimatedLoadProgressFn,
+            "webkit_web_view_get_estimated_load_progress");
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_get_user_content_manager_fn,
             WebKitWebViewGetUserContentManagerFn,
             "webkit_web_view_get_user_content_manager");
@@ -5875,6 +5939,44 @@ static void draw_hangul_input_indicator(const app_state_t *state)
     draw_solid_rect(x + 7, y + 5, 19, 2, white, white, white, 1.0f);
 }
 
+static void draw_browser_toolbar(const app_state_t *state)
+{
+    char line[256];
+    int toolbar_y;
+
+    if (!state || !state->browser_ready) {
+        return;
+    }
+    toolbar_y = state->screen_height - BROWSER_TOOLBAR_HEIGHT;
+    if (toolbar_y < 0) toolbar_y = 0;
+
+    draw_solid_rect(0, toolbar_y, state->screen_width, BROWSER_TOOLBAR_HEIGHT,
+            0.03f, 0.04f, 0.05f, 1.0f);
+
+    if (state->browser_load_in_progress) {
+        snprintf(line, sizeof(line), "%s %s  Loading %d%%",
+                state->url_editing ? "EDIT" : ("BB10 " APP_VERSION),
+                browser_mode_name(state->browser_mode),
+                state->browser_load_progress_pct);
+    } else {
+        snprintf(line, sizeof(line), "%s %s  Ready",
+                state->url_editing ? "EDIT" : ("BB10 " APP_VERSION),
+                browser_mode_name(state->browser_mode));
+    }
+    draw_line(line, 12, state->screen_height - 26, 0.62f, 0.92f, 1.0f);
+
+    snprintf(line, sizeof(line), "[B] [F] [R] %s%s",
+            state->url_editing ? ">" : "",
+            state->browser_url[0] ? state->browser_url : BROWSER_DEFAULT_URL);
+    draw_line(line, 12, state->screen_height - 62, 0.94f, 0.98f, 1.0f);
+
+    if (state->browser_load_in_progress && state->browser_load_progress_pct > 0) {
+        int width = state->screen_width * state->browser_load_progress_pct / 100;
+        draw_solid_rect(0, toolbar_y, width, 3, 0.08f, 0.64f, 0.94f, 1.0f);
+    }
+    draw_hangul_input_indicator(state);
+}
+
 static void render_status(const app_state_t *state)
 {
     char line[256];
@@ -5891,42 +5993,20 @@ static void render_status(const app_state_t *state)
                 38, state->screen_height - 170, 0.24f, 0.31f, 0.39f);
         draw_line(state->browser_status[0] ? state->browser_status : "Please wait",
                 38, state->screen_height - 215, 0.38f, 0.45f, 0.53f);
-        draw_hangul_input_indicator(state);
+        if (state->browser_ready) {
+            draw_browser_toolbar(state);
+        } else {
+            draw_hangul_input_indicator(state);
+        }
         bbutil_swap();
         return;
     }
 
     if (state->browser_ready) {
-        int toolbar_y = state->screen_height - BROWSER_TOOLBAR_HEIGHT;
-
-        if (toolbar_y < 0) {
-            toolbar_y = 0;
-        }
-
         glDisable(GL_SCISSOR_TEST);
         glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
         glClear(GL_COLOR_BUFFER_BIT);
-
-        glEnable(GL_SCISSOR_TEST);
-        glScissor(0, toolbar_y, state->screen_width, BROWSER_TOOLBAR_HEIGHT);
-        glClearColor(0.03f, 0.04f, 0.05f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
-        glDisable(GL_SCISSOR_TEST);
-
-        snprintf(line, sizeof(line), "%s %s P%dx%d %s",
-                state->url_editing ? "EDIT" : ("BB10 " APP_VERSION),
-                browser_mode_name(state->browser_mode),
-                state->browser_view_width,
-                state->browser_view_height,
-                state->browser_status[0] ? state->browser_status : "Ready");
-        draw_line(line, 12, state->screen_height - 26, 0.62f, 0.92f, 1.0f);
-
-        snprintf(line, sizeof(line), "[B] [F] [R] %s%s",
-                state->url_editing ? ">" : "",
-                state->browser_url[0] ? state->browser_url : BROWSER_DEFAULT_URL);
-        draw_line(line, 12, state->screen_height - 62, 0.94f, 0.98f, 1.0f);
-
-        draw_hangul_input_indicator(state);
+        draw_browser_toolbar(state);
 
         bbutil_swap();
         return;
@@ -6029,7 +6109,8 @@ static bool is_enter_key(int sym, int cap)
 static bool is_backspace_key(int sym, int cap)
 {
     return sym == 8 || sym == 127 || cap == 8 || cap == 127 ||
-        sym == KEYCODE_BACKSPACE || cap == KEYCODE_BACKSPACE;
+        sym == KEYCODE_BACKSPACE || cap == KEYCODE_BACKSPACE ||
+        sym == BB10_QNX_KEYCODE_BACKSPACE || cap == BB10_QNX_KEYCODE_BACKSPACE;
 }
 
 static bool is_escape_key(int sym, int cap)
@@ -6122,6 +6203,29 @@ static void browser_flush_hangul(const char *reason)
     }
 }
 
+static void browser_delete_backward(void)
+{
+    static const char *script =
+        "(function(){try{var t=document.activeElement;if(!t)return false;"
+        "var tag=String(t.tagName||'').toLowerCase();"
+        "if(tag==='input'||tag==='textarea'){var v=String(t.value||''),a=typeof t.selectionStart==='number'?t.selectionStart:v.length;"
+        "var b=typeof t.selectionEnd==='number'?t.selectionEnd:a,s=a;if(a===b&&s>0){s--;"
+        "if(s>0&&v.charCodeAt(s)>=0xdc00&&v.charCodeAt(s)<=0xdfff&&v.charCodeAt(s-1)>=0xd800&&v.charCodeAt(s-1)<=0xdbff)s--;}"
+        "var nv=v.slice(0,s)+v.slice(b),p=tag==='textarea'?window.HTMLTextAreaElement&&HTMLTextAreaElement.prototype:window.HTMLInputElement&&HTMLInputElement.prototype;"
+        "var d=p&&Object.getOwnPropertyDescriptor(p,'value');if(d&&d.set)d.set.call(t,nv);else t.value=nv;"
+        "try{t.setSelectionRange(s,s);}catch(x){}var e;"
+        "try{e=new InputEvent('input',{bubbles:true,inputType:'deleteContentBackward',data:null});}catch(x){e=document.createEvent('Event');e.initEvent('input',true,false);}"
+        "t.dispatchEvent(e);return true;}"
+        "if(t.isContentEditable&&document.execCommand)return document.execCommand('delete',false,null);"
+        "return false;}catch(e){return false;}})()";
+
+    if (!g_webkit_view || !g_webkit_web_view_run_javascript_fn) {
+        return;
+    }
+    g_webkit_web_view_run_javascript_fn(g_webkit_view, script, NULL, NULL, NULL);
+    app_log("GATE9_BACKSPACE_TO_WEB method=dom-delete");
+}
+
 static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int cap,
         int alternate_sym, int modifiers)
 {
@@ -6136,7 +6240,7 @@ static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int 
     if ((flags & SCREEN_FLAG_KEY_DOWN) == 0) {
         return;
     }
-    if ((flags & SCREEN_FLAG_KEY_REPEAT) != 0) {
+    if ((flags & SCREEN_FLAG_KEY_REPEAT) != 0 && !is_backspace_key(sym, cap)) {
         return;
     }
 
@@ -6205,6 +6309,11 @@ static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int 
             app_log("GATE9_HANGUL_KEY consumed=1 sym=%d output=%d", sym, count);
             return;
         }
+    }
+
+    if (is_backspace_key(sym, cap)) {
+        browser_delete_backward();
+        return;
     }
 
     /* b61: physical keys are TEXT for the focused web page, not app
@@ -6317,24 +6426,6 @@ static int browser_scroll_scale_percent(void)
     return cached;
 }
 
-static void browser_touch_highlight_show(int web_x, int web_y)
-{
-    char script[256];
-    int css_x;
-    int css_y;
-
-    if (!g_touch_highlight_enabled || !g_webkit_view ||
-            !g_webkit_web_view_run_javascript_fn) {
-        return;
-    }
-    css_x = web_x * 100 / (g_browser_zoom_pct > 0 ? g_browser_zoom_pct : 100);
-    css_y = web_y * 100 / (g_browser_zoom_pct > 0 ? g_browser_zoom_pct : 100);
-    snprintf(script, sizeof(script),
-            "window.__bb10TouchFeedback&&window.__bb10TouchFeedback.show(%d,%d)",
-            css_x, css_y);
-    g_webkit_web_view_run_javascript_fn(g_webkit_view, script, NULL, NULL, NULL);
-}
-
 static void browser_touch_highlight_clear(int delay_ms)
 {
     char script[192];
@@ -6433,7 +6524,6 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
         state->browser_touch_start_ms = now_ms();
         state->browser_touch_last_x = web_x;
         state->browser_touch_last_y = web_y;
-        browser_touch_highlight_show(web_x, web_y);
         app_log("GATE9_TOUCH_DOWN web=%d,%d id=%d", web_x, web_y, effective_touch_id);
     } else if (screen_event_type == SCREEN_EVENT_MTOUCH_MOVE) {
         int delta_x;
@@ -7071,6 +7161,7 @@ int main(int argc, char *argv[])
 
         pump_glib_main_context("main-loop", 2);
         browser_refresh_title(&g_state);
+        browser_refresh_load_progress(&g_state);
         browser_probe_loading_paint(&g_state);
         browser_log_loading_heartbeat(&g_state);
         /* b62: the DOM probe/dump machinery serialized the whole page

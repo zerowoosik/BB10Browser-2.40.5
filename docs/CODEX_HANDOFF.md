@@ -299,6 +299,24 @@ ENABLE_C_LOOP=OFF
   안정성 위험이 있으므로 명시적 실험값이다.
 - 모두 앱 단독 변경이며 WPE/JSC 라이브러리 재빌드는 필요 없다.
 
+### b94 — 안정된 툴바·진행률·클릭 피드백·Backspace
+
+- 터치 강조는 아무 DOM 요소나 잡지 않는다. 실제 `click` 이벤트의 대상이
+  `a/button/input/select/textarea/label/summary/[role=button]/[onclick]` 중 하나일
+  때만 1px cyan outline을 160ms 표시한다. 스크롤 시작 시에는 즉시 제거한다.
+- 첫 콘텐츠가 표시된 뒤에는 다음 navigation에서 전체 loading cover를 다시
+  올리지 않는다. 기존 WebKit 화면과 검은 상단 툴바를 유지하고 툴바만 갱신해
+  cover/toolbar가 번갈아 나타나는 현상을 없앤다.
+- `webkit_web_view_get_estimated_load_progress()`를 optional symbol로 연결하고
+  200ms 주기·5% 단위로 툴바에 `Loading N%`와 3px progress bar를 표시한다.
+  심볼이 없으면 start 5% / commit 50% 이벤트 기반 fallback을 사용한다.
+- navigation 시작 때마다 timeout clock을 초기화한다. b93 로그의 두 번째 이동에서
+  이전 시작시간을 재사용해 즉시 `Still loading after 120s`가 뜨던 오류를 수정했다.
+- Q5 물리 Backspace는 `sym=61448(0xF008)`이다. 이 값을 명시적으로 인식하고
+  현재 Web input/textarea/contenteditable에서 selection-aware backward delete와
+  bubbling `input` 이벤트를 발생시킨다. 길게 누른 반복 입력도 허용한다.
+- 모두 앱 단독 변경이며 WPE/JSC 라이브러리 재빌드는 필요 없다.
+
 ## 4. 현재 기기 설정값
 
 경로:
