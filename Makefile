@@ -28,6 +28,7 @@ SRCS := main.c bbutil.c hangul.c
 COMMON_CFLAGS := -Vgcc_ntoarmv7le -Wall -Wextra \
 	-march=armv7-a -mthumb -mfpu=neon -mfloat-abi=softfp \
 	-DUSING_GL20 \
+	-I$(WPE_DEPS_PREFIX)/include \
 	-I$(QNX_TARGET)/usr/include/freetype2 \
 	-I$(WPE_DEPS_PREFIX)/include/glib-2.0 \
 	-I$(WPE_DEPS_PREFIX)/lib/glib-2.0/include \
