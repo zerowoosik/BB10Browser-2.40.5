@@ -54,12 +54,8 @@ has been removed.
 
 ## Documentation
 
-- `docs/CODEX_HANDOFF_B88_20260711.md`: current version, settings, verified
-  runtime results and next work.
-- `docs/CODEX_HANDOFF.md`: full landmine map, folder map and base runbook.
-- `docs/PORTING_GATES.md`: port-wide technical gates.
-- `docs/JSC_GATE.md`, `docs/WPE_GATE.md`, `docs/WEBKIT_SOURCE_GATE.md`:
-  retained low-level porting references.
+- `docs/CODEX_HANDOFF.md`: current version, verified runtime results, landmine
+  map, build rules and next work.
 
 Read the latest handoff before changing JIT, cache, texture upload, fence,
 logging, process lifecycle or device operations.
