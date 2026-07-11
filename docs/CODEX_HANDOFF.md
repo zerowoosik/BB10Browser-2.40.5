@@ -1,4 +1,4 @@
-# BB10Browser — 최신 인계 문서 (b88, 2026-07-11)
+# BB10Browser — 최신 인계 문서 (b89, 2026-07-11)
 
 이 문서는 BB10Browser의 유일한 canonical 인계서다. b81 기반의 과거 handoff와
 완료된 JSC/WPE/WebKit 중간 gate 문서는 현재 코드·빌드 스크립트에 반영된 뒤
@@ -15,11 +15,13 @@
 | 항목 | 현재 값 |
 |---|---|
 | 저장소 | `/Users/zerowoo6/blackberry/dev/BB10Browser` |
-| 앱 실행 코드 기준 | `812f2e6 b88: restore native fast profile and tap routing` |
+| 앱 실행 코드 기준 | `bc871f1` (b89 저비용 시작/TLS 최적화) |
 | 저장소 정리 기준 | `ada5b69` 이후 문서 단일화 작업 포함 |
 | 설치 확인 기기 | Q20 `BLACKBERRY-2DEB` |
 | 설치 버전 | `1.0.0.88`, `progress::100`, `result::success` |
 | b88 BAR SHA-256 | `5fb6bacca81858e167fdac0a8c38f8ca8bab0aa8d061b64ecdb0a8cd136a4de6` |
+| b89 빌드 상태 | Windows BAR 생성·검증 완료, **기기 미설치** |
+| b89 BAR SHA-256 | `70c55f430f8093bdaee3589c7ceb63cd27e0c282a644639ae06c26806c05e520` |
 | 엔진 | WPE WebKit 2.40.5, real baseline+DFG JIT 포함 |
 | 물리 패널 | 720x720 |
 | WebKit 표시 영역 | 720x640 (상단 네이티브 툴바 80px 제외) |
@@ -27,8 +29,8 @@
 | 최신 관측 시각 | `Jul 11 18:33:38 KST 2026` |
 | 최신 관측 상태 | 앱/WebProcess/NetworkProcess 실행 중, 커널 리셋 없음 |
 
-현재 b88 이후 앱 실행 코드 변경은 없으며, 후속 커밋은 문서와 패키징 자산을
-정리한 것이다. 다만 기기의
+현재 기기는 b88이며 b89 BAR는 아직 설치하지 않았다. 따라서 아래 기기 관측은
+b88 기준이다. 기기의
 `ua.txt`에는 아래 저사양 UA A/B 값이 들어가 있다. 이는 **런타임 설정 실험**이며
 BAR나 git 소스 변경이 아니다.
 
@@ -88,7 +90,7 @@ Chrome/74.0.3729.157 Mobile Safari/537.36
 외부 드라이버 교체는 해결책이 아니다. freedreno는 Linux DRM 기반이며 현재 QNX
 Screen/EGL 스택의 drop-in 대체물이 아니다.
 
-## 3. b82~b88 변경 이력
+## 3. b82~b89 변경 이력
 
 ### b82 — 원격 리소스 캐시 비활성 (`f7e2088`)
 
@@ -200,6 +202,35 @@ ENABLE_C_LOOP=OFF
 - `target=_blank`를 `_self`로 바꾸고 `window.open(url)`을
   `location.assign(url)`으로 보내 단일 탭 브라우저에서 링크를 유지한다.
 
+### b89 — DSO strip·JSC/DNS 노브·Nettle QNX dispatch (`bc871f1`)
+
+- WebKit의 named-volume 원본은 보존하고 BAR staging의
+  `libWPEWebKit-1.0.so.3`에만 `ntoarmv7-strip --strip-unneeded`를 적용한다.
+  - 원본: 60,665,168 bytes
+  - staging: 36,795,996 bytes
+  - 절감: 23,869,172 bytes (약 22.8MiB)
+  - `.symtab`/일반 `.strtab`은 제거되고 `.dynsym`/`.dynstr`과 공개 WebKit API는
+    유지되는 것을 `readelf`로 확인했다.
+- 앱-only JSC 계측/정책 노브를 추가했다.
+  - `jsc-compile-report.txt=off|baseline|dfg|all` (기본 off)
+  - `jsc-jit-scale.txt=100|75|50` (기본 100)
+  - compile report는 `/dev/shmem` child stderr에 기록되며 측정 부하가 있으므로
+    진단 실행 뒤 반드시 off로 되돌린다.
+- `dns-prefetch.txt=off|naver`를 추가했다(기본 off). `naver`는 첫 navigation 전
+  Naver/Pstatic 7개 호스트에 `webkit_web_context_prefetch_dns()`를 호출한다.
+  DNS만 미리 풀며 TCP/TLS 연결을 미리 만들지는 않는다.
+- QNX Nettle 3.8.1에서 `secure_getenv()` 부재 때문에
+  `NETTLE_FAT_OVERRIDE`가 항상 무시되던 문제를 수정했다.
+  - `nettle-mode.txt=armv7-neon|legacy` (기본 armv7-neon)
+  - 기본값은 `NETTLE_FAT_OVERRIDE=arch:7,neon`을 자식 프로세스에 전달한다.
+  - `legacy`는 override를 제거하는 즉시 rollback이다.
+  - Nettle만 증분 재빌드했으며 WebKit 전체 재빌드는 하지 않았다.
+  - 런타임 `libnettle.so.8` SHA-256:
+    `cb37d36affd85d575c191a6b0623c9c5e53576fd907f08d724d9af16427fca1c`
+- ARM용 AES-128/SHA-256 microbenchmark도 생성했다. Windows 위치는
+  `.bb10-build/nettle-benchmark/nettle-benchmark`이며 아직 기기에 복사하거나
+  실행하지 않았다.
+
 ## 4. 현재 기기 설정값
 
 경로:
@@ -226,6 +257,15 @@ ENABLE_C_LOOP=OFF
 | `cache-model.txt` | `0` | remote resource cache off |
 | `page-cache.txt` | `off` | back/forward page cache off |
 | `ua.txt` | Android 8.1 / Chrome 74 | **현재 A/B 실험값** |
+
+b89에서 새로 인식하는 파일은 아직 기기에 만들지 않았다.
+
+| 파일 | 기본값 | 의미 |
+|---|---:|---|
+| `jsc-compile-report.txt` | `off` | baseline/DFG 컴파일 시간 진단 |
+| `jsc-jit-scale.txt` | `100` | JIT 승격 임계 정책 비율; 첫 A/B 후보는 75 |
+| `dns-prefetch.txt` | `off` | `naver`일 때 Naver/Pstatic DNS 사전 조회 |
+| `nettle-mode.txt` | `armv7-neon` | QNX에서 ARMv7/NEON crypto dispatch 강제 |
 
 동적 페이싱은 load/active 33ms, idle 99ms, deep-idle 500ms로 변한다.
 child stdio는 기본 `/dev/shmem/wpe-child-*`에 기록되어 재부팅 시 사라진다.
@@ -390,6 +430,25 @@ WPE_2405_JIT_EXPORT_OK
 
 앱 `main.c`만 바뀌는 경우에는 WebKit 전체 재빌드가 필요 없다. Windows의
 기존 runtime staging을 사용해 BAR만 다시 패키징한다.
+
+### Nettle만 재빌드하는 경우
+
+WebKit 소스나 바이너리는 재빌드하지 않는다. 아래 스크립트도 Docker named
+volume 두 개만 사용하고 host bind mount는 사용하지 않는다.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass `
+  -File C:\bb10dev\BB10Browser\tools\wpe\Run-WPENettleQNXNeonBuildNoBind.ps1
+```
+
+성공 문자열:
+
+```text
+NETTLE_QNX_NEON_BUILD_OK
+NETTLE_BENCHMARK_BUILD_OK
+NETTLE_QNX_NEON_EXPORT_OK
+NETTLE_BENCHMARK_EXPORT_OK
+```
 
 ### 로그 위치
 
