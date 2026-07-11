@@ -26,7 +26,7 @@ COMMON_CFLAGS := -Vgcc_ntoarmv7le -Wall -Wextra \
 	-I$(QNX_TARGET)/usr/include/freetype2 \
 	-I$(QNX_TARGET)/../target-override/armle-v7/usr/include \
 	-I$(QNX_TARGET)/../target-override/usr/include
-DEBUG_CFLAGS := $(COMMON_CFLAGS) -g -O0
+DEBUG_CFLAGS := $(COMMON_CFLAGS) -g -O2
 RELEASE_CFLAGS := $(COMMON_CFLAGS) -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE
 
 COMMON_LDFLAGS := -L$(QNX_TARGET)/../target-override/armle-v7/lib \

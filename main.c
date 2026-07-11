@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b87"
+#define APP_VERSION "b88"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -432,6 +432,7 @@ static char g_debug_log_buffer[DEBUG_LOG_BUFFER_BYTES];
 static char g_touch_log_buffer[TOUCH_LOG_BUFFER_BYTES];
 static bool g_debug_log_dirty;
 static bool g_touch_log_dirty;
+static long long g_touch_move_last_log_ms;
 static long long g_runtime_log_last_flush_ms;
 static int g_crash_shared_fd = -1;
 static int g_crash_sandbox_fd = -1;
@@ -1171,12 +1172,13 @@ static const char *package_name_from_home(const char *home)
  * The page renders smaller and screen upscales the webview: bigger elements
  * and less GPU pixel load in one knob. render-downscale.txt accepts a legacy
  * factor (1-4) or a percent (100-400). */
-/* b87: Berry-style rendering envelope. The backend renders a 360x320
- * surface and Screen scales it to 720x640; device scale factor 2 is sent to
- * WebKit separately so layout/assets know this is a high-density surface. */
-static int g_render_scale_pct = 200;
-static float g_device_scale_factor = 2.0f;
-static int g_nicosia_painting_threads = 0;
+/* b88: native-resolution profile. The 720x720 panel reserves 80px for the
+ * native toolbar, leaving a pixel-exact 720x640 WebKit surface. */
+static int g_render_scale_pct = 100;
+static float g_device_scale_factor = 1.0f;
+/* One worker uses the second Krait core without Berry's fully serialized
+ * painting or an unbounded automatic thread count. */
+static int g_nicosia_painting_threads = 1;
 /* b62: DOM probe/dump is debug-only now; off unless dom-probe.txt=on. */
 static bool g_browser_dom_debug_enabled = false;
 /* b76: production startup skips the standalone diagnostics that duplicate
@@ -1411,13 +1413,13 @@ static void configure_wpe_child_environment(void)
      * hydration (naver's hydrated heap wants more than a "128MB machine"
      * allows) - slowness the JIT tiers could not buy back. The phone has
      * ~1GB free and the staged governor plus MemoryPressureHandler guard
-     * the real budget, so default to 384MB; jsc-ram.txt (MB, 64-1024)
-     * overrides. */
+     * the real budget. b88 uses Berry's proven 512MB envelope to reduce GC
+     * churn; jsc-ram.txt (MB, 64-1024) overrides. */
     {
         char ram_buf[16];
         const char *ram_source = NULL;
         static char ram_env[24];
-        long long ram_mb = 384;
+        long long ram_mb = 512;
 
         if (read_config_text(LOG_DIR "/jsc-ram.txt", "data/jsc-ram.txt",
                     ram_buf, sizeof(ram_buf), &ram_source)) {
@@ -1606,12 +1608,12 @@ static void configure_wpe_child_environment(void)
                 cl_source ? cl_source : "default");
     }
     {
-        /* b76: discard only queued tile updates that a newer update fully
-         * covers. Default off makes the first b76 run a clean baseline; the
-         * same BAR can then be relaunched with tile-coalesce.txt=on. */
+        /* b76/b88: discard only queued tile updates that a newer update
+         * fully covers. It is now default-on for the native-resolution fast
+         * profile; tile-coalesce.txt=off remains the instant rollback. */
         char coalesce_buf[16];
         const char *coalesce_source = NULL;
-        bool coalesce_enabled = false;
+        bool coalesce_enabled = true;
 
         if (read_config_text(TILE_COALESCE_FILE, SANDBOX_TILE_COALESCE_FILE,
                     coalesce_buf, sizeof(coalesce_buf), &coalesce_source)) {
@@ -1621,7 +1623,7 @@ static void configure_wpe_child_environment(void)
                 coalesce_enabled ? "1" : "0", 1);
         app_log("GATE9_TILE_COALESCE enabled=%d source=%s",
                 coalesce_enabled ? 1 : 0,
-                coalesce_source ? coalesce_source : "default-off");
+                coalesce_source ? coalesce_source : "default-on");
     }
     {
         char smoke_buf[16];
@@ -1673,21 +1675,17 @@ static void configure_wpe_child_environment(void)
         app_log("GATE9_FRAME_CAP min_frame_ms=%s pacing_file=%s",
                 min_frame_ms, g_wpe_pacing_file);
     }
-    /* b50: GPU completion fence (glFinish before frame-complete ack). The
-     * driver hang is queue-depth sensitive; this keeps at most one frame in
-     * flight so throughput scales with real GPU speed. gpu-fence.txt=0 off. */
+    /* GPU completion fence (glFinish before selected frame-complete acks).
+     * gpu-fence.txt=0 disables; N waits every Nth frame. */
     {
-        /* b65: pass the fence INTERVAL through (the backend has supported
-         * 0=off/1=every frame/N=every Nth since b54, but this only ever sent
-         * 0 or 1 — gpu-fence.txt=3 silently ran as glFinish-every-frame,
-         * serializing every hydration repaint against the GPU). With the b64
-         * upload drain valve bounding queue depth at the source we tried 3;
-         * b67 (first real-JIT session) died mid-hydration under it, so the
-         * default returns to the b64-proven every-frame fence. */
+        /* b88: move cautiously from the stable interval 3 to 4. The 64MB
+         * upload drain still bounds long texture bursts, while one fewer
+         * frame wait should expose whether frame fencing is the remaining
+         * visible-paint bottleneck. */
         char fence_buf[16];
         const char *fence_source = NULL;
         static char fence_env[8];
-        int fence_interval = 3;
+        int fence_interval = 4;
 
         if (read_config_text(LOG_DIR "/gpu-fence.txt", "data/gpu-fence.txt",
                     fence_buf, sizeof(fence_buf), &fence_source)) {
@@ -3276,6 +3274,11 @@ static void browser_apply_fast_page_policy(const char *reason)
         "for(i=0;i<q.length;i++){try{q[i].autoplay=false;q[i].preload='none';q[i].pause();}catch(x){}}"
         "q=d.querySelectorAll(\"iframe[src*='doubleclick'],iframe[src*='googlesyndication'],iframe[src*='adservice'],iframe[src*='tveta']\");"
         "for(i=0;i<q.length;i++){if(q[i].parentNode)q[i].parentNode.removeChild(q[i]);}"
+        "if(!window.__bb10_single_tab_nav){window.__bb10_single_tab_nav=1;"
+        "d.addEventListener('click',function(ev){var n=ev.target;"
+        "while(n&&n!==d&&String(n.tagName).toLowerCase()!=='a')n=n.parentNode;"
+        "if(n&&String(n.target).toLowerCase()==='_blank')n.target='_self';},true);}"
+        "window.open=function(u){if(u){window.location.assign(String(u));return window;}return null;};"
         "}catch(e){}})();";
 
     if (!g_webkit_view || !g_webkit_web_view_run_javascript_fn) {
@@ -3286,7 +3289,7 @@ static void browser_apply_fast_page_policy(const char *reason)
     }
 
     g_webkit_web_view_run_javascript_fn(g_webkit_view, script, NULL, NULL, NULL);
-    app_log("GATE6_FAST_PAGE_POLICY applied reason=%s font=MalgunGothic webfont_preload=remove media=defer ads=known",
+    app_log("GATE6_FAST_PAGE_POLICY applied reason=%s font=MalgunGothic webfont_preload=remove media=defer ads=known single_tab=1",
             reason ? reason : "unknown");
 }
 
@@ -5468,7 +5471,7 @@ static bool browser_screen_to_web_point(app_state_t *state, int screen_x, int sc
 
 static int browser_scroll_direction(void)
 {
-    static int cached; /* 0 unknown, -1 natural, 1 inverted */
+    static int cached; /* 0 unknown, 1 natural, -1 inverted */
     char buffer[32];
     const char *source_path = NULL;
 
@@ -5476,15 +5479,15 @@ static int browser_scroll_direction(void)
         return cached;
     }
 
-    /* Axis deltas describe wheel direction, which is opposite to the finger
-     * motion used to calculate delta_y. */
-    cached = -1;
+    /* The QNX WPE 2D axis path follows content-drag direction: +1 matches
+     * the user's finger. b86 incorrectly applied desktop wheel semantics. */
+    cached = 1;
     if (read_config_text(LOG_DIR "/scroll-invert.txt", "data/scroll-invert.txt",
                 buffer, sizeof(buffer), &source_path) &&
             browser_text_is_true(buffer)) {
-        cached = 1;
+        cached = -1;
     }
-    app_log("GATE9_SCROLL_DIRECTION %s", cached == -1 ? "natural" : "inverted");
+    app_log("GATE9_SCROLL_DIRECTION %s", cached == 1 ? "natural" : "inverted");
     return cached;
 }
 
@@ -5804,10 +5807,17 @@ static void handle_screen_event(bps_event_t *event, app_state_t *state)
         g_native_overlay_dirty = true;
     }
 
-    if (type == SCREEN_EVENT_MTOUCH_PRETOUCH ||
-            type == SCREEN_EVENT_MTOUCH_TOUCH ||
-            type == SCREEN_EVENT_MTOUCH_MOVE ||
-            type == SCREEN_EVENT_MTOUCH_RELEASE) {
+    /* b88: raw MOVE logging used to format and buffer 100+ lines/sec while
+     * scrolling. Preserve down/up evidence and sample MOVE at 1Hz. */
+    if ((type == SCREEN_EVENT_MTOUCH_PRETOUCH ||
+             type == SCREEN_EVENT_MTOUCH_TOUCH ||
+             type == SCREEN_EVENT_MTOUCH_RELEASE) ||
+            (type == SCREEN_EVENT_MTOUCH_MOVE &&
+             (g_touch_move_last_log_ms <= 0 ||
+              now_ms() - g_touch_move_last_log_ms >= 1000))) {
+        if (type == SCREEN_EVENT_MTOUCH_MOVE) {
+            g_touch_move_last_log_ms = now_ms();
+        }
         touch_log("type=%s(%d) pos_rc=%d raw=%d,%d gl=%d,%d touch_id=%d rc=%d touch_type=%d rc=%d pressure=%d rc=%d counts=%d/%d/%d gate=%s",
                 type_name, type, position_rc, position[0], position[1],
                 position[0], state->screen_height - position[1],
