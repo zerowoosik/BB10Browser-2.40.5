@@ -1,4 +1,4 @@
-# BB10Browser — 최신 인계 문서 (b89, 2026-07-11)
+# BB10Browser — 최신 인계 문서 (b90, 2026-07-11)
 
 이 문서는 BB10Browser의 유일한 canonical 인계서다. b81 기반의 과거 handoff와
 완료된 JSC/WPE/WebKit 중간 gate 문서는 현재 코드·빌드 스크립트에 반영된 뒤
@@ -90,7 +90,7 @@ Chrome/74.0.3729.157 Mobile Safari/537.36
 외부 드라이버 교체는 해결책이 아니다. freedreno는 Linux DRM 기반이며 현재 QNX
 Screen/EGL 스택의 drop-in 대체물이 아니다.
 
-## 3. b82~b89 변경 이력
+## 3. b82~b90 변경 이력
 
 ### b82 — 원격 리소스 캐시 비활성 (`f7e2088`)
 
@@ -231,6 +231,16 @@ ENABLE_C_LOOP=OFF
   `.bb10-build/nettle-benchmark/nettle-benchmark`이며 아직 기기에 복사하거나
   실행하지 않았다.
 
+### b90 — 서명된 앱 내 Nettle microbenchmark
+
+- BB10 신뢰 실행 정책이 writable storage로 복사한 외부 ELF를 거부하므로 기존
+  AES-128/SHA-256 benchmark를 메인 앱에 직접 내장했다.
+- `nettle-benchmark.txt=on`일 때 WebKit 시작 전에 현재 Nettle dispatch profile로
+  AES-128과 SHA-256을 각각 64MiB 처리하고 `debug.log`에 MB/s를 기록한다.
+- Nettle dispatch는 첫 crypto 호출 뒤 process-global로 고정되므로
+  `nettle-mode.txt=armv7-neon`과 `legacy`를 각각 별도 앱 실행으로 측정한다.
+- 기본값은 `off`이며, 꺼진 상태에서는 benchmark용 할당이나 crypto 호출이 없다.
+
 ## 4. 현재 기기 설정값
 
 경로:
@@ -266,6 +276,7 @@ b89에서 새로 인식하는 파일은 아직 기기에 만들지 않았다.
 | `jsc-jit-scale.txt` | `100` | JIT 승격 임계 정책 비율; 첫 A/B 후보는 75 |
 | `dns-prefetch.txt` | `off` | `naver`일 때 Naver/Pstatic DNS 사전 조회 |
 | `nettle-mode.txt` | `armv7-neon` | QNX에서 ARMv7/NEON crypto dispatch 강제 |
+| `nettle-benchmark.txt` | `off` | 앱 시작 전 현재 Nettle profile AES/SHA-256 진단 |
 
 동적 페이싱은 load/active 33ms, idle 99ms, deep-idle 500ms로 변한다.
 child stdio는 기본 `/dev/shmem/wpe-child-*`에 기록되어 재부팅 시 사라진다.

@@ -17,6 +17,9 @@
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 
+#include <nettle/aes.h>
+#include <nettle/sha2.h>
+
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -37,7 +40,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b89"
+#define APP_VERSION "b90"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -1198,6 +1201,97 @@ static const char *g_browser_cache_model_source = "default";
 static bool g_browser_dns_prefetch_done = false;
 static bool browser_text_is_true(const char *text);
 static void browser_force_repaint(const char *reason);
+
+#define NETTLE_BENCHMARK_BLOCK_BYTES (1024u * 1024u)
+#define NETTLE_BENCHMARK_ROUNDS 64u
+
+static double nettle_benchmark_elapsed_seconds(const struct timespec *start,
+        const struct timespec *end)
+{
+    return (double)(end->tv_sec - start->tv_sec) +
+        (double)(end->tv_nsec - start->tv_nsec) / 1000000000.0;
+}
+
+/* b90: BB10 rejects ELF files copied onto writable storage even for root.
+ * Run the Nettle microbenchmark inside the signed app instead. The selected
+ * dispatch path is process-global after the first crypto call, so compare
+ * legacy and armv7-neon in separate launches. The normal default is off. */
+static bool run_nettle_benchmark_if_requested(void)
+{
+    static const unsigned char key[AES128_KEY_SIZE] = {
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+        0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f
+    };
+    char enabled_buf[24];
+    const char *source_path = NULL;
+    const char *override = getenv("NETTLE_FAT_OVERRIDE");
+    const char *profile = override ? "armv7-neon" : "legacy";
+    unsigned char *source;
+    unsigned char *destination;
+    struct aes128_ctx aes;
+    struct sha256_ctx sha;
+    unsigned char digest[SHA256_DIGEST_SIZE];
+    struct timespec start;
+    struct timespec end;
+    double seconds;
+    unsigned int round;
+    const unsigned int total_bytes =
+        NETTLE_BENCHMARK_BLOCK_BYTES * NETTLE_BENCHMARK_ROUNDS;
+
+    if (!read_config_text(LOG_DIR "/nettle-benchmark.txt",
+                "data/nettle-benchmark.txt", enabled_buf,
+                sizeof(enabled_buf), &source_path) ||
+            !browser_text_is_true(enabled_buf)) {
+        app_log("GATE0_NETTLE_BENCH enabled=0 source=%s",
+                source_path ? source_path : "default-off");
+        return false;
+    }
+
+    source = malloc(NETTLE_BENCHMARK_BLOCK_BYTES);
+    destination = malloc(NETTLE_BENCHMARK_BLOCK_BYTES);
+    if (!source || !destination) {
+        app_log("GATE0_NETTLE_BENCH_FAIL reason=malloc source=%p destination=%p",
+                (void *)source, (void *)destination);
+        free(source);
+        free(destination);
+        flush_runtime_logs_if_due(true);
+        return false;
+    }
+
+    memset(source, 0x5a, NETTLE_BENCHMARK_BLOCK_BYTES);
+    app_log("GATE0_NETTLE_BENCH_BEGIN profile=%s override=%s bytes=%u source=%s",
+            profile, override ? override : "none", total_bytes,
+            source_path ? source_path : "?");
+
+    aes128_set_encrypt_key(&aes, key);
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    for (round = 0; round < NETTLE_BENCHMARK_ROUNDS; ++round)
+        aes128_encrypt(&aes, NETTLE_BENCHMARK_BLOCK_BYTES,
+                destination, source);
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    seconds = nettle_benchmark_elapsed_seconds(&start, &end);
+    app_log("GATE0_NETTLE_BENCH_AES128 profile=%s mbps=%.2f bytes=%u seconds=%.6f",
+            profile, seconds > 0.0 ? 64.0 / seconds : 0.0,
+            total_bytes, seconds);
+
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    for (round = 0; round < NETTLE_BENCHMARK_ROUNDS; ++round) {
+        sha256_init(&sha);
+        sha256_update(&sha, NETTLE_BENCHMARK_BLOCK_BYTES, source);
+        sha256_digest(&sha, sizeof(digest), digest);
+    }
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    seconds = nettle_benchmark_elapsed_seconds(&start, &end);
+    app_log("GATE0_NETTLE_BENCH_SHA256 profile=%s mbps=%.2f bytes=%u seconds=%.6f digest0=%02x",
+            profile, seconds > 0.0 ? 64.0 / seconds : 0.0,
+            total_bytes, seconds, digest[0]);
+
+    free(source);
+    free(destination);
+    app_log("GATE0_NETTLE_BENCH_DONE profile=%s", profile);
+    flush_runtime_logs_if_due(true);
+    return true;
+}
 
 static void browser_prefetch_configured_dns(void)
 {
@@ -6285,6 +6379,7 @@ int main(int argc, char *argv[])
 
     browser_prefault_runtime();
     configure_wpe_child_environment();
+    run_nettle_benchmark_if_requested();
     set_browser_status(&g_state, "Starting WebKit...");
     present_native_overlay(&g_state, true);
     app_log("first frame rendered before jsc smoke");
