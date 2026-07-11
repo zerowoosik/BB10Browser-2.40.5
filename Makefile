@@ -39,7 +39,8 @@ RELEASE_CFLAGS := $(COMMON_CFLAGS) -O2 -fstack-protector-strong -D_FORTIFY_SOURC
 COMMON_LDFLAGS := -L$(QNX_TARGET)/../target-override/armle-v7/lib \
 	-L$(QNX_TARGET)/../target-override/armle-v7/usr/lib \
 	-L$(WPE_DEPS_PREFIX)/lib \
-	-lbps -lscreen -lEGL -lGLESv2 -lfreetype -lpng \
+	-lbps -lscreen -lEGL -lGLESv2 -lfreetype \
+	$(WPE_DEPS_PREFIX)/lib/libpng16.so.16 \
 	$(WPE_DEPS_PREFIX)/lib/libgobject-2.0.so.0.7400.7 \
 	$(WPE_DEPS_PREFIX)/lib/libglib-2.0.so.0.7400.7 \
 	$(WPE_DEPS_PREFIX)/lib/libffi.so.9 \
