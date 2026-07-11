@@ -238,6 +238,17 @@ ENABLE_C_LOOP=OFF
 - Nettle dispatch는 첫 crypto 호출 뒤 process-global로 고정되므로
   `nettle-mode.txt=armv7-neon`과 `legacy`를 각각 별도 앱 실행으로 측정한다.
 - 기본값은 `off`이며, 꺼진 상태에서는 benchmark용 할당이나 crypto 호출이 없다.
+- Q20 실기기 A/B 결과:
+
+| profile | AES-128 | SHA-256 | 두 작업 합계 시간 |
+|---|---:|---:|---:|
+| `armv7-neon` | 45.36MB/s | 40.32MB/s | 2.998초 |
+| `legacy` | 44.19MB/s | 53.26MB/s | 2.650초 |
+
+  AES는 NEON이 2.6% 빠른 정도였지만 SHA-256은 legacy가 32.1% 빨랐다.
+  합계 시간도 legacy가 11.6% 짧으므로 현재 Q20은 `legacy`를 유지한다.
+  같은 두 실행의 페이지 지표도 legacy가 FCP 6.235초/전체 18.322초로,
+  armv7-neon의 6.679초/19.240초보다 빨랐지만 페이지 지표는 각 1회라 참고값이다.
 
 ## 4. 현재 기기 설정값
 
@@ -259,6 +270,8 @@ ENABLE_C_LOOP=OFF
 | `gpu-fence.txt` | `4` | 매 4번째 frame complete에서 glFinish |
 | `jsc-jit.txt` | `dfg` | baseline+DFG 허용 |
 | `jsc-ram.txt` | `512` | JSC RAM cap 512MB |
+| `nettle-mode.txt` | `legacy` | Q20 실측상 더 빠른 Nettle 자동/legacy 경로 |
+| `nettle-benchmark.txt` | `off` | 완료된 앱 내 AES/SHA 진단 비활성 |
 | `tile-coalesce.txt` | `on` | 중복 tile update 합치기 |
 | `active-frame-ms.txt` | `33` | active 약 30fps |
 | `min-frame-ms.txt` | `33` | startup frame 하한 33ms |
@@ -266,7 +279,7 @@ ENABLE_C_LOOP=OFF
 | `page-cache.txt` | `off` | back/forward page cache off |
 | `ua.txt` | Android 8.1 / Chrome 74 | **현재 A/B 실험값** |
 
-b89에서 새로 인식하는 파일은 아직 기기에 만들지 않았다.
+b89/b90에서 추가된 노브의 코드 기본값은 다음과 같다.
 
 | 파일 | 기본값 | 의미 |
 |---|---:|---|
@@ -276,9 +289,9 @@ b89에서 새로 인식하는 파일은 아직 기기에 만들지 않았다.
 | `nettle-mode.txt` | `armv7-neon` | QNX에서 ARMv7/NEON crypto dispatch 강제 |
 | `nettle-benchmark.txt` | `off` | 앱 시작 전 현재 Nettle profile AES/SHA-256 진단 |
 
-b90 설치 직후 첫 측정을 위해 Q20에는 `nettle-benchmark.txt=on`을 만들었다.
-`nettle-mode.txt`는 없으므로 첫 실행은 기본 `armv7-neon` profile을 측정한다.
-측정이 끝나면 `legacy` 별도 실행까지 비교한 뒤 benchmark를 `off`로 되돌린다.
+b90 A/B 완료 후 Q20은 `nettle-mode.txt=legacy`,
+`nettle-benchmark.txt=off`로 복구했다. 현재 소스 기본값은 여전히
+`armv7-neon`이므로 다음 앱 빌드에서 기본값도 legacy로 정리해야 한다.
 
 동적 페이싱은 load/active 33ms, idle 99ms, deep-idle 500ms로 변한다.
 child stdio는 기본 `/dev/shmem/wpe-child-*`에 기록되어 재부팅 시 사라진다.
