@@ -174,6 +174,103 @@ else
     echo "Soup runtime tuning already applied."
 fi
 
+# V1 was written against Soup2's public structs and constructor. Keep the
+# same runtime knobs and optional trace on API 2.0, but use the shared
+# SoupVersioning accessors and Soup3's GObject construction path.
+if ! grep -q 'BB10BROWSER_SOUP3_RUNTIME_TUNING_V2' "${network}"; then
+python3 - "${network}" <<'PY'
+import sys
+
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+
+old_started = '''static void bb10SoupRequestStarted(SoupSession*, SoupMessage* message, SoupSocket*, gpointer)
+{
+    BB10SoupRequestTrace* trace = bb10SoupRequestTrace(message);
+    if (trace && !trace->startedUS)
+        trace->startedUS = g_get_monotonic_time();
+}
+'''
+new_started = '''#if USE(SOUP2)
+static void bb10SoupRequestStarted(SoupSession*, SoupMessage* message, SoupSocket*, gpointer)
+{
+    BB10SoupRequestTrace* trace = bb10SoupRequestTrace(message);
+    if (trace && !trace->startedUS)
+        trace->startedUS = g_get_monotonic_time();
+}
+#endif
+'''
+if old_started not in text:
+    raise SystemExit("Soup request-started V1 anchor not found")
+text = text.replace(old_started, new_started, 1)
+
+old_uri = '''    SoupURI* uri = soup_message_get_uri(message);
+    const char* host = uri ? soup_uri_get_host(uri) : "";
+    bool reused = !trace->resolvingUS && !trace->connectingUS && !trace->tlsHandshakingUS;
+    g_printerr("[WEBKIT] bb10Net method=%s host=%s status=%u queue_ms=%lld dns_ms=%lld tcp_ms=%lld tls_ms=%lld total_ms=%lld reused=%d\\n",
+        message->method ? message->method : "", host ? host : "", message->status_code,
+'''
+new_uri = '''    auto* uri = soup_message_get_uri(message);
+#if USE(SOUP2)
+    const char* host = uri ? soup_uri_get_host(uri) : "";
+#else
+    const char* host = uri ? g_uri_get_host(uri) : "";
+#endif
+    bool reused = !trace->resolvingUS && !trace->connectingUS && !trace->tlsHandshakingUS;
+    g_printerr("[WEBKIT] bb10Net method=%s host=%s status=%u queue_ms=%lld dns_ms=%lld tcp_ms=%lld tls_ms=%lld total_ms=%lld reused=%d\\n",
+        soup_message_get_method(message) ? soup_message_get_method(message) : "", host ? host : "", soup_message_get_status(message),
+'''
+if old_uri not in text:
+    raise SystemExit("Soup URI/status V1 anchor not found")
+text = text.replace(old_uri, new_uri, 1)
+
+old_session = '''    m_soupSession = adoptGRef(soup_session_new_with_options(
+        "max-conns", maxConnections,
+        "max-conns-per-host", maxConnectionsPerHost,
+        "timeout", 0,
+        nullptr));
+'''
+new_session = '''#if USE(SOUP2)
+    m_soupSession = adoptGRef(soup_session_new_with_options(
+        "max-conns", maxConnections,
+        "max-conns-per-host", maxConnectionsPerHost,
+        "timeout", 0,
+        nullptr));
+#else
+    m_soupSession = adoptGRef(soup_session_new());
+    g_object_set(m_soupSession.get(),
+        "max-conns", maxConnections,
+        "max-conns-per-host", maxConnectionsPerHost,
+        "timeout", 0,
+        nullptr);
+#endif
+'''
+if old_session not in text:
+    raise SystemExit("Soup session constructor V1 anchor not found")
+text = text.replace(old_session, new_session, 1)
+
+old_connect = '''        g_signal_connect(m_soupSession.get(), "request-queued", G_CALLBACK(bb10SoupRequestQueued), nullptr);
+        g_signal_connect(m_soupSession.get(), "request-started", G_CALLBACK(bb10SoupRequestStarted), nullptr);
+        g_signal_connect(m_soupSession.get(), "request-unqueued", G_CALLBACK(bb10SoupRequestUnqueued), nullptr);
+'''
+new_connect = '''        g_signal_connect(m_soupSession.get(), "request-queued", G_CALLBACK(bb10SoupRequestQueued), nullptr);
+#if USE(SOUP2)
+        g_signal_connect(m_soupSession.get(), "request-started", G_CALLBACK(bb10SoupRequestStarted), nullptr);
+#endif
+        g_signal_connect(m_soupSession.get(), "request-unqueued", G_CALLBACK(bb10SoupRequestUnqueued), nullptr);
+'''
+if old_connect not in text:
+    raise SystemExit("Soup request signal V1 anchor not found")
+text = text.replace(old_connect, new_connect, 1)
+
+text += "\n// BB10BROWSER_SOUP3_RUNTIME_TUNING_V2\n"
+open(path, "w", encoding="utf-8").write(text)
+print("Upgraded Soup runtime knobs for Soup3/API 2.0 compatibility.")
+PY
+else
+    echo "Soup3 runtime tuning compatibility already applied."
+fi
+
 if ! grep -q 'BB10BROWSER_MEMORY_RESOURCE_CACHE_V1' "${webprocess}"; then
 python3 - "${webprocess}" <<'PY'
 import sys
