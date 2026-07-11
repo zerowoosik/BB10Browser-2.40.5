@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b85"
+#define APP_VERSION "b86"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -436,6 +436,13 @@ static int g_crash_shared_fd = -1;
 static int g_crash_sandbox_fd = -1;
 static const char *g_runtime_debug_log_path;
 static bool g_native_overlay_dirty = true;
+/* b86: keep an opaque, light native cover above the child WebKit window
+ * until the remote document reports a real first-contentful-paint. */
+static bool g_loading_cover_visible = true;
+static bool g_loading_paint_probe_pending;
+static long long g_loading_cover_started_ms;
+static long long g_loading_paint_last_probe_ms;
+static unsigned int g_loading_cover_generation;
 static bool g_native_surface_check_pending = true;
 static unsigned long long g_native_loop_count;
 static unsigned long long g_native_overlay_swap_count;
@@ -1161,17 +1168,17 @@ static const char *package_name_from_home(const char *home)
  * The page renders smaller and screen upscales the webview: bigger elements
  * and less GPU pixel load in one knob. render-downscale.txt accepts a legacy
  * factor (1-4) or a percent (100-400). */
-/* b85: 150% backend downscale lowers the internal 720x640 surface to about
- * 480x426 (roughly 44% of the pixels). Pair it with 100% WebKit zoom so the
- * apparent UI size stays close to the former 100% render + 150% page zoom. */
-static int g_render_scale_pct = 150;
+/* b86: 125% backend downscale gives a 576x512 surface (64% of full pixels).
+ * Pair it with 120% WebKit zoom: 1.25 * 1.20 keeps the former apparent 1.5x
+ * size while avoiding the heavy blur of b85's 480x426 surface. */
+static int g_render_scale_pct = 125;
 /* b62: DOM probe/dump is debug-only now; off unless dom-probe.txt=on. */
 static bool g_browser_dom_debug_enabled = false;
 /* b76: production startup skips the standalone diagnostics that duplicate
  * work done by the real WebView. startup-smoke.txt=on restores them. */
 static bool g_startup_smoke_enabled = false;
 /* b74: zoom applied at gate5, kept for forced-repaint nudges. */
-static int g_browser_zoom_pct = 100;
+static int g_browser_zoom_pct = 120;
 /* b82: keep the persistent website data manager (cookies/localStorage), but
  * default the remote-resource cache to DOCUMENT_VIEWER. This prevents the
  * ~55MB WebKitCache population from overlapping WPE code paging and Screen
@@ -2472,13 +2479,12 @@ static void browser_start_gate5(app_state_t *state)
     snprintf(state->browser_title, sizeof(state->browser_title), "Loading");
     browser_apply_profile(state, 0);
     browser_apply_mobile_user_agent();
-    /* b85: backend downscale now provides the apparent size and pixel saving.
-     * Keep WebKit page zoom at 100 by default to avoid multiplying layout and
-     * image work again. zoom-level.txt can still override 50..300%. */
+    /* b86: 125% backend downscale + 120% page zoom preserves the former
+     * apparent 1.5x size with a less blurry 576x512 internal surface. */
     if (g_webkit_view && g_webkit_web_view_set_zoom_level_fn) {
         char zoom_buf[16];
         const char *zoom_source = NULL;
-        int zoom_pct = 100;
+        int zoom_pct = 120;
         if (read_config_text(LOG_DIR "/zoom-level.txt", "data/zoom-level.txt",
                     zoom_buf, sizeof(zoom_buf), &zoom_source)) {
             char *zend = NULL;
@@ -2856,6 +2862,95 @@ static void browser_probe_waterfall(const char *reason)
             (void *)(reason ? reason : "unknown"));
 }
 
+static void browser_loading_paint_finished_cb(void *source_object, void *result, void *user_data)
+{
+    g_error_compat_t *error = NULL;
+    void *javascript_result = NULL;
+    void *value = NULL;
+    char *text = NULL;
+    long fcp_ms = 0;
+    unsigned int generation = (unsigned int)(uintptr_t)user_data;
+
+    if (generation == g_loading_cover_generation) {
+        g_loading_paint_probe_pending = false;
+    }
+    if (!g_webkit_web_view_run_javascript_finish_fn ||
+            !g_webkit_javascript_result_get_js_value_fn ||
+            !g_jsc_value_to_string_fn) {
+        return;
+    }
+
+    javascript_result = g_webkit_web_view_run_javascript_finish_fn(
+            source_object, result, (void **)&error);
+    if (!javascript_result) {
+        return;
+    }
+    value = g_webkit_javascript_result_get_js_value_fn(javascript_result);
+    if (value) {
+        text = g_jsc_value_to_string_fn(value);
+    }
+    if (text && text[0]) {
+        char *end = NULL;
+        fcp_ms = strtol(text, &end, 10);
+        if (end == text) {
+            fcp_ms = 0;
+        }
+    }
+
+    if (generation == g_loading_cover_generation &&
+            fcp_ms > 0 && g_loading_cover_visible) {
+        g_loading_cover_visible = false;
+        g_native_overlay_dirty = true;
+        app_log("GATE0_LOADING_COVER_HIDE reason=fcp fcp_ms=%ld cover_ms=%lld",
+                fcp_ms,
+                g_loading_cover_started_ms > 0 ?
+                now_ms() - g_loading_cover_started_ms : -1);
+    }
+    if (text && g_g_free_fn) {
+        g_g_free_fn(text);
+    }
+    if (g_webkit_javascript_result_unref_fn) {
+        g_webkit_javascript_result_unref_fn(javascript_result);
+    }
+}
+
+/* Polling is intentionally silent and capped at 1Hz. The callback logs only
+ * the one transition that removes the cover, so it cannot create an I/O
+ * storm while the page is busy. */
+static void browser_probe_loading_paint(app_state_t *state)
+{
+    static const char *paint_js =
+        "(function(){try{var p=performance.getEntriesByType('paint');"
+        "for(var i=0;i<p.length;i++){if(p[i].name==='first-contentful-paint')"
+        "return String(Math.round(p[i].startTime));}return '0';}catch(e){return '0';}})()";
+    long long now;
+
+    if (!state || !g_loading_cover_visible || !state->browser_ready ||
+            !state->browser_load_committed ||
+            !g_webkit_view || !g_webkit_web_view_run_javascript_fn) {
+        return;
+    }
+    now = now_ms();
+    if (g_loading_cover_started_ms > 0 && now - g_loading_cover_started_ms >= 20000) {
+        g_loading_cover_visible = false;
+        g_native_overlay_dirty = true;
+        app_log("GATE0_LOADING_COVER_HIDE reason=timeout cover_ms=%lld",
+                now - g_loading_cover_started_ms);
+        return;
+    }
+    if (g_loading_paint_probe_pending) {
+        return;
+    }
+    if (g_loading_paint_last_probe_ms > 0 && now - g_loading_paint_last_probe_ms < 1000) {
+        return;
+    }
+    g_loading_paint_last_probe_ms = now;
+    g_loading_paint_probe_pending = true;
+    g_webkit_web_view_run_javascript_fn(g_webkit_view,
+            paint_js, NULL, browser_loading_paint_finished_cb,
+            (void *)(uintptr_t)g_loading_cover_generation);
+}
+
 /* b52: save the full JS-rendered DOM to a file so it can be pulled to a PC
  * and opened — direct proof of what the engine actually built. */
 static void browser_dom_dump_finished_cb(void *source_object, void *result, void *user_data)
@@ -3152,6 +3247,13 @@ static void webkit_load_changed_cb(void *web_view, int load_event, void *user_da
     if (g_state.browser_ready && web_view == g_webkit_view) {
         browser_refresh_title(&g_state);
         if (load_event == 0) {
+            g_loading_cover_visible = true;
+            g_loading_paint_probe_pending = false;
+            g_loading_paint_last_probe_ms = 0;
+            g_loading_cover_started_ms = now_ms();
+            g_loading_cover_generation++;
+            g_native_overlay_dirty = true;
+            app_log("GATE0_LOADING_COVER_SHOW reason=load-start");
             g_state.browser_load_in_progress = true;
             g_state.browser_load_timed_out = false;
             g_state.browser_load_committed = false;
@@ -3192,6 +3294,13 @@ static void webkit_load_changed_cb(void *web_view, int load_event, void *user_da
             browser_apply_fast_page_policy("load-finished");
             browser_probe_waterfall("load-finished");
             browser_probe_dom("load-finished");
+            if (g_loading_cover_visible) {
+                g_loading_cover_visible = false;
+                g_native_overlay_dirty = true;
+                app_log("GATE0_LOADING_COVER_HIDE reason=load-finished cover_ms=%lld",
+                        g_loading_cover_started_ms > 0 ?
+                        now_ms() - g_loading_cover_started_ms : -1);
+            }
         }
     }
 }
@@ -3212,6 +3321,9 @@ static int webkit_load_failed_cb(void *web_view,
             (error && error->message) ? error->message : "(null)");
     if (g_state.browser_ready && web_view == g_webkit_view) {
         g_state.browser_load_in_progress = false;
+        g_loading_cover_visible = false;
+        g_loading_paint_probe_pending = false;
+        g_native_overlay_dirty = true;
         set_browser_status(&g_state, "Load failed: %s",
                 (error && error->message) ? error->message : "unknown");
         app_log("GATE5_LOAD_FAILED uri=%s message=%s",
@@ -4523,12 +4635,12 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     browser_apply_mobile_user_agent();
     connect_webkit_load_diagnostics(g_webkit_view);
 
-    /* b85: the placeholder is product UI, not a diagnostic. Keep it separate
-     * from startup-smoke so the first WebKit surface is never a long white
-     * rectangle while the remote document waits for first contentful paint. */
-    webkit_web_view_load_html_fn(g_webkit_view, html, "about:blank");
-    app_log("GATE6_STARTUP_PLACEHOLDER_REQUESTED production=1");
+    /* b86: local HTML is diagnostics-only again. Production uses the native
+     * opaque cover, avoiding both this extra navigation and a black child
+     * window while the remote document waits for first contentful paint. */
     if (g_startup_smoke_enabled) {
+        webkit_web_view_load_html_fn(g_webkit_view, html, "about:blank");
+        app_log("wpe startup diagnostic load_html called");
         if (wait_for_webkit_title_contains(webkit_web_view_get_title_fn,
                     g_webkit_view,
                     "BB10Browser Loading",
@@ -4549,23 +4661,10 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
                     state->browser_view_width,
                     state->browser_view_height);
         }
+        browser_pump_briefly("gate6-startup-placeholder", 2);
     } else {
-        if (wait_for_webkit_title_contains(webkit_web_view_get_title_fn,
-                    g_webkit_view,
-                    "BB10Browser Loading",
-                    "production-placeholder",
-                    30,
-                    local_title,
-                    sizeof(local_title),
-                    &wait_pass)) {
-            app_log("GATE6_STARTUP_PLACEHOLDER_VISIBLE wait_pass=%u viewport=%dx%d",
-                    wait_pass, state->browser_view_width, state->browser_view_height);
-        } else {
-            app_log("GATE6_STARTUP_PLACEHOLDER_PENDING wait_pass=%u production=1",
-                    wait_pass);
-        }
+        app_log("GATE6_STARTUP_PLACEHOLDER_SKIPPED native-cover=1");
     }
-    browser_pump_briefly("gate6-startup-placeholder", 2);
 
     state->gate = PORT_GATE_WPE;
     set_wpe_status(state, true, "WPE_HTML_OK view=%p renderer_fd=%d",
@@ -5022,6 +5121,20 @@ static void render_status(const app_state_t *state)
 
     glViewport(0, 0, state->screen_width, state->screen_height);
 
+    if (g_loading_cover_visible) {
+        glDisable(GL_SCISSOR_TEST);
+        glClearColor(0.933f, 0.949f, 0.969f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        draw_line("BB10Browser", 38, state->screen_height - 118,
+                0.08f, 0.12f, 0.17f);
+        draw_line(state->browser_ready ? "Loading page..." : "Starting browser...",
+                38, state->screen_height - 170, 0.24f, 0.31f, 0.39f);
+        draw_line(state->browser_status[0] ? state->browser_status : "Please wait",
+                38, state->screen_height - 215, 0.38f, 0.45f, 0.53f);
+        bbutil_swap();
+        return;
+    }
+
     if (state->browser_ready) {
         int toolbar_y = state->screen_height - BROWSER_TOOLBAR_HEIGHT;
 
@@ -5291,7 +5404,7 @@ static bool browser_screen_to_web_point(app_state_t *state, int screen_x, int sc
 
 static int browser_scroll_direction(void)
 {
-    static int cached; /* 0 unknown, 1 natural, -1 inverted */
+    static int cached; /* 0 unknown, -1 natural, 1 inverted */
     char buffer[32];
     const char *source_path = NULL;
 
@@ -5299,13 +5412,15 @@ static int browser_scroll_direction(void)
         return cached;
     }
 
-    cached = 1;
+    /* Axis deltas describe wheel direction, which is opposite to the finger
+     * motion used to calculate delta_y. */
+    cached = -1;
     if (read_config_text(LOG_DIR "/scroll-invert.txt", "data/scroll-invert.txt",
                 buffer, sizeof(buffer), &source_path) &&
             browser_text_is_true(buffer)) {
-        cached = -1;
+        cached = 1;
     }
-    app_log("GATE9_SCROLL_DIRECTION %s", cached == 1 ? "natural" : "inverted");
+    app_log("GATE9_SCROLL_DIRECTION %s", cached == -1 ? "natural" : "inverted");
     return cached;
 }
 
@@ -5333,32 +5448,6 @@ static int browser_scroll_scale_percent(void)
     }
     app_log("GATE9_SCROLL_SCALE percent=%d", cached);
     return cached;
-}
-
-static void browser_dispatch_touch_point(app_state_t *state,
-        enum wpe_input_touch_event_type touch_type, int web_x, int web_y,
-        int touch_id, uint32_t event_time)
-{
-    struct wpe_input_touch_event_raw raw_touch;
-    struct wpe_input_touch_event touch_event;
-
-    (void)state;
-    memset(&raw_touch, 0, sizeof(raw_touch));
-    raw_touch.type = touch_type;
-    raw_touch.time = event_time;
-    raw_touch.id = touch_id;
-    raw_touch.x = web_x;
-    raw_touch.y = web_y;
-
-    memset(&touch_event, 0, sizeof(touch_event));
-    touch_event.touchpoints = &raw_touch;
-    touch_event.touchpoints_length = 1;
-    touch_event.type = touch_type;
-    touch_event.id = touch_id;
-    touch_event.time = event_time;
-    touch_event.modifiers = 0;
-
-    g_wpe_view_backend_dispatch_touch_event_fn(g_wpe_view_backend, &touch_event);
 }
 
 static void browser_dispatch_click(int web_x, int web_y, uint32_t event_time)
@@ -5419,7 +5508,6 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
     int effective_touch_id = touch_id >= 0 ? touch_id : 0;
 
     if (!state || !g_wpe_view_backend ||
-            !g_wpe_view_backend_dispatch_touch_event_fn ||
             !g_wpe_view_backend_dispatch_pointer_event_fn ||
             !g_wpe_view_backend_dispatch_axis_event_fn) {
         app_log("GATE6_TOUCH_DISPATCH_SKIP reason=missing-backend type=%d backend=%p",
@@ -5446,8 +5534,6 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
         state->browser_touch_start_ms = now_ms();
         state->browser_touch_last_x = web_x;
         state->browser_touch_last_y = web_y;
-        browser_dispatch_touch_point(state, WPE_INPUT_TOUCH_EVENT_TYPE_DOWN,
-                web_x, web_y, effective_touch_id, event_time);
         app_log("GATE9_TOUCH_DOWN web=%d,%d id=%d", web_x, web_y, effective_touch_id);
     } else if (screen_event_type == SCREEN_EVENT_MTOUCH_MOVE) {
         int delta_x;
@@ -5473,10 +5559,9 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
 
         state->browser_touch_last_x = web_x;
         state->browser_touch_last_y = web_y;
-        browser_dispatch_touch_point(state, WPE_INPUT_TOUCH_EVENT_TYPE_MOTION,
-                web_x, web_y, effective_touch_id, event_time);
-        /* A finger drag is a scroll, not a mouse drag: send wheel-style axis
-         * motion so the page scrolls instead of selecting text. */
+        /* b86: a gesture must take exactly one WebKit input path. b85 sent
+         * both touch motion and wheel motion for every move; the two paths
+         * scrolled in opposite directions and fought over nested scrollers. */
         browser_dispatch_scroll(web_x, web_y, delta_x, delta_y, event_time);
     } else if (screen_event_type == SCREEN_EVENT_MTOUCH_RELEASE) {
         if (!state->browser_touch_active) {
@@ -5484,8 +5569,6 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
         }
         web_x = clamp_int(screen_x * 100 / g_render_scale_pct, 0, state->browser_view_width - 1);
         web_y = clamp_int((screen_y - BROWSER_TOOLBAR_HEIGHT) * 100 / g_render_scale_pct, 0, state->browser_view_height - 1);
-        browser_dispatch_touch_point(state, WPE_INPUT_TOUCH_EVENT_TYPE_UP,
-                web_x, web_y, effective_touch_id, event_time);
         if (!state->browser_touch_moved &&
                 now_ms() - state->browser_touch_start_ms <= BROWSER_TOUCH_TAP_MAX_MS) {
             browser_dispatch_click(state->browser_touch_start_x,
@@ -6073,6 +6156,7 @@ int main(int argc, char *argv[])
 
         pump_glib_main_context("main-loop", 2);
         browser_refresh_title(&g_state);
+        browser_probe_loading_paint(&g_state);
         browser_log_loading_heartbeat(&g_state);
         /* b62: the DOM probe/dump machinery serialized the whole page
          * (300KB+ outerHTML) via JS repeatedly — a heavy periodic CPU/heap
