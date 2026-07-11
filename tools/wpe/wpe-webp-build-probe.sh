@@ -6,6 +6,8 @@ deps_root="${WPE_DEPS_ROOT:-/workspace/.bb10-build/wpe-deps}"
 prefix="${WPE_DEPS_PREFIX:-${deps_root}/qnx-arm}"
 jobs="${WPE_DEPS_JOBS:-4}"
 webp_version="${WEBP_VERSION:-1.3.2}"
+opt_flags="${WPE_OPT_FLAGS:--O2 -fPIC}"
+force_rebuild="${WPE_FORCE_REBUILD:-0}"
 
 webp_archive="${deps_root}/src/libwebp-${webp_version}.tar.gz"
 webp_url="${WEBP_URL:-https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-${webp_version}.tar.gz}"
@@ -62,7 +64,7 @@ if [[ ! -d "${webp_src}" ]]; then
   tar -xf "${webp_archive}" -C "${deps_root}/src"
 fi
 
-if [[ -f "${prefix}/include/webp/decode.h" && -f "${prefix}/lib/libwebp.so" && -f "${prefix}/lib/libwebpdemux.so" ]]; then
+if [[ "${force_rebuild}" != "1" && -f "${prefix}/include/webp/decode.h" && -f "${prefix}/lib/libwebp.so" && -f "${prefix}/lib/libwebpdemux.so" ]]; then
   echo "libwebp already installed: ${prefix}"
 else
   echo "Building libwebp ${webp_version} for QNX ARM..."
@@ -77,8 +79,8 @@ else
       RANLIB="${ranlib}" \
       STRIP="${strip}" \
       CPPFLAGS="-I${prefix}/include -D__QNXNTO__" \
-      CFLAGS="-O2 -fPIC" \
-      CXXFLAGS="-O2 -fPIC" \
+      CFLAGS="${opt_flags}" \
+      CXXFLAGS="${opt_flags}" \
       LDFLAGS="-L${prefix}/lib -Wl,-rpath-link,${prefix}/lib -Wl,-rpath-link,${QNX_TARGET}/usr/lib" \
       LIBS="-lm -lsocket" \
       PKG_CONFIG_SYSROOT_DIR= \

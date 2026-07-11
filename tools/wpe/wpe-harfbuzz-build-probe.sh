@@ -7,6 +7,8 @@ prefix="${WPE_DEPS_PREFIX:-${deps_root}/qnx-arm}"
 icu_prefix="${WPE_ICU_PREFIX:-/workspace/.bb10-build/icu/qnx-arm-icu-66_1}"
 jobs="${WPE_DEPS_JOBS:-4}"
 harfbuzz_version="${HARFBUZZ_VERSION:-2.7.4}"
+opt_flags="${WPE_OPT_FLAGS:--O2 -fPIC}"
+force_rebuild="${WPE_FORCE_REBUILD:-0}"
 
 harfbuzz_archive="${deps_root}/src/harfbuzz-${harfbuzz_version}.tar.xz"
 harfbuzz_url="${HARFBUZZ_URL:-https://github.com/harfbuzz/harfbuzz/releases/download/${harfbuzz_version}/harfbuzz-${harfbuzz_version}.tar.xz}"
@@ -60,7 +62,8 @@ if [[ ! -d "${harfbuzz_src}" ]]; then
   tar -xf "${harfbuzz_archive}" -C "${deps_root}/src"
 fi
 
-if [[ -f "${prefix}/lib/pkgconfig/harfbuzz.pc" \
+if [[ "${force_rebuild}" != "1" \
+   && -f "${prefix}/lib/pkgconfig/harfbuzz.pc" \
    && -f "${prefix}/lib/pkgconfig/harfbuzz-icu.pc" \
    && -f "${prefix}/lib/libharfbuzz.so" \
    && -f "${prefix}/lib/libharfbuzz-icu.so" ]]; then
@@ -78,8 +81,8 @@ else
       RANLIB="${ranlib}" \
       STRIP="${strip}" \
       CPPFLAGS="-I${prefix}/include -I${prefix}/include/freetype2 -I${icu_prefix}/include -D__QNXNTO__ -DU_DISABLE_RENAMING=1 -DU_SHOW_INTERNAL_API=1" \
-      CFLAGS="-O2 -fPIC" \
-      CXXFLAGS="-O2 -fPIC -std=c++11" \
+      CFLAGS="${opt_flags}" \
+      CXXFLAGS="${opt_flags} -std=c++11" \
       LDFLAGS="-L${prefix}/lib -L${icu_prefix}/lib -Wl,-rpath-link,${prefix}/lib -Wl,-rpath-link,${icu_prefix}/lib -Wl,-rpath-link,${QNX_TARGET}/usr/lib" \
       LIBS="-lsocket" \
       PKG_CONFIG_SYSROOT_DIR= \

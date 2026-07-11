@@ -5,6 +5,8 @@ toolchain_root="${BB10_GCC9_ROOT:-/work/tgxbb10-gcc9/root/qnx800}"
 deps_root="${WPE_DEPS_ROOT:-/workspace/.bb10-build/wpe-deps}"
 prefix="${WPE_DEPS_PREFIX:-${deps_root}/qnx-arm}"
 jobs="${WPE_DEPS_JOBS:-4}"
+opt_flags="${WPE_OPT_FLAGS:--O2 -fPIC}"
+force_rebuild="${WPE_FORCE_REBUILD:-0}"
 
 expat_version="${EXPAT_VERSION:-2.6.2}"
 freetype_version="${FREETYPE_VERSION:-2.13.2}"
@@ -88,8 +90,8 @@ common_env=(
   "RANLIB=${ranlib}"
   "STRIP=${strip}"
   "CPPFLAGS=-I${prefix}/include -D__QNXNTO__"
-  "CFLAGS=-O2 -fPIC"
-  "CXXFLAGS=-O2 -fPIC"
+  "CFLAGS=${opt_flags}"
+  "CXXFLAGS=${opt_flags}"
   "LDFLAGS=-L${prefix}/lib -Wl,-rpath-link,${prefix}/lib -Wl,-rpath-link,${QNX_TARGET}/usr/lib"
   "LIBS=-lsocket"
   "PKG_CONFIG_SYSROOT_DIR="
@@ -100,7 +102,7 @@ build_expat() {
   download_once "${expat_url}" "${expat_archive}"
   extract_once "${expat_archive}" "${expat_src}"
 
-  if [[ -f "${prefix}/lib/pkgconfig/expat.pc" && -f "${prefix}/lib/libexpat.so" ]]; then
+  if [[ "${force_rebuild}" != "1" && -f "${prefix}/lib/pkgconfig/expat.pc" && -f "${prefix}/lib/libexpat.so" ]]; then
     echo "Expat already installed: ${prefix}"
     return
   fi
@@ -125,7 +127,7 @@ build_freetype() {
   download_once "${freetype_url}" "${freetype_archive}"
   extract_once "${freetype_archive}" "${freetype_src}"
 
-  if [[ -f "${prefix}/lib/pkgconfig/freetype2.pc" && -f "${prefix}/lib/libfreetype.so" ]]; then
+  if [[ "${force_rebuild}" != "1" && -f "${prefix}/lib/pkgconfig/freetype2.pc" && -f "${prefix}/lib/libfreetype.so" ]]; then
     echo "Freetype already installed: ${prefix}"
     return
   fi
@@ -153,7 +155,7 @@ build_fontconfig() {
   download_once "${fontconfig_url}" "${fontconfig_archive}"
   extract_once "${fontconfig_archive}" "${fontconfig_src}"
 
-  if [[ -f "${prefix}/lib/pkgconfig/fontconfig.pc" && -f "${prefix}/lib/libfontconfig.so" ]]; then
+  if [[ "${force_rebuild}" != "1" && -f "${prefix}/lib/pkgconfig/fontconfig.pc" && -f "${prefix}/lib/libfontconfig.so" ]]; then
     echo "Fontconfig already installed: ${prefix}"
     return
   fi

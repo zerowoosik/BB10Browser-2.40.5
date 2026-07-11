@@ -5,6 +5,8 @@ toolchain_root="${BB10_GCC9_ROOT:-/work/tgxbb10-gcc9/root/qnx800}"
 deps_root="${WPE_DEPS_ROOT:-/workspace/.bb10-build/wpe-deps}"
 prefix="${WPE_DEPS_PREFIX:-${deps_root}/qnx-arm}"
 jobs="${WPE_DEPS_JOBS:-4}"
+opt_flags="${WPE_OPT_FLAGS:--O2 -fPIC}"
+force_rebuild="${WPE_FORCE_REBUILD:-0}"
 zlib_version="${ZLIB_VERSION:-1.3.1}"
 libpng_version="${LIBPNG_VERSION:-1.6.43}"
 
@@ -78,7 +80,7 @@ extract_if_missing() {
 download_if_missing "${zlib_url}" "${zlib_archive}"
 extract_if_missing "${zlib_archive}" "${zlib_src}"
 
-if [[ -f "${prefix}/include/zlib.h" && -f "${prefix}/lib/libz.so" ]]; then
+if [[ "${force_rebuild}" != "1" && -f "${prefix}/include/zlib.h" && -f "${prefix}/lib/libz.so" ]]; then
   echo "zlib already installed: ${prefix}"
 else
   echo "Building zlib ${zlib_version} for QNX ARM..."
@@ -93,7 +95,7 @@ else
       AR="${ar}" \
       RANLIB="${ranlib}" \
       LDSHARED="${compiler_c} --sysroot=${QNX_TARGET} -shared" \
-      CFLAGS="-O2 -fPIC" \
+      CFLAGS="${opt_flags}" \
       LDFLAGS="-Wl,-rpath-link,${prefix}/lib -Wl,-rpath-link,${QNX_TARGET}/usr/lib" \
       ./configure \
         --prefix="${prefix}" \
@@ -106,7 +108,7 @@ fi
 download_if_missing "${libpng_url}" "${libpng_archive}"
 extract_if_missing "${libpng_archive}" "${libpng_src}"
 
-if [[ -f "${prefix}/include/png.h" && -f "${prefix}/lib/libpng16.so" ]]; then
+if [[ "${force_rebuild}" != "1" && -f "${prefix}/include/png.h" && -f "${prefix}/lib/libpng16.so" ]]; then
   echo "libpng already installed: ${prefix}"
 else
   echo "Building libpng ${libpng_version} for QNX ARM..."
@@ -120,7 +122,7 @@ else
       RANLIB="${ranlib}" \
       STRIP="${strip}" \
       CPPFLAGS="-I${prefix}/include -D__QNXNTO__" \
-      CFLAGS="-O2 -fPIC" \
+      CFLAGS="${opt_flags}" \
       LDFLAGS="-L${prefix}/lib -Wl,-rpath-link,${prefix}/lib -Wl,-rpath-link,${QNX_TARGET}/usr/lib" \
       LIBS="-lz -lm -lsocket" \
       PKG_CONFIG_SYSROOT_DIR= \
@@ -129,7 +131,8 @@ else
         --host=arm-blackberry-qnx8eabi \
         --prefix="${prefix}" \
         --enable-shared \
-        --disable-static
+        --disable-static \
+        --enable-arm-neon=yes
     make -j "${jobs}"
     make install
   )
