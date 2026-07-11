@@ -295,9 +295,9 @@ ENABLE_C_LOOP=OFF
 | `cache-model.txt` | `0` | remote resource cache off |
 | `page-cache.txt` | `off` | back/forward page cache off |
 | `ua.txt` | Android 8.1 / Chrome 74 | **현재 A/B 실험값** |
-| `document-start-fast-policy.txt` | `on` 예정 | b91 조기 Malgun/animation/font-preload 정책 |
-| `loading-cover-poll-ms.txt` | `250` 예정 | b91 FCP cover A/B 주기 |
-| `preconnect.txt` | `naver` 예정 | b91 Pstatic 핵심 2호스트 preconnect |
+| `document-start-fast-policy.txt` | `on` | b91 조기 Malgun/animation/font-preload 정책 |
+| `loading-cover-poll-ms.txt` | `250` | b91 FCP cover A/B 주기 |
+| `preconnect.txt` | `naver` | b91 Pstatic 핵심 2호스트 preconnect |
 
 b89~b91에서 추가된 노브의 코드 기본값은 다음과 같다.
 
