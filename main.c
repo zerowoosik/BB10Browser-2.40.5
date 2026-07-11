@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b84"
+#define APP_VERSION "b85"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -198,6 +198,10 @@ typedef void *(*WebKitWebViewRunJavascriptFinishFn)(void *view, void *result, vo
 typedef void *(*WebKitJavascriptResultGetJSValueFn)(void *javascript_result);
 typedef void (*WebKitJavascriptResultUnrefFn)(void *javascript_result);
 typedef char *(*JSCValueToStringFn)(void *value);
+typedef const char *(*WebKitConsoleMessageGetTextFn)(void *message);
+typedef const char *(*WebKitConsoleMessageGetSourceIdFn)(void *message);
+typedef unsigned int (*WebKitConsoleMessageGetLineFn)(void *message);
+typedef int (*WebKitConsoleMessageGetLevelFn)(void *message);
 typedef int (*GMainContextIterationFn)(void *context, int may_block);
 typedef unsigned long (*GSignalConnectDataFn)(void *instance, const char *detailed_signal,
         void *c_handler, void *data, void *destroy_data, int connect_flags);
@@ -486,7 +490,13 @@ static WebKitWebViewRunJavascriptFinishFn g_webkit_web_view_run_javascript_finis
 static WebKitJavascriptResultGetJSValueFn g_webkit_javascript_result_get_js_value_fn;
 static WebKitJavascriptResultUnrefFn g_webkit_javascript_result_unref_fn;
 static JSCValueToStringFn g_jsc_value_to_string_fn;
+static WebKitConsoleMessageGetTextFn g_webkit_console_message_get_text_fn;
+static WebKitConsoleMessageGetSourceIdFn g_webkit_console_message_get_source_id_fn;
+static WebKitConsoleMessageGetLineFn g_webkit_console_message_get_line_fn;
+static WebKitConsoleMessageGetLevelFn g_webkit_console_message_get_level_fn;
 static GFreeFn g_g_free_fn;
+static long long g_console_last_log_ms;
+static unsigned int g_console_suppressed;
 static bool g_browser_dom_probe_pending;
 static char g_browser_dom_probe_reason[64];
 static WPERendererHostCreateClientFn g_wpe_renderer_host_create_client_fn;
@@ -1151,14 +1161,17 @@ static const char *package_name_from_home(const char *home)
  * The page renders smaller and screen upscales the webview: bigger elements
  * and less GPU pixel load in one knob. render-downscale.txt accepts a legacy
  * factor (1-4) or a percent (100-400). */
-static int g_render_scale_pct = 100;
+/* b85: 150% backend downscale lowers the internal 720x640 surface to about
+ * 480x426 (roughly 44% of the pixels). Pair it with 100% WebKit zoom so the
+ * apparent UI size stays close to the former 100% render + 150% page zoom. */
+static int g_render_scale_pct = 150;
 /* b62: DOM probe/dump is debug-only now; off unless dom-probe.txt=on. */
 static bool g_browser_dom_debug_enabled = false;
 /* b76: production startup skips the standalone diagnostics that duplicate
  * work done by the real WebView. startup-smoke.txt=on restores them. */
 static bool g_startup_smoke_enabled = false;
 /* b74: zoom applied at gate5, kept for forced-repaint nudges. */
-static int g_browser_zoom_pct = 150;
+static int g_browser_zoom_pct = 100;
 /* b82: keep the persistent website data manager (cookies/localStorage), but
  * default the remote-resource cache to DOCUMENT_VIEWER. This prevents the
  * ~55MB WebKitCache population from overlapping WPE code paging and Screen
@@ -1227,7 +1240,9 @@ static void browser_prefault_runtime(void)
 {
     static const char *const relative_paths[] = {
         "lib/libWPEWebKit-1.0.so.3",
-        "lib/libJavaScriptCore.so",
+        /* Standalone JSC is a diagnostics-only runtime. Production WPE has
+         * JSC in libWPEWebKit and never runs the startup smoke, so warming
+         * the extra 10.6MB DSO only delays the first visible frame. */
         "lib/libicudata.so.66.1",
         "lib/libicui18n.so.66.1",
         "lib/libicuuc.so.66.1",
@@ -2051,7 +2066,7 @@ static void browser_apply_mobile_user_agent(void)
             "enable-developer-extras", 0);
     browser_set_bool_setting(settings,
             g_webkit_settings_set_enable_write_console_messages_to_stdout_fn,
-            "enable-write-console-messages-to-stdout", 1);
+            "enable-write-console-messages-to-stdout", 0);
 
     if (trim_heavy_features) {
         browser_set_bool_setting(settings, g_webkit_settings_set_enable_webgl_fn,
@@ -2457,12 +2472,13 @@ static void browser_start_gate5(app_state_t *state)
     snprintf(state->browser_title, sizeof(state->browser_title), "Loading");
     browser_apply_profile(state, 0);
     browser_apply_mobile_user_agent();
-    /* b57: crisp zoom — render at native resolution, scale layout only.
-     * zoom-level.txt percent, default 150 (1.5x). 100 disables. */
+    /* b85: backend downscale now provides the apparent size and pixel saving.
+     * Keep WebKit page zoom at 100 by default to avoid multiplying layout and
+     * image work again. zoom-level.txt can still override 50..300%. */
     if (g_webkit_view && g_webkit_web_view_set_zoom_level_fn) {
         char zoom_buf[16];
         const char *zoom_source = NULL;
-        int zoom_pct = 150;
+        int zoom_pct = 100;
         if (read_config_text(LOG_DIR "/zoom-level.txt", "data/zoom-level.txt",
                     zoom_buf, sizeof(zoom_buf), &zoom_source)) {
             char *zend = NULL;
@@ -3094,6 +3110,40 @@ static void browser_log_loading_heartbeat(app_state_t *state)
             device_free_memory_mb());
 }
 
+/* b85: product-page lightening policy. This deliberately runs in the page
+ * instead of enabling a disk-backed content blocker: use the BB10 system's
+ * Malgun Gothic, remove font preloads and known ad frames, and keep disabled
+ * media from burning paint/JS cycles. It is idempotent and is re-applied at
+ * commit and load-finished because late DOM insertions are common. */
+static void browser_apply_fast_page_policy(const char *reason)
+{
+    static const char *script =
+        "(function(){try{"
+        "var d=document,h=d.head||d.documentElement,s=d.getElementById('__bb10_fast_policy');"
+        "if(!s&&h){s=d.createElement('style');s.id='__bb10_fast_policy';"
+        "s.textContent=\"html,body,button,input,textarea,select{font-family:'Malgun Gothic',Arial,sans-serif!important;}"
+        "*:not([class*='icon']):not([class*='ico']):not([class*='symbol']){animation-duration:.001s!important;animation-iteration-count:1!important;transition-duration:0s!important;}"
+        "video:not([controls]),audio:not([controls]){display:none!important;}\";h.appendChild(s);}"
+        "var q=d.querySelectorAll(\"link[rel='preload'][as='font']\");"
+        "for(var i=0;i<q.length;i++){if(q[i].parentNode)q[i].parentNode.removeChild(q[i]);}"
+        "q=d.querySelectorAll('video,audio');"
+        "for(i=0;i<q.length;i++){try{q[i].autoplay=false;q[i].preload='none';q[i].pause();}catch(x){}}"
+        "q=d.querySelectorAll(\"iframe[src*='doubleclick'],iframe[src*='googlesyndication'],iframe[src*='adservice'],iframe[src*='tveta']\");"
+        "for(i=0;i<q.length;i++){if(q[i].parentNode)q[i].parentNode.removeChild(q[i]);}"
+        "}catch(e){}})();";
+
+    if (!g_webkit_view || !g_webkit_web_view_run_javascript_fn) {
+        app_log("GATE6_FAST_PAGE_POLICY unavailable reason=%s view=%p run_js=%p",
+                reason ? reason : "unknown", g_webkit_view,
+                (void *)g_webkit_web_view_run_javascript_fn);
+        return;
+    }
+
+    g_webkit_web_view_run_javascript_fn(g_webkit_view, script, NULL, NULL, NULL);
+    app_log("GATE6_FAST_PAGE_POLICY applied reason=%s font=MalgunGothic webfont_preload=remove media=defer ads=known",
+            reason ? reason : "unknown");
+}
+
 static void webkit_load_changed_cb(void *web_view, int load_event, void *user_data)
 {
     (void)user_data;
@@ -3121,6 +3171,7 @@ static void webkit_load_changed_cb(void *web_view, int load_event, void *user_da
                     g_state.browser_title[0] ? g_state.browser_title : "(null)",
                     device_free_memory_mb(),
                     browser_mode_name(g_state.browser_mode));
+            browser_apply_fast_page_policy("committed");
             browser_probe_dom("committed");
             app_log("GATE8_COMMIT_AFTER_PROBE url=%s title=%s freemem_mb=%lld",
                     g_state.browser_committed_url[0] ? g_state.browser_committed_url : "(unknown)",
@@ -3138,6 +3189,7 @@ static void webkit_load_changed_cb(void *web_view, int load_event, void *user_da
             app_log("GATE5_LOAD_FINISHED title=%s url=%s",
                     g_state.browser_title[0] ? g_state.browser_title : "(untitled)",
                     g_state.browser_committed_url[0] ? g_state.browser_committed_url : "(unknown)");
+            browser_apply_fast_page_policy("load-finished");
             browser_probe_waterfall("load-finished");
             browser_probe_dom("load-finished");
         }
@@ -3899,9 +3951,40 @@ static void browser_check_memory_guard(app_state_t *state)
     }
 }
 
+/* b85: stdout console forwarding can emit hundreds of identical lines per
+ * second on modern pages. Disable that path and retain one representative
+ * console message per second in the buffered app log. */
+static int webkit_console_message_cb(void *web_view, void *message, void *user_data)
+{
+    long long now = now_ms();
+    const char *text = g_webkit_console_message_get_text_fn ?
+        g_webkit_console_message_get_text_fn(message) : NULL;
+    const char *source = g_webkit_console_message_get_source_id_fn ?
+        g_webkit_console_message_get_source_id_fn(message) : NULL;
+    unsigned int line = g_webkit_console_message_get_line_fn ?
+        g_webkit_console_message_get_line_fn(message) : 0;
+    int level = g_webkit_console_message_get_level_fn ?
+        g_webkit_console_message_get_level_fn(message) : -1;
+
+    (void)web_view;
+    (void)user_data;
+    if (g_console_last_log_ms > 0 && now - g_console_last_log_ms < 1000) {
+        g_console_suppressed++;
+        return 1;
+    }
+
+    app_log("GATE6_CONSOLE_1HZ level=%d source=%s line=%u suppressed=%u message=%.*s",
+            level, source ? source : "(unknown)", line,
+            g_console_suppressed, 360, text ? text : "(empty)");
+    g_console_last_log_ms = now;
+    g_console_suppressed = 0;
+    return 1;
+}
+
 static void connect_webkit_load_diagnostics(void *view)
 {
     char error[256];
+    unsigned long console_signal_id = 0;
 
     if (!view) {
         return;
@@ -3947,6 +4030,18 @@ static void connect_webkit_load_diagnostics(void *view)
             NULL,
             NULL,
             0);
+    if (g_webkit_console_message_get_text_fn) {
+        console_signal_id = g_signal_connect_data_fn(view,
+                "console-message",
+                (void *)webkit_console_message_cb,
+                NULL,
+                NULL,
+                0);
+        app_log("GATE6_CONSOLE_1HZ connected=%d signal_id=%lu interval_ms=1000",
+                console_signal_id ? 1 : 0, console_signal_id);
+    } else {
+        app_log("GATE6_CONSOLE_1HZ unavailable reason=message-api-missing");
+    }
     app_log("webkit load diagnostics connected view=%p", view);
 }
 
@@ -4009,14 +4104,16 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
         "<meta charset='utf-8'>"
         "<title>BB10Browser Loading</title>"
         "<style>"
-        "html,body{margin:0;background:white;color:#111;font:26px sans-serif;}"
-        "main{padding:32px;}"
-        "h1{font-size:36px;margin:0 0 16px;color:#111;}"
-        "p{margin:12px 0;line-height:1.35;}"
+        "html,body{margin:0;background:#eef1f5;color:#27303a;font:26px 'Malgun Gothic',Arial,sans-serif;}"
+        "main{padding:52px 36px;}"
+        "h1{font-size:38px;margin:0 0 18px;color:#111820;}"
+        "p{margin:12px 0;line-height:1.45;color:#59636f;}"
+        ".bar{height:8px;margin-top:28px;background:#d7dde5;border-radius:4px;overflow:hidden;}"
+        ".bar:after{content:'';display:block;width:42%;height:100%;background:#2f80ed;}"
         "</style>"
         "<main>"
-        "<h1>Loading site...</h1>"
-        "<p>The browser view is ready and the requested URL is being loaded.</p>"
+        "<h1>BB10Browser</h1>"
+        "<p>Loading page...</p><div class='bar'></div>"
         "</main>";
     WPEViewBackendCreateWithBackendInterfaceFn wpe_view_backend_create_with_backend_interface_fn = NULL;
     WPEViewBackendDestroyFn wpe_view_backend_destroy_fn = NULL;
@@ -4254,6 +4351,18 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_jsc_value_to_string_fn,
             JSCValueToStringFn,
             "jsc_value_to_string");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_console_message_get_text_fn,
+            WebKitConsoleMessageGetTextFn,
+            "webkit_console_message_get_text");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_console_message_get_source_id_fn,
+            WebKitConsoleMessageGetSourceIdFn,
+            "webkit_console_message_get_source_id");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_console_message_get_line_fn,
+            WebKitConsoleMessageGetLineFn,
+            "webkit_console_message_get_line");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_console_message_get_level_fn,
+            WebKitConsoleMessageGetLevelFn,
+            "webkit_console_message_get_level");
 
 #undef LOAD_OPTIONAL_WEBKIT_SYMBOL
 
@@ -4414,10 +4523,12 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     browser_apply_mobile_user_agent();
     connect_webkit_load_diagnostics(g_webkit_view);
 
+    /* b85: the placeholder is product UI, not a diagnostic. Keep it separate
+     * from startup-smoke so the first WebKit surface is never a long white
+     * rectangle while the remote document waits for first contentful paint. */
+    webkit_web_view_load_html_fn(g_webkit_view, html, "about:blank");
+    app_log("GATE6_STARTUP_PLACEHOLDER_REQUESTED production=1");
     if (g_startup_smoke_enabled) {
-        webkit_web_view_load_html_fn(g_webkit_view, html, "about:blank");
-        app_log("wpe startup placeholder load_html called");
-
         if (wait_for_webkit_title_contains(webkit_web_view_get_title_fn,
                     g_webkit_view,
                     "BB10Browser Loading",
@@ -4438,10 +4549,23 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
                     state->browser_view_width,
                     state->browser_view_height);
         }
-        browser_pump_briefly("gate6-startup-placeholder", 2);
     } else {
-        app_log("GATE6_STARTUP_PLACEHOLDER_SKIPPED production-startup");
+        if (wait_for_webkit_title_contains(webkit_web_view_get_title_fn,
+                    g_webkit_view,
+                    "BB10Browser Loading",
+                    "production-placeholder",
+                    30,
+                    local_title,
+                    sizeof(local_title),
+                    &wait_pass)) {
+            app_log("GATE6_STARTUP_PLACEHOLDER_VISIBLE wait_pass=%u viewport=%dx%d",
+                    wait_pass, state->browser_view_width, state->browser_view_height);
+        } else {
+            app_log("GATE6_STARTUP_PLACEHOLDER_PENDING wait_pass=%u production=1",
+                    wait_pass);
+        }
     }
+    browser_pump_briefly("gate6-startup-placeholder", 2);
 
     state->gate = PORT_GATE_WPE;
     set_wpe_status(state, true, "WPE_HTML_OK view=%p renderer_fd=%d",
@@ -5855,9 +5979,6 @@ int main(int argc, char *argv[])
     reset_wpe_child_logs();
     install_crash_signal_handlers();
     app_log("main start argc=%d", argc);
-    browser_prefault_runtime();
-    configure_wpe_child_environment();
-
     if (initialize_native_shell(&g_state) != EXIT_SUCCESS) {
         shutdown_native_shell();
         close_app_logs();
@@ -5866,6 +5987,13 @@ int main(int argc, char *argv[])
 
     query_surface_size(&g_state);
     g_native_surface_check_pending = false;
+    set_browser_status(&g_state, "Loading browser runtime...");
+    present_native_overlay(&g_state, true);
+    app_log("GATE0_NATIVE_LOADING_FRAME before_prefault=1");
+
+    browser_prefault_runtime();
+    configure_wpe_child_environment();
+    set_browser_status(&g_state, "Starting WebKit...");
     present_native_overlay(&g_state, true);
     app_log("first frame rendered before jsc smoke");
 

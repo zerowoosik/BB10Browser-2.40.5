@@ -63,9 +63,12 @@ prepare-jsc-runtime:
 	@mkdir "$(RUNTIME_PACKAGE_LIB_DIR)"
 	@copy /Y "$(JSC_RUNTIME_LIB_SRC)\*.so*" "$(RUNTIME_PACKAGE_LIB_DIR)\"
 
-prepare-wpe-runtime: prepare-jsc-runtime
+prepare-wpe-runtime:
 	@if not exist "$(WPE_RUNTIME_LIB_SRC)" (echo Missing WPE runtime lib directory: $(WPE_RUNTIME_LIB_SRC) & exit /B 1)
 	@if not exist "$(WPE_BACKEND_LIB_SRC)\libWPEBackend-bb10.so" (echo Missing WPE backend library: $(WPE_BACKEND_LIB_SRC)\libWPEBackend-bb10.so & exit /B 1)
+	@if not exist "package" mkdir "package"
+	@if exist "$(RUNTIME_PACKAGE_LIB_DIR)" rmdir /S /Q "$(RUNTIME_PACKAGE_LIB_DIR)"
+	@mkdir "$(RUNTIME_PACKAGE_LIB_DIR)"
 	@if exist "$(RUNTIME_PACKAGE_LIBEXEC_DIR)" rmdir /S /Q "$(RUNTIME_PACKAGE_LIBEXEC_DIR)"
 	@copy /Y "$(WPE_RUNTIME_LIB_SRC)\*.so*" "$(RUNTIME_PACKAGE_LIB_DIR)\"
 	@if exist "$(WPE_RUNTIME_LIB_SRC)\*.dat" copy /Y "$(WPE_RUNTIME_LIB_SRC)\*.dat" "$(RUNTIME_PACKAGE_LIB_DIR)\"
