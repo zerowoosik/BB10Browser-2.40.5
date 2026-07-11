@@ -8,6 +8,18 @@ source_file="${BB10_WPE_BACKEND_SOURCE:-/host-project/tools/wpe/wpe-bb10-backend
 out_dir="${BB10_WPE_BACKEND_OUT:-/host-project/.bb10-build/wpe-backend-bb10}"
 out_lib="${out_dir}/libWPEBackend-bb10.so"
 
+# The named GCC9 toolchain volume carries the same BB10 screen/EGL headers and
+# libraries in its unified QNX sysroot, while older standalone probes mounted
+# the stock NDK layout. Accept either without requiring a host bind mount.
+screen_include="${BB10_SCREEN_INCLUDE:-${bb10_ndk_target}/usr/include}"
+screen_lib="${BB10_SCREEN_LIB:-${bb10_ndk_target}/armle-v7/usr/lib}"
+if [[ ! -e "${screen_include}/screen/screen.h" ]]; then
+  screen_include="${toolchain_root}/include"
+fi
+if [[ ! -e "${screen_lib}/libscreen.so" ]]; then
+  screen_lib="${toolchain_root}/arm-blackberry-qnx8eabi/usr/lib"
+fi
+
 export QNX_HOST="${toolchain_root}/x86_64-linux"
 export QNX_TARGET="${toolchain_root}/arm-blackberry-qnx8eabi"
 export QNX_CONFIGURATION="/work/tgxbb10-gcc9/bbndk"
@@ -28,9 +40,9 @@ for path in \
   "${source_file}" \
   "${deps_prefix}/include/wpe-1.0/wpe/wpe.h" \
   "${deps_prefix}/lib/libwpe-1.0.so" \
-  "${bb10_ndk_target}/usr/include/screen/screen.h" \
-  "${bb10_ndk_target}/armle-v7/usr/lib/libscreen.so" \
-  "${bb10_ndk_target}/armle-v7/usr/lib/libEGL.so"; do
+  "${screen_include}/screen/screen.h" \
+  "${screen_lib}/libscreen.so" \
+  "${screen_lib}/libEGL.so"; do
   if [[ ! -e "${path}" ]]; then
     echo "Missing BB10 WPE backend build input: ${path}" >&2
     exit 20
@@ -41,16 +53,16 @@ mkdir -p "${out_dir}"
 
 "${cc}" -std=gnu11 -Wall -Wextra -Werror -fPIC -shared \
   -I"${deps_prefix}/include/wpe-1.0" \
-  -I"${bb10_ndk_target}/usr/include" \
+  -I"${screen_include}" \
   -I"${bb10_ndk_target}/../target-override/usr/include" \
   -I"${bb10_ndk_target}/../target-override/armle-v7/usr/include" \
   "${source_file}" \
   -o "${out_lib}" \
   -L"${deps_prefix}/lib" \
-  -L"${bb10_ndk_target}/armle-v7/usr/lib" \
+  -L"${screen_lib}" \
   -L"${bb10_ndk_target}/../target-override/armle-v7/usr/lib" \
   -Wl,-rpath-link,"${deps_prefix}/lib" \
-  -Wl,-rpath-link,"${bb10_ndk_target}/armle-v7/usr/lib" \
+  -Wl,-rpath-link,"${screen_lib}" \
   -Wl,-rpath-link,"${bb10_ndk_target}/../target-override/armle-v7/usr/lib" \
   -lwpe-1.0 \
   -lscreen \

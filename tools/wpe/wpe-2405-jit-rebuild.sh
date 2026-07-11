@@ -54,6 +54,7 @@ apply_patch_script wpe-webkit-qnx-inlineasm-elf-patch.sh
 apply_patch_script wpe-webkit-qnx-childlog-shmem-patch.sh
 apply_patch_script wpe-webkit-qnx-upload-band-knob-patch.sh
 apply_patch_script wpe-webkit-qnx-runtime-tuning-patch.sh
+apply_patch_script wpe-webkit-qnx-quiet-logging-patch.sh
 
 # CMake regeneration intentionally happens after source patching. It enables
 # baseline and DFG code, disables the C-loop, and regenerates build.ninja.
@@ -118,6 +119,8 @@ grep -q 'BB10BROWSER_MEMORY_RESOURCE_CACHE_V1' \
     "${webkit_source}/Source/WebKit/WebProcess/WebProcess.cpp"
 grep -q 'BB10BROWSER_IPC_TRACE_GATE_V1' \
     "${webkit_source}/Source/WebKit/Platform/IPC/unix/ConnectionUnix.cpp"
+grep -q 'BB10BROWSER_QUIET_TRACE_GATE_V1' \
+    "${webkit_source}/Source/WebKit/UIProcess/WebPageProxy.cpp"
 
 echo "Building WPE 2.40.5 JIT with -j${jobs}"
 cd "${build_dir}"
@@ -141,6 +144,11 @@ grep -aFq 'BB10_WPE_UPLOAD_BAND_KB' "${lib}"
 grep -aFq 'BB10_WPE_MAX_CONNECTIONS_PER_HOST' "${lib}"
 grep -aFq 'BB10_WPE_MEMORY_RESOURCE_CACHE_MB' "${lib}"
 grep -aFq 'BB10_WPE_NETWORK_TRACE' "${lib}"
+grep -aFq 'BB10_WPE_DIAGNOSTIC_TRACE' "${lib}"
+if grep -aFq '/accounts/1000/shared/misc/BB10browser/debug.log' "${lib}"; then
+    echo "FATAL: WebKit DSO still writes directly to the shared flash debug.log" >&2
+    exit 33
+fi
 
 jit_strings="$(grep -aoE 'ARMv7Assembler|ExecutableAllocator|JITCode' "${lib}" | wc -l || true)"
 cloop_strings="$(grep -ao 'cloop' "${lib}" | wc -l || true)"
@@ -151,7 +159,7 @@ fi
 
 echo "JIT_BINARY_VERIFY jit_strings=${jit_strings} cloop_strings=${cloop_strings}"
 echo "UPLOAD_BAND_BINARY_VERIFY env=BB10_WPE_UPLOAD_BAND_KB"
-echo "RUNTIME_TUNING_BINARY_VERIFY connections=present memory_cache=present network_trace=present ipc_trace=present"
+echo "RUNTIME_TUNING_BINARY_VERIFY connections=present memory_cache=present network_trace=present ipc_trace=present quiet_trace=present flash_path=absent"
 echo "CACHEFLUSH_SOURCE_VERIFY qnx_msync=present"
 echo "WEBKIT_LIBRARY size=$(stat -c %s "${lib}") sha256=$(sha256sum "${lib}" | awk '{print $1}')"
 
@@ -169,4 +177,17 @@ grep -aFq 'BB10_WPE_UPLOAD_BAND_KB' "${bundle_lib}"
 grep -aFq 'BB10_WPE_MAX_CONNECTIONS_PER_HOST' "${bundle_lib}"
 grep -aFq 'BB10_WPE_MEMORY_RESOURCE_CACHE_MB' "${bundle_lib}"
 echo "BUNDLE_LIBRARY size=$(stat -c %s "${bundle_lib}") sha256=$(sha256sum "${bundle_lib}" | awk '{print $1}')"
+
+# Rebuild the BB10 Screen backend from the same named volumes. This keeps the
+# quiet normal-path logging change synchronized with the WebKit runtime and
+# avoids the prohibitively slow host source bind mount.
+BB10_GCC9_ROOT="${toolchain_root}" \
+BB10_NDK_TARGET="${QNX_TARGET}" \
+WPE_DEPS_PREFIX="${deps_prefix}" \
+BB10_WPE_BACKEND_SOURCE="${project_root}/tools/wpe/wpe-bb10-backend-skeleton.c" \
+BB10_WPE_BACKEND_OUT="${project_root}/.bb10-build/wpe-backend-bb10" \
+    bash "${script_dir}/wpe-bb10-backend-build-probe.sh"
+grep -aFq 'BB10_WPE_DIAGNOSTIC_TRACE' \
+    "${project_root}/.bb10-build/wpe-backend-bb10/libWPEBackend-bb10.so"
+echo "WPE_BACKEND_QUIET_LOGGING_VERIFY trace_gate=present"
 echo "WPE_2405_JIT_BUILD_OK"

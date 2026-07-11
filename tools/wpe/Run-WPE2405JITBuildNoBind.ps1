@@ -94,8 +94,8 @@ New-Item -ItemType Directory -Force -Path $runtimeParent | Out-Null
     "${exportContainer}:/workspace/.bb10-build/wpe-runtime/qnx-arm-wpe-smoke" `
     $runtimeParent
 $copyExit = $LASTEXITCODE
-& $docker --context $context rm $exportContainer | Out-Null
 if ($copyExit -ne 0) {
+    & $docker --context $context rm $exportContainer | Out-Null
     throw "runtime export failed with exit code $copyExit"
 }
 
@@ -104,5 +104,24 @@ if (-not (Test-Path -LiteralPath $bundleLib)) {
     throw "exported runtime library is missing: $bundleLib"
 }
 
+$backendDestination = Join-Path $ProjectPath '.bb10-build\wpe-backend-bb10'
+if (Test-Path -LiteralPath $backendDestination) {
+    Remove-Item -LiteralPath $backendDestination -Recurse -Force
+}
+& $docker --context $context cp `
+    "${exportContainer}:/workspace/.bb10-build/wpe-backend-bb10" `
+    (Join-Path $ProjectPath '.bb10-build')
+$backendCopyExit = $LASTEXITCODE
+if ($backendCopyExit -ne 0) {
+    & $docker --context $context rm $exportContainer | Out-Null
+    throw "backend export failed with exit code $backendCopyExit"
+}
+& $docker --context $context rm $exportContainer | Out-Null
+$backendLib = Join-Path $backendDestination 'libWPEBackend-bb10.so'
+if (-not (Test-Path -LiteralPath $backendLib)) {
+    throw "exported backend library is missing: $backendLib"
+}
+
 Write-Host "WPE_2405_JIT_EXPORT_OK library=$bundleLib"
+Write-Host "WPE_BACKEND_EXPORT_OK library=$backendLib"
 Write-Host "JIT build log: $logPath"

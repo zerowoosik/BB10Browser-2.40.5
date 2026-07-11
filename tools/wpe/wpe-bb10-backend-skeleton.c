@@ -83,6 +83,32 @@ static void bb10_log(const char* format, ...)
     fprintf(stderr, "\n");
 }
 
+/* Normal backend milestones were useful during the original port, but they
+ * now add formatting and child-log traffic on every session. Keep them behind
+ * one opt-in diagnostic switch; bb10_log remains reserved for real failures. */
+static int bb10_diagnostic_trace_enabled(void)
+{
+    static int enabled = -1;
+    if (enabled < 0) {
+        const char* value = getenv("BB10_WPE_DIAGNOSTIC_TRACE");
+        enabled = value && value[0] == '1';
+    }
+    return enabled;
+}
+
+static void bb10_trace(const char* format, ...)
+{
+    va_list args;
+
+    if (!bb10_diagnostic_trace_enabled())
+        return;
+    fprintf(stderr, "bb10-wpe-backend: ");
+    va_start(args, format);
+    vfprintf(stderr, format, args);
+    va_end(args);
+    fprintf(stderr, "\n");
+}
+
 static int bb10_env_int(const char* name, int fallback)
 {
     const char* value = getenv(name);
@@ -174,13 +200,13 @@ static void* bb10_renderer_backend_egl_create(int host_fd)
     backend->native_display = EGL_DEFAULT_DISPLAY;
     backend->egl_handle = dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL);
     if (backend->egl_handle)
-        bb10_log("dlopen libEGL.so.1 RTLD_GLOBAL ok handle=%p", backend->egl_handle);
+        bb10_trace("dlopen libEGL.so.1 RTLD_GLOBAL ok handle=%p", backend->egl_handle);
     else
         bb10_log("dlopen libEGL.so.1 RTLD_GLOBAL failed error=%s", dlerror());
 
     backend->glesv2_handle = dlopen("libGLESv2.so.1", RTLD_NOW | RTLD_GLOBAL);
     if (backend->glesv2_handle)
-        bb10_log("dlopen libGLESv2.so.1 RTLD_GLOBAL ok handle=%p", backend->glesv2_handle);
+        bb10_trace("dlopen libGLESv2.so.1 RTLD_GLOBAL ok handle=%p", backend->glesv2_handle);
     else
         bb10_log("dlopen libGLESv2.so.1 RTLD_GLOBAL failed error=%s", dlerror());
 
@@ -194,7 +220,7 @@ static void* bb10_renderer_backend_egl_create(int host_fd)
         return 0;
     }
 
-    bb10_log("renderer backend created host_fd=%d screen_context=%p native_display=%p",
+    bb10_trace("renderer backend created host_fd=%d screen_context=%p native_display=%p",
             host_fd, (void*)backend->screen_context, (void*)backend->native_display);
     return backend;
 }
@@ -211,7 +237,7 @@ static void bb10_renderer_backend_egl_destroy(void* data)
         dlclose(backend->glesv2_handle);
     if (backend->egl_handle)
         dlclose(backend->egl_handle);
-    bb10_log("renderer backend destroyed host_fd=%d", backend->host_fd);
+    bb10_trace("renderer backend destroyed host_fd=%d", backend->host_fd);
     free(backend);
 }
 
@@ -264,7 +290,7 @@ static void* bb10_renderer_target_egl_create(struct wpe_renderer_backend_egl_tar
     if (egl_target->min_frame_interval_ms > 600)
         egl_target->min_frame_interval_ms = 600;
 
-    bb10_log("renderer target created marker=%s host_fd=%d target=%p min_frame_ms=%d pacing_file=%s",
+    bb10_trace("renderer target created marker=%s host_fd=%d target=%p min_frame_ms=%d pacing_file=%s",
             BB10_BACKEND_RAM_PACING_MARKER, host_fd, (void*)target,
             egl_target->min_frame_interval_ms, egl_target->pacing_file);
     return egl_target;
@@ -289,7 +315,7 @@ static void bb10_renderer_target_egl_destroy(void* data)
         return;
 
     bb10_renderer_target_clear_window(target);
-    bb10_log("renderer target destroyed host_fd=%d frames=%llu",
+    bb10_trace("renderer target destroyed host_fd=%d frames=%llu",
             target->host_fd, (unsigned long long)target->frame_count);
     free(target);
 }
@@ -404,7 +430,7 @@ static void bb10_renderer_target_egl_initialize(void* data, void* backend_data, 
         display_size[0] = (int)width * scale_pct / 100;
         display_size[1] = (int)height * scale_pct / 100;
         if (scale_pct != 100)
-            bb10_log("render-scale pct=%d buffer=%ux%u display=%dx%d",
+            bb10_trace("render-scale pct=%d buffer=%ux%u display=%dx%d",
                     scale_pct, width, height, display_size[0], display_size[1]);
         source_size[0] = (int)width;
         source_size[1] = (int)height;
@@ -454,10 +480,10 @@ static void bb10_renderer_target_egl_initialize(void* data, void* backend_data, 
     }
 
     target->native_window = (EGLNativeWindowType)target->screen_window;
-    bb10_log("GATE6_WEBVIEW_GEOMETRY position=%d,%d buffer=%dx%d source=%dx%d window=%dx%d group=%s",
+    bb10_trace("GATE6_WEBVIEW_GEOMETRY position=%d,%d buffer=%dx%d source=%dx%d window=%dx%d group=%s",
             position[0], position[1], size[0], size[1],
             source_size[0], source_size[1], size[0], size[1], fallback_group);
-    bb10_log("GATE6_WINDOW_VISIBLE visible=%d zorder=%d window=%p native_window=%p",
+    bb10_trace("GATE6_WINDOW_VISIBLE visible=%d zorder=%d window=%p native_window=%p",
             visible, zorder, (void*)target->screen_window, (void*)target->native_window);
     return;
 
@@ -517,7 +543,7 @@ static void bb10_renderer_target_egl_resize(void* data, uint32_t width, uint32_t
         if (screen_set_window_property_iv(target->screen_window, SCREEN_PROPERTY_POSITION, position) != 0)
             bb10_log("resize SCREEN_PROPERTY_POSITION failed %d,%d errno=%d %s",
                     position[0], position[1], errno, strerror(errno));
-        bb10_log("GATE6_WEBVIEW_RESIZE position=%d,%d size=%ux%u",
+        bb10_trace("GATE6_WEBVIEW_RESIZE position=%d,%d size=%ux%u",
                 position[0], position[1], width, height);
     }
 }
@@ -563,7 +589,7 @@ static void bb10_renderer_target_egl_frame_will_render(void* data)
 
     if (swap_interval(display, 1) == EGL_TRUE) {
         target->swap_interval_set = 1;
-        bb10_log("swap-interval: eglSwapInterval(display=%p, 1) ok", (void*)display);
+        bb10_trace("swap-interval: eglSwapInterval(display=%p, 1) ok", (void*)display);
     } else if (target->swap_interval_attempts == 1 || (target->swap_interval_attempts % 60) == 0) {
         bb10_log("swap-interval: eglSwapInterval(display=%p, 1) failed attempt=%d",
                 (void*)display, target->swap_interval_attempts);
@@ -609,10 +635,10 @@ static void bb10_renderer_target_egl_frame_rendered(void* data)
                     if (gles)
                         bb10_gl_finish = (void (*)(void))(uintptr_t)dlsym(gles, "glFinish");
                 }
-                bb10_log("gpu-fence: interval=%d glFinish=%p",
+                bb10_trace("gpu-fence: interval=%d glFinish=%p",
                         bb10_fence_interval, (void*)(uintptr_t)bb10_gl_finish);
             } else {
-                bb10_log("gpu-fence: disabled by env");
+                bb10_trace("gpu-fence: disabled by env");
             }
         }
         if (bb10_fence_interval && bb10_gl_finish &&
@@ -664,7 +690,7 @@ static void bb10_renderer_target_egl_frame_rendered(void* data)
             if (fscanf(dyn, "%d", &v) == 1 && v >= 0 && v <= 600 &&
                     v != target->min_frame_interval_ms) {
                 target->min_frame_interval_ms = v;
-                bb10_log("adaptive-pacing min_frame_ms=%d", v);
+                bb10_trace("adaptive-pacing min_frame_ms=%d", v);
             }
             fclose(dyn);
         }
@@ -687,7 +713,7 @@ static void bb10_renderer_target_egl_frame_rendered(void* data)
             /* Strip trailing newline for the child stderr log line. */
             if (line[len - 1] == '\n')
                 line[len - 1] = '\0';
-            bb10_log("backend-trace %s", line);
+            bb10_trace("backend-trace %s", line);
         }
     }
 
@@ -703,7 +729,7 @@ static void bb10_renderer_target_egl_deinitialize(void* data)
     bb10_renderer_target_clear_window(target);
     target->width = 0;
     target->height = 0;
-    bb10_log("renderer target deinitialized host_fd=%d", target->host_fd);
+    bb10_trace("renderer target deinitialized host_fd=%d", target->host_fd);
 }
 
 static struct wpe_renderer_backend_egl_target_interface bb10_renderer_backend_egl_target_interface = {

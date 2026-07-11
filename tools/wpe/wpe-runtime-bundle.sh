@@ -284,6 +284,12 @@ static void set_env_default(const char *name, const char *value)
         fprintf(stderr, "wpe-wrapper: setenv %s failed: %s\n", name, strerror(errno));
 }
 
+static int diagnostic_trace_enabled(void)
+{
+    const char *value = getenv("BB10_WPE_DIAGNOSTIC_TRACE");
+    return value && value[0] == '1';
+}
+
 static void mkdir_if_needed(const char *path)
 {
     if (mkdir(path, 0777) != 0 && errno != EEXIST)
@@ -359,23 +365,22 @@ static long limit_mb_from_env(const char *name, long fallback_mb)
     return parsed;
 }
 
-/* Apply a single RLIMIT_* cap in MB. mb == 0 disables (skips) the limit.
- * Never aborts on failure: logs the result to stderr and continues. */
+/* Apply a single RLIMIT_* cap in MB. Normal success/disabled status is quiet;
+ * only an actual failure belongs in the always-on child error log. */
 static void apply_rlimit(int resource, const char *label, long mb)
 {
     struct rlimit rl;
     int rc;
 
-    if (mb <= 0) {
-        fprintf(stderr, "wpe-wrapper: rlimit %s disabled\n", label);
+    if (mb <= 0)
         return;
-    }
 
     rl.rlim_cur = (rlim_t)((unsigned long)mb * 1024ul * 1024ul);
     rl.rlim_max = rl.rlim_cur;
     rc = setrlimit(resource, &rl);
-    fprintf(stderr, "wpe-wrapper: rlimit %s=%ldMB rc=%d errno=%d\n",
-        label, mb, rc, rc == 0 ? 0 : errno);
+    if (rc != 0)
+        fprintf(stderr, "wpe-wrapper: rlimit %s=%ldMB failed errno=%d\n",
+            label, mb, errno);
 }
 
 int main(int argc, char **argv)
@@ -452,7 +457,8 @@ int main(int argc, char **argv)
     set_env_value("DBUS_SYSTEM_BUS_ADDRESS", dbus_system_address);
 
     snprintf(target, sizeof(target), "%s/%s.bin", dir, base);
-    fprintf(stderr,
+    if (diagnostic_trace_enabled())
+        fprintf(stderr,
         "wpe-wrapper: base=%s target=%s native=%s ld=%s preload=%s icu=%s cache=%s fontconfig_file=%s fontcache=%s jsc_jit=%s jsc_dfg=%s jsc_regexp=%s gio_tls=%s gio_modules=%s ssl_cert=%s dbus=%s lang=%s\n",
         base,
         target,
@@ -509,8 +515,9 @@ int main(int argc, char **argv)
                 lim.rlim_cur = (rlim_t)permille;
                 lim.rlim_max = (rlim_t)permille;
                 int rc = setrlimit(RLIMIT_FREEMEM, &lim);
-                fprintf(stderr, "wpe-wrapper: rlimit FREEMEM=%ld permille rc=%d errno=%d\n",
-                        permille, rc, rc == 0 ? 0 : errno);
+                if (rc != 0)
+                    fprintf(stderr, "wpe-wrapper: rlimit FREEMEM=%ld permille failed errno=%d\n",
+                            permille, errno);
             }
         }
 #endif
