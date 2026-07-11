@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b86"
+#define APP_VERSION "b87"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -155,6 +155,7 @@ struct wpe_input_touch_event;
 typedef void *(*WPEViewBackendCreateWithBackendInterfaceFn)(const struct wpe_view_backend_interface *interface, void *data);
 typedef void (*WPEViewBackendDestroyFn)(void *backend);
 typedef void (*WPEViewBackendDispatchSetSizeFn)(void *backend, uint32_t width, uint32_t height);
+typedef void (*WPEViewBackendDispatchSetDeviceScaleFactorFn)(void *backend, float scale_factor);
 typedef void (*WPEViewBackendAddActivityStateFn)(void *backend, uint32_t flags);
 typedef void (*WPEViewBackendDispatchPointerEventFn)(void *backend, struct wpe_input_pointer_event *event);
 typedef void (*WPEViewBackendDispatchAxisEventFn)(void *backend, struct wpe_input_axis_event *event);
@@ -462,6 +463,8 @@ static WebKitWebContextClearCacheFn g_webkit_web_context_clear_cache_fn;
 static WPEViewBackendAddActivityStateFn g_wpe_view_backend_add_activity_state_fn;
 static WPEViewBackendAddActivityStateFn g_wpe_view_backend_remove_activity_state_fn;
 static WPEViewBackendDispatchSetSizeFn g_wpe_view_backend_dispatch_set_size_fn;
+static WPEViewBackendDispatchSetDeviceScaleFactorFn
+    g_wpe_view_backend_dispatch_set_device_scale_factor_fn;
 static WPEViewBackendDispatchPointerEventFn g_wpe_view_backend_dispatch_pointer_event_fn;
 static WPEViewBackendDispatchAxisEventFn g_wpe_view_backend_dispatch_axis_event_fn;
 static WPEViewBackendDispatchTouchEventFn g_wpe_view_backend_dispatch_touch_event_fn;
@@ -1168,17 +1171,19 @@ static const char *package_name_from_home(const char *home)
  * The page renders smaller and screen upscales the webview: bigger elements
  * and less GPU pixel load in one knob. render-downscale.txt accepts a legacy
  * factor (1-4) or a percent (100-400). */
-/* b86: 125% backend downscale gives a 576x512 surface (64% of full pixels).
- * Pair it with 120% WebKit zoom: 1.25 * 1.20 keeps the former apparent 1.5x
- * size while avoiding the heavy blur of b85's 480x426 surface. */
-static int g_render_scale_pct = 125;
+/* b87: Berry-style rendering envelope. The backend renders a 360x320
+ * surface and Screen scales it to 720x640; device scale factor 2 is sent to
+ * WebKit separately so layout/assets know this is a high-density surface. */
+static int g_render_scale_pct = 200;
+static float g_device_scale_factor = 2.0f;
+static int g_nicosia_painting_threads = 0;
 /* b62: DOM probe/dump is debug-only now; off unless dom-probe.txt=on. */
 static bool g_browser_dom_debug_enabled = false;
 /* b76: production startup skips the standalone diagnostics that duplicate
  * work done by the real WebView. startup-smoke.txt=on restores them. */
 static bool g_startup_smoke_enabled = false;
 /* b74: zoom applied at gate5, kept for forced-repaint nudges. */
-static int g_browser_zoom_pct = 120;
+static int g_browser_zoom_pct = 100;
 /* b82: keep the persistent website data manager (cookies/localStorage), but
  * default the remote-resource cache to DOCUMENT_VIEWER. This prevents the
  * ~55MB WebKitCache population from overlapping WPE code paging and Screen
@@ -1489,6 +1494,52 @@ static void configure_wpe_child_environment(void)
                 g_render_scale_pct, ds_source ? ds_source : "default",
                 BROWSER_DEFAULT_VIEW_WIDTH * 100 / g_render_scale_pct,
                 BROWSER_DEFAULT_VIEW_HEIGHT * 100 / g_render_scale_pct);
+    }
+    {
+        /* b87: match Berry's density-aware half-resolution profile. This is
+         * consumed by the app through libwpe's dispatch API; exporting it as
+         * well keeps child diagnostics and optional backend code consistent. */
+        char dsf_buf[24];
+        const char *dsf_source = NULL;
+        static char dsf_env[24];
+
+        if (read_config_text(LOG_DIR "/device-scale-factor.txt",
+                    "data/device-scale-factor.txt",
+                    dsf_buf, sizeof(dsf_buf), &dsf_source)) {
+            char *end = NULL;
+            double parsed = strtod(dsf_buf, &end);
+            if (end != dsf_buf && *end == '\0' && parsed >= 0.5 && parsed <= 4.0) {
+                g_device_scale_factor = (float)parsed;
+            }
+        }
+        snprintf(dsf_env, sizeof(dsf_env), "%.2f", (double)g_device_scale_factor);
+        setenv("WPE_DEVICE_SCALE_FACTOR", dsf_env, 1);
+        app_log("GATE9_DEVICE_SCALE factor=%.2f source=%s",
+                (double)g_device_scale_factor,
+                dsf_source ? dsf_source : "default");
+    }
+    {
+        /* Berry serializes Nicosia painting on this dual-core device. Keep
+         * it runtime-tunable so the old and Berry-like profiles need no WPE
+         * rebuild. */
+        char thread_buf[16];
+        const char *thread_source = NULL;
+        static char thread_env[16];
+
+        if (read_config_text(LOG_DIR "/nicosia-painting-threads.txt",
+                    "data/nicosia-painting-threads.txt",
+                    thread_buf, sizeof(thread_buf), &thread_source)) {
+            char *end = NULL;
+            long parsed = strtol(thread_buf, &end, 10);
+            if (end != thread_buf && *end == '\0' && parsed >= 0 && parsed <= 8) {
+                g_nicosia_painting_threads = (int)parsed;
+            }
+        }
+        snprintf(thread_env, sizeof(thread_env), "%d", g_nicosia_painting_threads);
+        setenv("WEBKIT_NICOSIA_PAINTING_THREADS", thread_env, 1);
+        app_log("GATE9_NICOSIA_PAINTING_THREADS count=%d source=%s",
+                g_nicosia_painting_threads,
+                thread_source ? thread_source : "default");
     }
     {
         /* b64: upload drain budget for the child's tile-upload path. Every
@@ -2479,12 +2530,12 @@ static void browser_start_gate5(app_state_t *state)
     snprintf(state->browser_title, sizeof(state->browser_title), "Loading");
     browser_apply_profile(state, 0);
     browser_apply_mobile_user_agent();
-    /* b86: 125% backend downscale + 120% page zoom preserves the former
-     * apparent 1.5x size with a less blurry 576x512 internal surface. */
+    /* b87: Berry-style device scale provides density; do not multiply it by
+     * the old page zoom. */
     if (g_webkit_view && g_webkit_web_view_set_zoom_level_fn) {
         char zoom_buf[16];
         const char *zoom_source = NULL;
-        int zoom_pct = 120;
+        int zoom_pct = 100;
         if (read_config_text(LOG_DIR "/zoom-level.txt", "data/zoom-level.txt",
                     zoom_buf, sizeof(zoom_buf), &zoom_source)) {
             char *zend = NULL;
@@ -4230,6 +4281,8 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     WPEViewBackendCreateWithBackendInterfaceFn wpe_view_backend_create_with_backend_interface_fn = NULL;
     WPEViewBackendDestroyFn wpe_view_backend_destroy_fn = NULL;
     WPEViewBackendDispatchSetSizeFn wpe_view_backend_dispatch_set_size_fn = NULL;
+    WPEViewBackendDispatchSetDeviceScaleFactorFn
+        wpe_view_backend_dispatch_set_device_scale_factor_fn = NULL;
     WPEViewBackendAddActivityStateFn wpe_view_backend_add_activity_state_fn = NULL;
     WPEViewBackendDispatchPointerEventFn wpe_view_backend_dispatch_pointer_event_fn = NULL;
     WPEViewBackendDispatchAxisEventFn wpe_view_backend_dispatch_axis_event_fn = NULL;
@@ -4286,6 +4339,9 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     LOAD_LOCAL_WPE_SYMBOL(wpe_view_backend_dispatch_set_size_fn,
             WPEViewBackendDispatchSetSizeFn,
             "wpe_view_backend_dispatch_set_size");
+    LOAD_LOCAL_WPE_SYMBOL(wpe_view_backend_dispatch_set_device_scale_factor_fn,
+            WPEViewBackendDispatchSetDeviceScaleFactorFn,
+            "wpe_view_backend_dispatch_set_device_scale_factor");
     LOAD_LOCAL_WPE_SYMBOL(wpe_view_backend_add_activity_state_fn,
             WPEViewBackendAddActivityStateFn,
             "wpe_view_backend_add_activity_state");
@@ -4343,6 +4399,8 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
 #undef LOAD_LOCAL_WPE_SYMBOL
 
     g_wpe_view_backend_dispatch_set_size_fn = wpe_view_backend_dispatch_set_size_fn;
+    g_wpe_view_backend_dispatch_set_device_scale_factor_fn =
+        wpe_view_backend_dispatch_set_device_scale_factor_fn;
     g_wpe_view_backend_dispatch_pointer_event_fn = wpe_view_backend_dispatch_pointer_event_fn;
     g_wpe_view_backend_dispatch_axis_event_fn = wpe_view_backend_dispatch_axis_event_fn;
     g_wpe_view_backend_dispatch_touch_event_fn = wpe_view_backend_dispatch_touch_event_fn;
@@ -4506,9 +4564,15 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     }
     app_log("wpe html view backend=%p", g_wpe_view_backend);
 
+    wpe_view_backend_dispatch_set_device_scale_factor_fn(g_wpe_view_backend,
+            g_device_scale_factor);
     wpe_view_backend_dispatch_set_size_fn(g_wpe_view_backend,
             (uint32_t)state->browser_view_width,
             (uint32_t)state->browser_view_height);
+    app_log("GATE9_DEVICE_SCALE_APPLIED factor=%.2f size=%dx%d",
+            (double)g_device_scale_factor,
+            state->browser_view_width,
+            state->browser_view_height);
     wpe_view_backend_add_activity_state_fn(g_wpe_view_backend, activity_state);
     app_log("wpe html activity set flags=%u", activity_state);
 
