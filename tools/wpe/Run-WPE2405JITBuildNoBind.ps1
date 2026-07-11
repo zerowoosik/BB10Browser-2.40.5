@@ -3,7 +3,7 @@ param(
     [string]$Image = 'bb10browser-jsc-host:22.04-glib-tools',
     [string]$WorkspaceVolume = 'bb10browser-workspace',
     [string]$ToolchainVolume = 'bb10-gcc9-work',
-    [int]$Jobs = 4,
+    [int]$Jobs = 8,
     [string]$ContainerName = 'bb10browser-wpe-2405-jit-build',
     [string]$LogRel = '.bb10-build\logs'
 )

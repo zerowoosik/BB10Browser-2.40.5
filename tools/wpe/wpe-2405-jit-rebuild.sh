@@ -12,7 +12,7 @@ build_dir="${WPE_BUILD_DIR:-/workspace/.bb10-build/wpe-gcc9/configure-wpe-2.40.5
 icu_prefix="${WPE_ICU_PREFIX:-/workspace/.bb10-build/icu/qnx-arm-icu-66_1}"
 deps_prefix="${WPE_DEPS_PREFIX:-/workspace/.bb10-build/wpe-deps/qnx-arm}"
 bundle_root="${WPE_BUNDLE_ROOT:-/workspace/.bb10-build/wpe-runtime/qnx-arm-wpe-smoke}"
-jobs="${WPE_JOBS:-4}"
+jobs="${WPE_JOBS:-8}"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 project_root="$(cd "${script_dir}/../.." && pwd)"
 
@@ -53,6 +53,7 @@ apply_patch_script wpe-webkit-qnx-offlineasm-globaladdr-patch.sh
 apply_patch_script wpe-webkit-qnx-inlineasm-elf-patch.sh
 apply_patch_script wpe-webkit-qnx-childlog-shmem-patch.sh
 apply_patch_script wpe-webkit-qnx-upload-band-knob-patch.sh
+apply_patch_script wpe-webkit-qnx-runtime-tuning-patch.sh
 
 # CMake regeneration intentionally happens after source patching. It enables
 # baseline and DFG code, disables the C-loop, and regenerates build.ninja.
@@ -111,6 +112,12 @@ grep -q 'BB10BROWSER_QNX_INLINEASM_ELF_V1' \
     "${webkit_source}/Source/WTF/wtf/InlineASM.h"
 grep -q 'BB10BROWSER_UPLOAD_BAND_KNOB_V1' \
     "${webkit_source}/Source/WebCore/platform/graphics/texmap/BitmapTextureGL.cpp"
+grep -q 'BB10BROWSER_SOUP_RUNTIME_TUNING_V1' \
+    "${webkit_source}/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp"
+grep -q 'BB10BROWSER_MEMORY_RESOURCE_CACHE_V1' \
+    "${webkit_source}/Source/WebKit/WebProcess/WebProcess.cpp"
+grep -q 'BB10BROWSER_IPC_TRACE_GATE_V1' \
+    "${webkit_source}/Source/WebKit/Platform/IPC/unix/ConnectionUnix.cpp"
 
 echo "Building WPE 2.40.5 JIT with -j${jobs}"
 cd "${build_dir}"
@@ -131,6 +138,9 @@ grep -q '^ENABLE_JIT:BOOL=ON$' "${build_dir}/CMakeCache.txt"
 grep -q '^ENABLE_DFG_JIT:BOOL=ON$' "${build_dir}/CMakeCache.txt"
 grep -q '^ENABLE_C_LOOP:BOOL=OFF$' "${build_dir}/CMakeCache.txt"
 grep -aFq 'BB10_WPE_UPLOAD_BAND_KB' "${lib}"
+grep -aFq 'BB10_WPE_MAX_CONNECTIONS_PER_HOST' "${lib}"
+grep -aFq 'BB10_WPE_MEMORY_RESOURCE_CACHE_MB' "${lib}"
+grep -aFq 'BB10_WPE_NETWORK_TRACE' "${lib}"
 
 jit_strings="$(grep -aoE 'ARMv7Assembler|ExecutableAllocator|JITCode' "${lib}" | wc -l || true)"
 cloop_strings="$(grep -ao 'cloop' "${lib}" | wc -l || true)"
@@ -141,6 +151,7 @@ fi
 
 echo "JIT_BINARY_VERIFY jit_strings=${jit_strings} cloop_strings=${cloop_strings}"
 echo "UPLOAD_BAND_BINARY_VERIFY env=BB10_WPE_UPLOAD_BAND_KB"
+echo "RUNTIME_TUNING_BINARY_VERIFY connections=present memory_cache=present network_trace=present ipc_trace=present"
 echo "CACHEFLUSH_SOURCE_VERIFY qnx_msync=present"
 echo "WEBKIT_LIBRARY size=$(stat -c %s "${lib}") sha256=$(sha256sum "${lib}" | awk '{print $1}')"
 
@@ -155,5 +166,7 @@ WPE_BUNDLE_ROOT="${bundle_root}" \
 bundle_lib="${bundle_root}/lib/libWPEWebKit-1.0.so.3"
 [[ -f "${bundle_lib}" ]] || { echo "bundled WebKit library missing" >&2; exit 40; }
 grep -aFq 'BB10_WPE_UPLOAD_BAND_KB' "${bundle_lib}"
+grep -aFq 'BB10_WPE_MAX_CONNECTIONS_PER_HOST' "${bundle_lib}"
+grep -aFq 'BB10_WPE_MEMORY_RESOURCE_CACHE_MB' "${bundle_lib}"
 echo "BUNDLE_LIBRARY size=$(stat -c %s "${bundle_lib}") sha256=$(sha256sum "${bundle_lib}" | awk '{print $1}')"
 echo "WPE_2405_JIT_BUILD_OK"

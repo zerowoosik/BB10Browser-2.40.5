@@ -23,6 +23,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <locale.h>
+#include <math.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdarg.h>
@@ -41,7 +42,7 @@
 #include "hangul.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b97"
+#define APP_VERSION "b98"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -404,6 +405,15 @@ typedef struct {
     long long browser_touch_start_ms;
     int browser_touch_start_x;
     int browser_touch_start_y;
+    bool browser_touch_slot_down[2];
+    int browser_touch_slot_id[2];
+    int browser_touch_slot_x[2];
+    int browser_touch_slot_y[2];
+    bool browser_pinch_active;
+    bool browser_pinch_block_until_release;
+    double browser_pinch_start_distance;
+    int browser_pinch_start_zoom_pct;
+    long long browser_pinch_last_apply_ms;
     bool browser_page_suspended;
     bool browser_engine_parked;
     bool browser_editor_active;
@@ -1343,6 +1353,9 @@ static char g_browser_language_env[64] = "ko_KR:ko:en_US:en";
 /* b93: document-start touch feedback is on by default and can be disabled for
  * compatibility tests with touch-highlight.txt=off. */
 static bool g_touch_highlight_enabled = true;
+/* b98: app-side pinch zoom changes WebKit page zoom without lowering the
+ * native 720x640 render surface. pinch-zoom.txt=off is the rollback. */
+static bool g_pinch_zoom_enabled = true;
 /* b82: keep the persistent website data manager (cookies/localStorage), but
  * default the remote-resource cache to DOCUMENT_VIEWER. This prevents the
  * ~55MB WebKitCache population from overlapping WPE code paging and Screen
@@ -2169,6 +2182,77 @@ static void configure_wpe_child_environment(void)
             unsetenv("BB10_WPE_CHILD_LOG_DIR");
         app_log("GATE8_CHILD_LOG_DIR dir=%s source=%s", g_child_log_dir,
                 cl_source ? cl_source : "default");
+    }
+    {
+        /* b98: WebKit/libsoup runtime tuning. The defaults preserve upstream
+         * WPE 2.40.5 behavior; after this one WPE rebuild the values can be
+         * A/B tested from shared storage without another relink. */
+        char per_host_buf[16];
+        char total_buf[16];
+        char memory_buf[16];
+        char trace_buf[16];
+        char ipc_trace_buf[16];
+        const char *per_host_source = NULL;
+        const char *total_source = NULL;
+        const char *memory_source = NULL;
+        const char *trace_source = NULL;
+        const char *ipc_trace_source = NULL;
+        static char per_host_env[16];
+        static char total_env[16];
+        static char memory_env[16];
+        long per_host = 6;
+        long total = 17;
+        long memory_mb = -1; /* no file: preserve WebKit's automatic RAM cache */
+        bool network_trace = false;
+        bool ipc_trace = false;
+
+        if (read_config_text(LOG_DIR "/max-connections-per-host.txt",
+                    "data/max-connections-per-host.txt",
+                    per_host_buf, sizeof(per_host_buf), &per_host_source)) {
+            char *end = NULL;
+            long parsed = strtol(per_host_buf, &end, 10);
+            if (end != per_host_buf && *end == '\0' && parsed >= 1 && parsed <= 32)
+                per_host = parsed;
+        }
+        if (read_config_text(LOG_DIR "/max-connections-total.txt",
+                    "data/max-connections-total.txt",
+                    total_buf, sizeof(total_buf), &total_source)) {
+            char *end = NULL;
+            long parsed = strtol(total_buf, &end, 10);
+            if (end != total_buf && *end == '\0' && parsed >= 8 && parsed <= 128)
+                total = parsed;
+        }
+        if (read_config_text(LOG_DIR "/memory-resource-cache-mb.txt",
+                    "data/memory-resource-cache-mb.txt",
+                    memory_buf, sizeof(memory_buf), &memory_source)) {
+            char *end = NULL;
+            long parsed = strtol(memory_buf, &end, 10);
+            if (end != memory_buf && *end == '\0' && parsed >= 0 && parsed <= 128)
+                memory_mb = parsed;
+        }
+        if (read_config_text(LOG_DIR "/network-trace.txt", "data/network-trace.txt",
+                    trace_buf, sizeof(trace_buf), &trace_source))
+            network_trace = browser_text_is_true(trace_buf);
+        if (read_config_text(LOG_DIR "/webkit-ipc-trace.txt", "data/webkit-ipc-trace.txt",
+                    ipc_trace_buf, sizeof(ipc_trace_buf), &ipc_trace_source))
+            ipc_trace = browser_text_is_true(ipc_trace_buf);
+
+        snprintf(per_host_env, sizeof(per_host_env), "%ld", per_host);
+        snprintf(total_env, sizeof(total_env), "%ld", total);
+        snprintf(memory_env, sizeof(memory_env), "%ld", memory_mb);
+        setenv("BB10_WPE_MAX_CONNECTIONS_PER_HOST", per_host_env, 1);
+        setenv("BB10_WPE_MAX_CONNECTIONS_TOTAL", total_env, 1);
+        setenv("BB10_WPE_MEMORY_RESOURCE_CACHE_MB", memory_env, 1);
+        setenv("BB10_WPE_NETWORK_TRACE", network_trace ? "1" : "0", 1);
+        setenv("BB10_WPE_IPC_TRACE", ipc_trace ? "1" : "0", 1);
+        app_log("GATE5_NETWORK_TUNING per_host=%ld total=%ld memory_cache_mb=%ld memory_cache_mode=%s disk_cache=0 network_trace=%d ipc_trace=%d sources=%s,%s,%s,%s,%s",
+                per_host, total, memory_mb, memory_mb < 0 ? "auto" : "exact",
+                network_trace ? 1 : 0, ipc_trace ? 1 : 0,
+                per_host_source ? per_host_source : "default-6",
+                total_source ? total_source : "default-17",
+                memory_source ? memory_source : "default-auto",
+                trace_source ? trace_source : "default-off",
+                ipc_trace_source ? ipc_trace_source : "default-off");
     }
     {
         /* b76/b88: discard only queued tile updates that a newer update
@@ -3958,10 +4042,10 @@ static void browser_install_document_start_policy(void)
         "if(!add()){new MutationObserver(function(m,o){if(add())o.disconnect();}).observe(document,{childList:true,subtree:true});}})();";
     static const char *touch_feedback_script =
         "(function(){'use strict';if(window.__bb10TouchFeedback)return;"
-        "var active=null,timer=0;"
-        "function clear(delay){if(timer){clearTimeout(timer);timer=0;}"
-        "function now(){if(active){try{active.removeAttribute('data-bb10-touch-active');}catch(e){}active=null;}}"
-        "if(delay>0)timer=setTimeout(now,delay);else now();}"
+        "var active=null,timer=0,generation=0;"
+        "function remove(){if(active){try{active.removeAttribute('data-bb10-touch-active');}catch(e){}active=null;}}"
+        "function clear(delay){var token=++generation;if(timer){clearTimeout(timer);timer=0;}"
+        "if(delay>0)timer=setTimeout(function(){if(token===generation)remove();},delay);else remove();}"
         "function actionable(n){var s='a,button,input,select,textarea,label,summary,[role=button],[onclick]';"
         "while(n&&n!==document&&n!==document.documentElement){var m=n.matches||n.webkitMatchesSelector;"
         "if(m&&m.call(n,s))return n;n=n.parentElement;}return null;}"
@@ -3973,26 +4057,33 @@ static void browser_install_document_start_policy(void)
         "return best&&aa>4096&&aa>ba*3?best:action;}"
         "function show(raw){clear(0);var action=actionable(raw);if(!action)return false;"
         "var n=compact(raw,action);try{n.setAttribute('data-bb10-touch-active','1');active=n;return true;}catch(e){return false;}}"
+        "function holdForPaint(){var token=++generation;function arm(){if(token!==generation)return;"
+        "if(timer)clearTimeout(timer);timer=setTimeout(function(){if(token===generation)remove();},450);}"
+        "if(window.requestAnimationFrame)requestAnimationFrame(function(){requestAnimationFrame(arm);});else setTimeout(arm,66);}"
         "window.__bb10TouchFeedback={clear:clear};"
         "function css(){if(document.getElementById('__bb10_touch_feedback'))return;"
         "var s=document.createElement('style');s.id='__bb10_touch_feedback';"
         "s.textContent=\"[data-bb10-touch-active='1']{outline:1px solid rgba(24,160,251,.95)!important;outline-offset:1px!important;box-shadow:none!important;background-color:rgba(24,160,251,.10)!important;}\";"
         "(document.head||document.documentElement).appendChild(s);}css();"
-        "document.addEventListener('click',function(e){if(show(e.target))clear(160);},true);"
+        "document.addEventListener('click',function(e){if(show(e.target))holdForPaint();},true);"
         "document.addEventListener('dragstart',function(){clear(0);},true);})();";
     char language_script[1200];
     char policy_buf[24];
     char preconnect_buf[24];
     char hangul_buf[24];
     char touch_buf[24];
+    char pinch_buf[24];
     const char *policy_source = NULL;
     const char *preconnect_source = NULL;
     const char *hangul_source = NULL;
     const char *touch_source = NULL;
+    const char *pinch_source = NULL;
     bool policy_enabled = true;
     bool preconnect_naver = false;
     char *input_bridge_script = NULL;
     size_t input_bridge_length = 0;
+    char input_bridge_path[768];
+    const char *input_bridge_path_used = INPUT_BRIDGE_SCRIPT_FILE;
     void *manager;
     void *content;
 
@@ -4015,6 +4106,11 @@ static void browser_install_document_start_policy(void)
                 touch_buf, sizeof(touch_buf), &touch_source)) {
         g_touch_highlight_enabled = strcasecmp(touch_buf, "off") != 0 &&
             touch_buf[0] != '0';
+    }
+    if (read_config_text(LOG_DIR "/pinch-zoom.txt", "data/pinch-zoom.txt",
+                pinch_buf, sizeof(pinch_buf), &pinch_source)) {
+        g_pinch_zoom_enabled = strcasecmp(pinch_buf, "off") != 0 &&
+            pinch_buf[0] != '0';
     }
     app_log("GATE9_HANGUL_INPUT enabled=%d mode=A toggle=Shift+Space source=%s",
             g_hangul_input_feature_enabled ? 1 : 0,
@@ -4052,6 +4148,16 @@ static void browser_install_document_start_policy(void)
 
     input_bridge_script = read_text_file_allocated(INPUT_BRIDGE_SCRIPT_FILE,
             INPUT_BRIDGE_SCRIPT_MAX_BYTES, &input_bridge_length);
+    if (!input_bridge_script) {
+        const char *package_name = current_package_name();
+        if (package_name && package_name[0]) {
+            snprintf(input_bridge_path, sizeof(input_bridge_path),
+                    "/apps/%s/native/%s", package_name, INPUT_BRIDGE_SCRIPT_FILE);
+            input_bridge_script = read_text_file_allocated(input_bridge_path,
+                    INPUT_BRIDGE_SCRIPT_MAX_BYTES, &input_bridge_length);
+            input_bridge_path_used = input_bridge_path;
+        }
+    }
     if (input_bridge_script && g_webkit_user_script_new_fn &&
             g_webkit_user_script_unref_fn) {
         /* ALL_FRAMES=0 is essential: WebKit performs the injection inside
@@ -4064,10 +4170,10 @@ static void browser_install_document_start_policy(void)
         }
         app_log("GATE9_INPUT_BRIDGE installed=%d frames=all bytes=%u path=%s",
                 content ? 1 : 0, (unsigned int)input_bridge_length,
-                INPUT_BRIDGE_SCRIPT_FILE);
+                input_bridge_path_used);
     } else {
         app_log("GATE9_INPUT_BRIDGE installed=0 errno=%d path=%s",
-                errno, INPUT_BRIDGE_SCRIPT_FILE);
+                errno, input_bridge_path_used);
     }
     free(input_bridge_script);
 
@@ -4110,7 +4216,9 @@ static void browser_install_document_start_policy(void)
 
     if (g_touch_highlight_enabled && g_webkit_user_script_new_fn &&
             g_webkit_user_script_unref_fn) {
-        content = g_webkit_user_script_new_fn(touch_feedback_script, 1, 0, NULL, NULL);
+        /* ALL_FRAMES=0: iframe-hosted login/editor controls need the same
+         * visual click feedback as the top document. */
+        content = g_webkit_user_script_new_fn(touch_feedback_script, 0, 0, NULL, NULL);
         if (content) {
             g_webkit_user_content_manager_add_script_fn(manager, content);
             g_webkit_user_script_unref_fn(content);
@@ -4121,6 +4229,9 @@ static void browser_install_document_start_policy(void)
         app_log("GATE9_TOUCH_HIGHLIGHT enabled=0 source=%s",
                 touch_source ? touch_source : "config-off");
     }
+    app_log("GATE9_PINCH_ZOOM enabled=%d min_pct=50 max_pct=300 source=%s",
+            g_pinch_zoom_enabled ? 1 : 0,
+            pinch_source ? pinch_source : "default-on");
 }
 
 /* b85: product-page lightening policy. This deliberately runs in the page
@@ -7113,6 +7224,9 @@ static bool browser_screen_to_web_point(app_state_t *state, int screen_x, int sc
  * becomes a scroll drag. */
 #define BROWSER_TOUCH_TAP_SLOP_PX 20
 #define BROWSER_TOUCH_TAP_MAX_MS 350
+#define BROWSER_PINCH_ZOOM_MIN_PCT 50
+#define BROWSER_PINCH_ZOOM_MAX_PCT 300
+#define BROWSER_PINCH_ZOOM_APPLY_MS 33
 
 static int browser_scroll_direction(void)
 {
@@ -7174,6 +7288,162 @@ static void browser_touch_highlight_clear(int delay_ms)
             "window.__bb10TouchFeedback&&window.__bb10TouchFeedback.clear(%d)",
             delay_ms > 0 ? delay_ms : 0);
     g_webkit_web_view_run_javascript_fn(g_webkit_view, script, NULL, NULL, NULL);
+}
+
+static int browser_touch_slot_index(app_state_t *state, int touch_id)
+{
+    int i;
+    int effective_id = touch_id >= 0 ? touch_id : 0;
+
+    for (i = 0; i < 2; ++i) {
+        if (state->browser_touch_slot_down[i] &&
+                state->browser_touch_slot_id[i] == effective_id)
+            return i;
+    }
+    return -1;
+}
+
+static int browser_touch_slot_count(app_state_t *state)
+{
+    return (state->browser_touch_slot_down[0] ? 1 : 0) +
+        (state->browser_touch_slot_down[1] ? 1 : 0);
+}
+
+static int browser_touch_slot_claim(app_state_t *state, int touch_id, int x, int y)
+{
+    int i = browser_touch_slot_index(state, touch_id);
+    int effective_id = touch_id >= 0 ? touch_id : 0;
+
+    if (i < 0) {
+        for (i = 0; i < 2; ++i) {
+            if (!state->browser_touch_slot_down[i])
+                break;
+        }
+        if (i >= 2)
+            return -1;
+        state->browser_touch_slot_down[i] = true;
+        state->browser_touch_slot_id[i] = effective_id;
+    }
+    state->browser_touch_slot_x[i] = x;
+    state->browser_touch_slot_y[i] = y;
+    return i;
+}
+
+static void browser_touch_slot_release(app_state_t *state, int touch_id)
+{
+    int i = browser_touch_slot_index(state, touch_id);
+    if (i >= 0)
+        state->browser_touch_slot_down[i] = false;
+}
+
+static double browser_pinch_distance(app_state_t *state)
+{
+    double dx;
+    double dy;
+
+    if (!state->browser_touch_slot_down[0] || !state->browser_touch_slot_down[1])
+        return 0.0;
+    dx = (double)(state->browser_touch_slot_x[0] - state->browser_touch_slot_x[1]);
+    dy = (double)(state->browser_touch_slot_y[0] - state->browser_touch_slot_y[1]);
+    return sqrt(dx * dx + dy * dy);
+}
+
+static bool browser_handle_pinch(app_state_t *state, int screen_event_type,
+        int screen_x, int screen_y, int touch_id)
+{
+    int slot;
+
+    if (!state || !g_pinch_zoom_enabled || !g_webkit_view ||
+            !g_webkit_web_view_set_zoom_level_fn)
+        return false;
+
+    if (screen_event_type == SCREEN_EVENT_MTOUCH_TOUCH) {
+        int ignored_x;
+        int ignored_y;
+        if (!browser_screen_to_web_point(state, screen_x, screen_y,
+                    &ignored_x, &ignored_y))
+            return false;
+        slot = browser_touch_slot_claim(state, touch_id, screen_x, screen_y);
+        if (slot < 0)
+            return state->browser_pinch_active;
+        if (browser_touch_slot_count(state) == 2 && !state->browser_pinch_active) {
+            double distance = browser_pinch_distance(state);
+            if (distance >= 20.0) {
+                state->browser_pinch_active = true;
+                state->browser_pinch_block_until_release = true;
+                state->browser_pinch_start_distance = distance;
+                state->browser_pinch_start_zoom_pct = g_browser_zoom_pct;
+                state->browser_pinch_last_apply_ms = 0;
+                state->browser_touch_active = false;
+                state->browser_touch_moved = true;
+                browser_touch_highlight_clear(0);
+                app_log("GATE9_PINCH_START distance=%.1f zoom_pct=%d ids=%d,%d",
+                        distance, g_browser_zoom_pct,
+                        state->browser_touch_slot_id[0], state->browser_touch_slot_id[1]);
+                return true;
+            }
+        }
+        return state->browser_pinch_active;
+    }
+
+    slot = browser_touch_slot_index(state, touch_id);
+    if (slot >= 0) {
+        state->browser_touch_slot_x[slot] = screen_x;
+        state->browser_touch_slot_y[slot] = screen_y;
+    }
+
+    if (state->browser_pinch_active) {
+        if (screen_event_type == SCREEN_EVENT_MTOUCH_MOVE &&
+                browser_touch_slot_count(state) == 2) {
+            double distance = browser_pinch_distance(state);
+            long long now = now_ms();
+            int zoom_pct;
+
+            if (distance > 0.0 && state->browser_pinch_start_distance > 0.0 &&
+                    (state->browser_pinch_last_apply_ms <= 0 ||
+                     now - state->browser_pinch_last_apply_ms >= BROWSER_PINCH_ZOOM_APPLY_MS)) {
+                zoom_pct = (int)((double)state->browser_pinch_start_zoom_pct *
+                        distance / state->browser_pinch_start_distance + 0.5);
+                zoom_pct = clamp_int(zoom_pct, BROWSER_PINCH_ZOOM_MIN_PCT,
+                        BROWSER_PINCH_ZOOM_MAX_PCT);
+                if (zoom_pct != g_browser_zoom_pct) {
+                    g_webkit_web_view_set_zoom_level_fn(g_webkit_view,
+                            (double)zoom_pct / 100.0);
+                    g_browser_zoom_pct = zoom_pct;
+                }
+                state->browser_pinch_last_apply_ms = now;
+                state->browser_last_touch_ms = now;
+                state->browser_governor_interaction_grace_until_ms =
+                    now + BROWSER_GOV_INTERACTION_GRACE_MS;
+            }
+            return true;
+        }
+        if (screen_event_type == SCREEN_EVENT_MTOUCH_RELEASE) {
+            browser_touch_slot_release(state, touch_id);
+            state->browser_pinch_active = false;
+            state->browser_touch_active = false;
+            state->browser_touch_moved = false;
+            if (browser_touch_slot_count(state) == 0)
+                state->browser_pinch_block_until_release = false;
+            app_log("GATE9_PINCH_END zoom_pct=%d remaining=%d",
+                    g_browser_zoom_pct, browser_touch_slot_count(state));
+            return true;
+        }
+        return true;
+    }
+
+    if (state->browser_pinch_block_until_release) {
+        if (screen_event_type == SCREEN_EVENT_MTOUCH_RELEASE) {
+            browser_touch_slot_release(state, touch_id);
+            if (browser_touch_slot_count(state) == 0)
+                state->browser_pinch_block_until_release = false;
+        }
+        return true;
+    }
+
+    if (screen_event_type == SCREEN_EVENT_MTOUCH_RELEASE)
+        browser_touch_slot_release(state, touch_id);
+    return false;
 }
 
 static void browser_dispatch_click(int web_x, int web_y, uint32_t event_time)
@@ -7249,6 +7519,9 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
         return false;
     }
 
+    if (browser_handle_pinch(state, screen_event_type, screen_x, screen_y, touch_id))
+        return true;
+
     if (screen_event_type == SCREEN_EVENT_MTOUCH_TOUCH) {
         if (!browser_screen_to_web_point(state, screen_x, screen_y, &web_x, &web_y)) {
             state->browser_touch_active = false;
@@ -7319,7 +7592,6 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
                 now_ms() - state->browser_touch_start_ms <= BROWSER_TOUCH_TAP_MAX_MS) {
             browser_dispatch_click(state->browser_touch_start_x,
                     state->browser_touch_start_y, event_time);
-            browser_touch_highlight_clear(180);
             app_log("GATE9_TOUCH_TAP_CLICK web=%d,%d", state->browser_touch_start_x,
                     state->browser_touch_start_y);
         } else if (!state->browser_touch_moved) {
