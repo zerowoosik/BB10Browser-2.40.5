@@ -71,7 +71,11 @@ if ($buildExit -ne 0) {
 # Export the volume-built runtime to the Windows project staging directory
 # without bind-mounting the project into the build container.
 $exportContainer = "$ContainerName-export"
-& $docker --context $context rm -f $exportContainer 2>$null | Out-Null
+$existingExport = & $docker --context $context ps -a `
+    --filter "name=^/$exportContainer$" --format '{{.Names}}'
+if (-not [string]::IsNullOrWhiteSpace(($existingExport | Out-String))) {
+    & $docker --context $context rm -f $exportContainer | Out-Null
+}
 & $docker --context $context create `
     --name $exportContainer `
     -v "${WorkspaceVolume}:/workspace" `
