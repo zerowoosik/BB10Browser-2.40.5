@@ -1,4 +1,4 @@
-# BB10Browser — 최신 인계 문서 (b98, 2026-07-12)
+# BB10Browser — 최신 인계 문서 (b99, 2026-07-12)
 
 이 문서는 BB10Browser의 유일한 canonical 인계서다. b81 기반의 과거 handoff와
 완료된 JSC/WPE/WebKit 중간 gate 문서는 현재 코드·빌드 스크립트에 반영된 뒤
@@ -15,24 +15,25 @@
 | 항목 | 현재 값 |
 |---|---|
 | 저장소 | `/Users/zerowoo6/blackberry/dev/BB10Browser` |
-| 앱 실행 코드 기준 | `d2349a2` (b98 packaged input bridge 경로 수정) |
-| WPE runtime 기준 | `6ce7285` (연결·메모리 캐시·네트워크 계측 노브) |
+| 앱 실행 코드 기준 | `6c45e12` (b99 quiet WPE runtime, buildId 99) |
+| WPE runtime 기준 | `6c45e12` (normal trace 기본 OFF, failure log 유지) |
 | 설치 확인 기기 | Q20 `BLACKBERRY-2DEB` |
 | 설치 버전 | `1.0.0.98`, `progress::100`, `result::success` |
 | b98 BAR SHA-256 | `d52492b8d28f009b05de7fb8734d690072ceb901d42212d8fb1910b6da25eaa5` |
 | 설치 WebKit DSO | 36,798,244 bytes, SHA-256 `c744225c40f4b222344b52a93950817878ca8c3702cb0395f42e5e2c43749186` |
+| 대기 중인 b99 BAR | 43,196,757 bytes, SHA-256 `242c384b2392576db125a0b2244991532f7f96fa4b9a5e44f2326970609c8d3d` |
+| b99 WebKit DSO | 36,798,020 bytes, SHA-256 `924781d6ec5be161f289498369f9acf7fe87b8dcf5702aef9663e99f22012765` |
 | 엔진 | WPE WebKit 2.40.5, real baseline+DFG JIT 포함 |
 | 물리 패널 | 720x720 |
 | WebKit 표시 영역 | 720x640 (상단 네이티브 툴바 80px 제외) |
 | 최신 관측 BootTime | `Jul 11 20:06:33 KST 2026` |
-| 최신 관측 시각 | `Jul 12 04:32 KST 2026` |
-| 최신 관측 상태 | b98 설치 완료, 앱 자동 실행 없음, 커널 리셋 없음 |
+| 최신 관측 시각 | `Jul 12 04:49 KST 2026` |
+| 최신 관측 상태 | b98 실행 중, b99 빌드 완료·설치 대기, 커널 리셋 없음 |
 
-현재 Q20에는 b98이 설치되어 있다. 아래의 b88~b95 성능 관측은 당시 실행의
-기록이며 최신 b98 성능 판정이 아니다. b98은 사용자가 직접 실행한 뒤 새 WPE
-노브와 pinch/click/input 회귀를 확인해야 한다. 기기의 `ua.txt`에는 아래 저사양
-UA A/B 값이 들어가 있다. 이는 **런타임 설정 실험**이며 BAR나 git 소스 변경이
-아니다.
+현재 Q20에는 b98이 설치되어 있고 b99는 BAR 빌드까지만 끝났다. 실행 중인 앱을
+AI가 종료하지 않는 원칙 때문에 사용자가 앱을 닫은 뒤 설치해야 한다. 기기의
+`ua.txt`에는 아래 저사양 UA A/B 값이 들어가 있다. 이는 **런타임 설정 실험**이며
+BAR나 git 소스 변경이 아니다.
 
 2026-07-11 저장소 정리에서 완료된 일회성 인계/체크포인트 문서와 미참조
 카메라 캡처를 제거했고, Mac의 ignored `.bb10-build` 캐시 약 849MB도 삭제했다.
@@ -383,6 +384,31 @@ ENABLE_C_LOOP=OFF
 - 첫 기기 A/B 값은 per-host 8, total 32, memory cache 32MB, 두 trace off다.
 - b98 설치: `1.0.0.98`, PPS `progress::100 result::success`; 설치 뒤 BootTime 변화와
   자동 앱 실행은 없었다.
+
+### b99 — 정상 경로 WPE/JSC 로그 정리
+
+- 확대하지 않은 b98 Q20 네이버 실행을 다시 측정했다. FCP 6.304초,
+  loadEvent 15.142초, resource span 14.962초, CPU/main-thread gap 8.852초(59%),
+  netBusy 6.110초였다. 확대가 없어도 느리다는 사용자 체감과 일치하며 남은
+  스켈레톤 병목은 여전히 네트워크보다 JS·레이아웃 공백이 크다. 단일 실행이므로
+  연결 8/32 또는 RAM cache 32MB의 성능 이점으로 판정하지 않는다.
+- b98의 `webkit-ipc-trace=off`는 `bb10IPCTrace` 하나만 막았고 UIProcess의
+  `WebPageProxy`, `WebKitWebContext`, `WebKitWebView`, `WPEView`,
+  `WebProcessPool`, `WebsiteDataManager`, `AuxiliaryProcessProxy`,
+  `ProcessLauncher`, `ProcessLauncherGLib` 9개 함수가 shared `debug.log`를 직접
+  열고 있었다. b99는 9개를 모두 기본 OFF·stderr-only 진단 게이트로 바꿨다.
+- WebProcess/NetworkProcess의 정상 주기 출력도 기본 OFF다: wrapper 전체 환경/JSC
+  상태, memoryFootprint, 정상 texGL allocation, upload-drain, texture budget,
+  tile-coalesce 통계, network/memory-cache 설정, backend frame/pacing 성공 trace.
+  실제 exec/rlimit/EGL/Screen/GL/texture-upload 실패는 계속 기록한다.
+- WPE 2.40.5와 BB10 Screen backend를 named volume만 사용해 `-j8`로 재빌드했다.
+  `WPE_QUIET_LOGGING_PATCH_OK direct_trace_gates=9 flash_paths=0`,
+  `JIT_BINARY_VERIFY jit_strings=91 cloop_strings=0`,
+  `CACHEFLUSH_SOURCE_VERIFY qnx_msync=present`, `WPE_2405_JIT_BUILD_OK`를 확인했다.
+  패키징된 DSO에서 shared `debug.log` 문자열은 없고
+  `BB10_WPE_DIAGNOSTIC_TRACE` 게이트는 존재한다.
+- b99 BAR는 빌드 완료했으나 아직 설치하지 않았다. 설치 전 반드시 app,
+  WPEWebProcess, WPENetworkProcess가 모두 종료됐는지 확인한다.
 
 ## 4. 현재 기기 설정값
 
