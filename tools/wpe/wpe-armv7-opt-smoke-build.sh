@@ -9,7 +9,7 @@ readelf="${toolchain_root}/bin/arm-blackberry-qnx8eabi-readelf"
 objdump="${toolchain_root}/bin/arm-blackberry-qnx8eabi-objdump"
 sysroot="${toolchain_root}/arm-blackberry-qnx8eabi"
 common=(--sysroot="${sysroot}" -Wall -Wextra -Werror -march=armv7-a -mfloat-abi=softfp)
-optimized=(-O2 -mtune=cortex-a9 -mfpu=neon -fomit-frame-pointer)
+optimized=(-O2 -mthumb -mtune=krait -mfpu=neon -fomit-frame-pointer)
 
 for path in "${compiler}" "${readelf}" "${objdump}" "${source_file}"; do
     [[ -e "${path}" ]] || { echo "missing ARMv7 smoke input: ${path}" >&2; exit 20; }
@@ -26,6 +26,7 @@ mkdir -p "${out_dir}"
 "${objdump}" -d "${out_dir}/armv7-opt-smoke-neon" > "${out_dir}/objdump-neon.txt"
 
 grep -q 'ARM' "${out_dir}/readelf-header.txt"
+grep -q 'Tag_THUMB_ISA_use: Thumb-2' "${out_dir}/readelf-attributes.txt"
 if ! grep -Eq '\bv(add|ld1|st1)\.' "${out_dir}/objdump-neon.txt"; then
     echo "FATAL: optimized smoke binary contains no expected NEON instructions" >&2
     exit 30
