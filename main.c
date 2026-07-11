@@ -42,7 +42,7 @@
 #include "hangul.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b99"
+#define APP_VERSION "b100"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -76,7 +76,12 @@
 #define SANDBOX_DEBUG_LOG_FILE SANDBOX_LOG_DIR "/debug.log"
 #define INPUT_BRIDGE_SCRIPT_FILE "assets/input-bridge.js"
 #define INPUT_BRIDGE_SCRIPT_MAX_BYTES 32768
-#define BB10_INDICATOR_FONT "/usr/fonts/font_repository/monotype/malgun.ttf"
+#define CONTENT_FILTER_RULES_FILE "assets/content-blocker.json"
+#define CONTENT_FILTER_STORE_DIR "data/content-filters"
+#define CONTENT_FILTER_IDENTIFIER "bb10browser-general-v1"
+/* BB10 exposes the real font repository below /base. The old /usr path made
+ * the dedicated Hangul atlas fail and then rendered the DEL fallback glyph. */
+#define BB10_INDICATOR_FONT "/base/usr/fonts/font_repository/monotype/malgun.ttf"
 
 /* b78: where child (WebProcess/NetworkProcess) stdio logs live. Default RAM
  * (/dev/shmem) - flash-backed child logs kept feeding the devb-sdmmc
@@ -211,6 +216,21 @@ typedef void *(*WebKitUserScriptNewFn)(const char *source,
         const char *const *allow_list, const char *const *block_list);
 typedef void (*WebKitUserScriptUnrefFn)(void *script);
 typedef void (*WebKitUserContentManagerAddScriptFn)(void *manager, void *script);
+typedef void (*GAsyncReadyCallbackCompatFn)(void *source_object, void *result, void *user_data);
+typedef void *(*WebKitUserContentFilterStoreNewFn)(const char *storage_path);
+typedef void (*WebKitUserContentFilterStoreLoadFn)(void *store,
+        const char *identifier, void *cancellable,
+        GAsyncReadyCallbackCompatFn callback, void *user_data);
+typedef void *(*WebKitUserContentFilterStoreLoadFinishFn)(void *store,
+        void *result, GError **error);
+typedef void (*WebKitUserContentFilterStoreSaveFromFileFn)(void *store,
+        const char *identifier, void *file, void *cancellable,
+        GAsyncReadyCallbackCompatFn callback, void *user_data);
+typedef void *(*WebKitUserContentFilterStoreSaveFromFileFinishFn)(void *store,
+        void *result, GError **error);
+typedef void (*WebKitUserContentManagerAddFilterFn)(void *manager, void *filter);
+typedef void (*WebKitUserContentFilterUnrefFn)(void *filter);
+typedef void *(*GFileNewForPathFn)(const char *path);
 typedef void (*WebKitSettingsSetUserAgentFn)(void *settings, const char *user_agent);
 typedef void (*WebKitSettingsSetBoolFn)(void *settings, int enabled);
 typedef void (*WebKitWebContextSetCacheModelFn)(void *context, int cache_model);
@@ -226,7 +246,6 @@ typedef void (*WebKitMemoryPressureSettingsSetMemoryLimitFn)(void *settings, uns
 typedef void (*WebKitMemoryPressureSettingsSetDoubleFn)(void *settings, double value);
 typedef unsigned long (*WebKitWebContextGetTypeFn)(void);
 typedef void *(*GObjectNewFn)(unsigned long object_type, const char *first_property_name, ...);
-typedef void (*GAsyncReadyCallbackCompatFn)(void *source_object, void *result, void *user_data);
 typedef void (*WebKitWebViewRunJavascriptFn)(void *view, const char *script, void *cancellable,
         GAsyncReadyCallbackCompatFn callback, void *user_data);
 typedef void *(*WebKitWebViewRunJavascriptFinishFn)(void *view, void *result, void **error);
@@ -546,6 +565,17 @@ static WebKitUserContentManagerAddStyleSheetFn
 static WebKitUserScriptNewFn g_webkit_user_script_new_fn;
 static WebKitUserScriptUnrefFn g_webkit_user_script_unref_fn;
 static WebKitUserContentManagerAddScriptFn g_webkit_user_content_manager_add_script_fn;
+static WebKitUserContentFilterStoreNewFn g_webkit_user_content_filter_store_new_fn;
+static WebKitUserContentFilterStoreLoadFn g_webkit_user_content_filter_store_load_fn;
+static WebKitUserContentFilterStoreLoadFinishFn
+    g_webkit_user_content_filter_store_load_finish_fn;
+static WebKitUserContentFilterStoreSaveFromFileFn
+    g_webkit_user_content_filter_store_save_from_file_fn;
+static WebKitUserContentFilterStoreSaveFromFileFinishFn
+    g_webkit_user_content_filter_store_save_from_file_finish_fn;
+static WebKitUserContentManagerAddFilterFn g_webkit_user_content_manager_add_filter_fn;
+static WebKitUserContentFilterUnrefFn g_webkit_user_content_filter_unref_fn;
+static GFileNewForPathFn g_file_new_for_path_fn;
 static WebKitSettingsSetUserAgentFn g_webkit_settings_set_user_agent_fn;
 static WebKitSettingsSetBoolFn g_webkit_settings_set_enable_javascript_fn;
 static WebKitSettingsSetBoolFn g_webkit_settings_set_javascript_can_open_windows_automatically_fn;
@@ -4018,11 +4048,184 @@ static void browser_log_loading_heartbeat(app_state_t *state)
 /* b91: install the fast-page policy before the document parser starts. The
  * older commit-time policy remains as a fallback for nodes inserted later.
  * These are WebKit user-content objects, so no WPE rebuild is required. */
+typedef struct {
+    bool done;
+    void *filter;
+    GError *error;
+} content_filter_async_result_t;
+
+static void content_filter_load_finished(void *source_object, void *result,
+        void *user_data)
+{
+    content_filter_async_result_t *async =
+        (content_filter_async_result_t *)user_data;
+    if (!async || !g_webkit_user_content_filter_store_load_finish_fn) {
+        return;
+    }
+    async->filter = g_webkit_user_content_filter_store_load_finish_fn(
+            source_object, result, &async->error);
+    async->done = true;
+}
+
+static void content_filter_save_finished(void *source_object, void *result,
+        void *user_data)
+{
+    content_filter_async_result_t *async =
+        (content_filter_async_result_t *)user_data;
+    if (!async || !g_webkit_user_content_filter_store_save_from_file_finish_fn) {
+        return;
+    }
+    async->filter = g_webkit_user_content_filter_store_save_from_file_finish_fn(
+            source_object, result, &async->error);
+    async->done = true;
+}
+
+static bool wait_for_content_filter_result(content_filter_async_result_t *async,
+        int timeout_ms)
+{
+    long long started = now_ms();
+    if (!async || !g_main_context_iteration_fn) {
+        return false;
+    }
+    while (!async->done && now_ms() - started < timeout_ms) {
+        int iterations = 0;
+        while (iterations < 8 && g_main_context_iteration_fn(NULL, 0)) {
+            iterations++;
+        }
+        if (!async->done) {
+            usleep(1000);
+        }
+    }
+    return async->done;
+}
+
+/* b100: WebKit's native content blocker evaluates compiled rules in the
+ * network process before a request starts. This is deliberately a small,
+ * general cross-site filter rather than a Naver DOM hack. The compiled store
+ * is loaded on later starts; JSON compilation and its flash write occur only
+ * when the versioned identifier is absent. */
+static void browser_install_general_content_filter(void *manager)
+{
+    char enabled_buf[24];
+    char rules_path[768];
+    const char *enabled_source = NULL;
+    const char *rules_path_used = CONTENT_FILTER_RULES_FILE;
+    bool enabled = true;
+    void *store = NULL;
+    void *file = NULL;
+    void *filter = NULL;
+    static content_filter_async_result_t async;
+    long long started = now_ms();
+
+    if (read_config_text(LOG_DIR "/content-filter.txt",
+                "data/content-filter.txt", enabled_buf, sizeof(enabled_buf),
+                &enabled_source)) {
+        enabled = strcasecmp(enabled_buf, "off") != 0 && enabled_buf[0] != '0';
+    }
+    if (!enabled) {
+        app_log("GATE6_CONTENT_FILTER enabled=0 source=%s",
+                enabled_source ? enabled_source : "config-off");
+        return;
+    }
+    if (!manager || !g_webkit_user_content_filter_store_new_fn ||
+            !g_webkit_user_content_filter_store_load_fn ||
+            !g_webkit_user_content_filter_store_load_finish_fn ||
+            !g_webkit_user_content_filter_store_save_from_file_fn ||
+            !g_webkit_user_content_filter_store_save_from_file_finish_fn ||
+            !g_webkit_user_content_manager_add_filter_fn ||
+            !g_webkit_user_content_filter_unref_fn ||
+            !g_file_new_for_path_fn || !g_main_context_iteration_fn) {
+        app_log("GATE6_CONTENT_FILTER enabled=0 reason=api-unavailable new=%p load=%p save=%p add=%p file=%p loop=%p",
+                (void *)g_webkit_user_content_filter_store_new_fn,
+                (void *)g_webkit_user_content_filter_store_load_fn,
+                (void *)g_webkit_user_content_filter_store_save_from_file_fn,
+                (void *)g_webkit_user_content_manager_add_filter_fn,
+                (void *)g_file_new_for_path_fn,
+                (void *)g_main_context_iteration_fn);
+        return;
+    }
+
+    mkdir_if_needed("data");
+    mkdir_if_needed(CONTENT_FILTER_STORE_DIR);
+    store = g_webkit_user_content_filter_store_new_fn(CONTENT_FILTER_STORE_DIR);
+    if (!store) {
+        app_log("GATE6_CONTENT_FILTER enabled=0 reason=store-create-failed path=%s",
+                CONTENT_FILTER_STORE_DIR);
+        return;
+    }
+
+    memset(&async, 0, sizeof(async));
+    g_webkit_user_content_filter_store_load_fn(store, CONTENT_FILTER_IDENTIFIER,
+            NULL, content_filter_load_finished, &async);
+    if (wait_for_content_filter_result(&async, 2500) && async.filter) {
+        filter = async.filter;
+        app_log("GATE6_CONTENT_FILTER source=compiled-store id=%s load_ms=%lld",
+                CONTENT_FILTER_IDENTIFIER, now_ms() - started);
+    } else {
+        if (async.error) {
+            app_log("GATE6_CONTENT_FILTER store-miss id=%s message=%s",
+                    CONTENT_FILTER_IDENTIFIER,
+                    async.error->message ? async.error->message : "unknown");
+            g_error_free(async.error);
+            async.error = NULL;
+        }
+        if (!async.done) {
+            app_log("GATE6_CONTENT_FILTER enabled=0 reason=store-load-timeout ms=%lld",
+                    now_ms() - started);
+            g_object_unref(store);
+            return;
+        }
+
+        if (access(CONTENT_FILTER_RULES_FILE, R_OK) != 0) {
+            const char *package_name = package_name_from_home(getenv("HOME"));
+            if (package_name && package_name[0]) {
+                snprintf(rules_path, sizeof(rules_path), "/apps/%s/native/%s",
+                        package_name, CONTENT_FILTER_RULES_FILE);
+                rules_path_used = rules_path;
+            }
+        }
+        file = g_file_new_for_path_fn(rules_path_used);
+        if (!file) {
+            app_log("GATE6_CONTENT_FILTER enabled=0 reason=rules-file-object path=%s",
+                    rules_path_used);
+            g_object_unref(store);
+            return;
+        }
+        memset(&async, 0, sizeof(async));
+        started = now_ms();
+        g_webkit_user_content_filter_store_save_from_file_fn(store,
+                CONTENT_FILTER_IDENTIFIER, file, NULL,
+                content_filter_save_finished, &async);
+        if (wait_for_content_filter_result(&async, 8000) && async.filter) {
+            filter = async.filter;
+            app_log("GATE6_CONTENT_FILTER source=json-compiled id=%s compile_ms=%lld path=%s",
+                    CONTENT_FILTER_IDENTIFIER, now_ms() - started, rules_path_used);
+        } else {
+            app_log("GATE6_CONTENT_FILTER enabled=0 reason=compile-failed done=%d message=%s path=%s",
+                    async.done ? 1 : 0,
+                    (async.error && async.error->message) ? async.error->message : "timeout",
+                    rules_path_used);
+        }
+        if (async.error) {
+            g_error_free(async.error);
+            async.error = NULL;
+        }
+        g_object_unref(file);
+    }
+
+    if (filter) {
+        g_webkit_user_content_manager_add_filter_fn(manager, filter);
+        g_webkit_user_content_filter_unref_fn(filter);
+        app_log("GATE6_CONTENT_FILTER enabled=1 profile=general-third-party id=%s total_ms=%lld",
+                CONTENT_FILTER_IDENTIFIER, now_ms() - started);
+    }
+    g_object_unref(store);
+}
+
 static void browser_install_document_start_policy(void)
 {
     static const char *fast_style =
         "html,body,button,input,textarea,select,option{font-family:'Malgun Gothic',Arial,sans-serif!important;}"
-        "body *:not([class*='icon']):not([class*='ico']):not([class*='symbol']):not([class*='glyph']){font-family:'Malgun Gothic',Arial,sans-serif!important;}"
         "*,*::before,*::after{animation-duration:.001s!important;animation-delay:0s!important;animation-iteration-count:1!important;transition-duration:0s!important;transition-delay:0s!important;}";
     static const char *font_preload_script =
         "(function(){'use strict';"
@@ -4032,8 +4235,9 @@ static void browser_install_document_start_policy(void)
         "function drop(n){if(isFontPreload(n)&&n.parentNode)n.parentNode.removeChild(n);"
         "if(n&&n.querySelectorAll){var q=n.querySelectorAll(\"link[rel~='preload'][as='font'],link[rel~='preload'][href$='.woff'],link[rel~='preload'][href$='.woff2']\");"
         "for(var i=0;i<q.length;i++)if(q[i].parentNode)q[i].parentNode.removeChild(q[i]);}}"
-        "drop(document);new MutationObserver(function(ms){for(var i=0;i<ms.length;i++)for(var j=0;j<ms[i].addedNodes.length;j++)drop(ms[i].addedNodes[j]);})"
-        ".observe(document,{childList:true,subtree:true});})();";
+        "drop(document);var o=new MutationObserver(function(ms){for(var i=0;i<ms.length;i++)for(var j=0;j<ms[i].addedNodes.length;j++)drop(ms[i].addedNodes[j]);});"
+        "o.observe(document,{childList:true,subtree:true});function stop(){try{o.disconnect();}catch(e){}}"
+        "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){setTimeout(stop,500);});setTimeout(stop,3000);})();";
     static const char *naver_preconnect_script =
         "(function(){'use strict';if(window.__bb10_preconnect)return;window.__bb10_preconnect=1;"
         "var hs=['https://ssl.pstatic.net','https://mm.pstatic.net'];"
@@ -4129,6 +4333,8 @@ static void browser_install_document_start_policy(void)
         app_log("GATE6_DOCUMENT_START_POLICY unavailable manager=null");
         return;
     }
+
+    browser_install_general_content_filter(manager);
 
     snprintf(language_script, sizeof(language_script),
             "(function(){'use strict';var l='%s',ls=[l,l.split('-')[0],'en-US','en'];"
@@ -4234,11 +4440,10 @@ static void browser_install_document_start_policy(void)
             pinch_source ? pinch_source : "default-on");
 }
 
-/* b85: product-page lightening policy. This deliberately runs in the page
- * instead of enabling a disk-backed content blocker: use the BB10 system's
- * Malgun Gothic, remove font preloads and known ad frames, and keep disabled
- * media from burning paint/JS cycles. It is idempotent and is re-applied at
- * commit and load-finished because late DOM insertions are common. */
+/* b85/b100: product-page lightening fallback. Network ad/tracker blocking is
+ * now handled before dispatch by WebKit's compiled content filter. This small
+ * script keeps media quiescent and single-tab navigation intact without a
+ * permanent whole-DOM observer or site-specific selectors. */
 static void browser_apply_fast_page_policy(const char *reason)
 {
     static const char *script =
@@ -4252,8 +4457,6 @@ static void browser_apply_fast_page_policy(const char *reason)
         "for(var i=0;i<q.length;i++){if(q[i].parentNode)q[i].parentNode.removeChild(q[i]);}"
         "q=d.querySelectorAll('video,audio');"
         "for(i=0;i<q.length;i++){try{q[i].autoplay=false;q[i].preload='none';q[i].pause();}catch(x){}}"
-        "q=d.querySelectorAll(\"iframe[src*='doubleclick'],iframe[src*='googlesyndication'],iframe[src*='adservice'],iframe[src*='tveta']\");"
-        "for(i=0;i<q.length;i++){if(q[i].parentNode)q[i].parentNode.removeChild(q[i]);}"
         "if(!window.__bb10_single_tab_nav){window.__bb10_single_tab_nav=1;"
         "d.addEventListener('click',function(ev){var n=ev.target;"
         "while(n&&n!==d&&String(n.tagName).toLowerCase()!=='a')n=n.parentNode;"
@@ -4269,7 +4472,7 @@ static void browser_apply_fast_page_policy(const char *reason)
     }
 
     g_webkit_web_view_run_javascript_fn(g_webkit_view, script, NULL, NULL, NULL);
-    app_log("GATE6_FAST_PAGE_POLICY applied reason=%s font=MalgunGothic webfont_preload=remove media=defer ads=known single_tab=1",
+    app_log("GATE6_FAST_PAGE_POLICY applied reason=%s font=MalgunGothic webfont_preload=remove media=defer ads=network-filter single_tab=1",
             reason ? reason : "unknown");
 }
 
@@ -5630,6 +5833,27 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_user_content_manager_add_script_fn,
             WebKitUserContentManagerAddScriptFn,
             "webkit_user_content_manager_add_script");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_user_content_filter_store_new_fn,
+            WebKitUserContentFilterStoreNewFn,
+            "webkit_user_content_filter_store_new");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_user_content_filter_store_load_fn,
+            WebKitUserContentFilterStoreLoadFn,
+            "webkit_user_content_filter_store_load");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_user_content_filter_store_load_finish_fn,
+            WebKitUserContentFilterStoreLoadFinishFn,
+            "webkit_user_content_filter_store_load_finish");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_user_content_filter_store_save_from_file_fn,
+            WebKitUserContentFilterStoreSaveFromFileFn,
+            "webkit_user_content_filter_store_save_from_file");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_user_content_filter_store_save_from_file_finish_fn,
+            WebKitUserContentFilterStoreSaveFromFileFinishFn,
+            "webkit_user_content_filter_store_save_from_file_finish");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_user_content_manager_add_filter_fn,
+            WebKitUserContentManagerAddFilterFn,
+            "webkit_user_content_manager_add_filter");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_user_content_filter_unref_fn,
+            WebKitUserContentFilterUnrefFn,
+            "webkit_user_content_filter_unref");
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_settings_set_user_agent_fn,
             WebKitSettingsSetUserAgentFn,
             "webkit_settings_set_user_agent");
@@ -5722,6 +5946,15 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
             "webkit_console_message_get_level");
 
 #undef LOAD_OPTIONAL_WEBKIT_SYMBOL
+
+    if (resolve_jsc_symbol(RTLD_DEFAULT, "g_file_new_for_path",
+                (void **)&g_file_new_for_path_fn, error, sizeof(error))) {
+        app_log("gio optional symbol ok g_file_new_for_path=%p",
+                (void *)g_file_new_for_path_fn);
+    } else {
+        g_file_new_for_path_fn = NULL;
+        app_log("gio optional symbol missing %s", error);
+    }
 
     ensure_glib_iteration_symbol();
     g_wpe_renderer_host_create_client_fn = wpe_renderer_host_create_client_fn;

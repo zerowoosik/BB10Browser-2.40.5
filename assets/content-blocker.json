@@ -1,0 +1,37 @@
+[
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?(doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|googletagmanager\\.com|googletagservices\\.com|google-analytics\\.com|scorecardresearch\\.com|quantserve\\.com|criteo\\.com|criteo\\.net|taboola\\.com|outbrain\\.com|adnxs\\.com|adsrvr\\.org|rubiconproject\\.com|pubmatic\\.com|openx\\.net|casalemedia\\.com|amazon-adsystem\\.com|demdex\\.net|omtrdc\\.net|branch\\.io|app-measurement\\.com)([/:?]|$)",
+      "resource-type": ["script", "image", "style-sheet", "font", "media", "raw"]
+    },
+    "action": { "type": "block" }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?(adcr\\.naver\\.com|ad\\.naver\\.com|veta\\.naver\\.com|nclick\\.naver\\.com|ad\\.daum\\.net|dable\\.io|mobon\\.net|adpick\\.co\\.kr|tenping\\.kr|igaworks\\.com|wisetracker\\.co\\.kr|logger\\.co\\.kr|acecounter\\.com|widerplanet\\.com|adop\\.cc)([/:?]|$)",
+      "resource-type": ["script", "image", "style-sheet", "font", "media", "raw"]
+    },
+    "action": { "type": "block" }
+  },
+  {
+    "trigger": {
+      "url-filter": "[/._-](ads?|advert|analytics|tracking|telemetry|pixel|beacon|gfp|veta)([/._?&=-]|$)",
+      "load-type": ["third-party"],
+      "resource-type": ["script", "image", "raw"]
+    },
+    "action": { "type": "block" }
+  },
+  {
+    "trigger": { "url-filter": ".*" },
+    "action": {
+      "type": "css-display-none",
+      "selector": ".adsbygoogle,[data-ad-client],[id^='google_ads_'],[class~='ad-banner'],[class~='advertisement'],[aria-label='Advertisement']"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?(accounts\\.google\\.com|gstatic\\.com|recaptcha\\.net|nid\\.naver\\.com|kauth\\.kakao\\.com|auth0\\.com|okta\\.com|paypal\\.com|stripe\\.com)([/:?]|$)"
+    },
+    "action": { "type": "ignore-previous-rules" }
+  }
+]
