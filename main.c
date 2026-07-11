@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b88"
+#define APP_VERSION "b89"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -186,6 +186,7 @@ typedef void (*WebKitSettingsSetUserAgentFn)(void *settings, const char *user_ag
 typedef void (*WebKitSettingsSetBoolFn)(void *settings, int enabled);
 typedef void (*WebKitWebContextSetCacheModelFn)(void *context, int cache_model);
 typedef void (*WebKitWebContextClearCacheFn)(void *context);
+typedef void (*WebKitWebContextPrefetchDNSFn)(void *context, const char *hostname);
 typedef void (*WebKitWebViewTerminateWebProcessFn)(void *view);
 typedef void *(*WebKitMemoryPressureSettingsNewFn)(void);
 typedef void (*WebKitMemoryPressureSettingsSetMemoryLimitFn)(void *settings, unsigned int memory_limit_mb);
@@ -461,6 +462,7 @@ static void *g_webkit_context;
 static void *g_webkit_view;
 static GMainContextIterationFn g_main_context_iteration_fn;
 static WebKitWebContextClearCacheFn g_webkit_web_context_clear_cache_fn;
+static WebKitWebContextPrefetchDNSFn g_webkit_web_context_prefetch_dns_fn;
 static WPEViewBackendAddActivityStateFn g_wpe_view_backend_add_activity_state_fn;
 static WPEViewBackendAddActivityStateFn g_wpe_view_backend_remove_activity_state_fn;
 static WPEViewBackendDispatchSetSizeFn g_wpe_view_backend_dispatch_set_size_fn;
@@ -1193,8 +1195,54 @@ static int g_browser_zoom_pct = 100;
  * WEB_BROWSER policy without rebuilding; 2 selects PRIMARY_WEB_BROWSER. */
 static int g_browser_cache_model = 0;
 static const char *g_browser_cache_model_source = "default";
+static bool g_browser_dns_prefetch_done = false;
 static bool browser_text_is_true(const char *text);
 static void browser_force_repaint(const char *reason);
+
+static void browser_prefetch_configured_dns(void)
+{
+    static const char *const naver_hosts[] = {
+        "m.naver.com",
+        "www.naver.com",
+        "ssl.pstatic.net",
+        "mm.pstatic.net",
+        "apollo-cdn.pstatic.net",
+        "editor-static.pstatic.net",
+        "mblogthumb-phinf.pstatic.net"
+    };
+    char mode[24];
+    const char *source = NULL;
+    size_t i;
+
+    if (g_browser_dns_prefetch_done)
+        return;
+    g_browser_dns_prefetch_done = true;
+
+    if (!read_config_text(LOG_DIR "/dns-prefetch.txt", "data/dns-prefetch.txt",
+                mode, sizeof(mode), &source) ||
+            strcasecmp(mode, "off") == 0 || mode[0] == '0') {
+        app_log("GATE5_DNS_PREFETCH enabled=0 source=%s",
+                source ? source : "default-off");
+        return;
+    }
+    if (strcasecmp(mode, "naver") != 0 && !browser_text_is_true(mode)) {
+        app_log("GATE5_DNS_PREFETCH_INVALID raw=%s source=%s fallback=off",
+                mode, source ? source : "?");
+        return;
+    }
+    if (!g_webkit_context || !g_webkit_web_context_prefetch_dns_fn) {
+        app_log("GATE5_DNS_PREFETCH_UNAVAILABLE context=%p symbol=%p",
+                g_webkit_context,
+                (void *)g_webkit_web_context_prefetch_dns_fn);
+        return;
+    }
+
+    for (i = 0; i < sizeof(naver_hosts) / sizeof(naver_hosts[0]); ++i)
+        g_webkit_web_context_prefetch_dns_fn(g_webkit_context, naver_hosts[i]);
+    app_log("GATE5_DNS_PREFETCH enabled=1 profile=naver hosts=%u source=%s",
+            (unsigned)(sizeof(naver_hosts) / sizeof(naver_hosts[0])),
+            source ? source : "default");
+}
 
 static const char *browser_cache_model_name(int model)
 {
@@ -1408,6 +1456,89 @@ static void configure_wpe_child_environment(void)
          * segfaulted the app ~9.8s after launch (b65 was unlaunchable). */
         app_log("GATE8_JSC_JIT baseline=%d dfg=%d (jsc-jit.txt: off|on|dfg)",
                 jit_on ? 1 : 0, (jit_on && jit_dfg) ? 1 : 0);
+    }
+    {
+        /* Diagnostic only. Compile-time reporting is disabled by default
+         * because child stderr volume and formatting perturb load timing. */
+        char report_buf[24];
+        const char *report_source = NULL;
+        bool report_baseline = false;
+        bool report_dfg = false;
+
+        if (read_config_text(LOG_DIR "/jsc-compile-report.txt",
+                    "data/jsc-compile-report.txt",
+                    report_buf, sizeof(report_buf), &report_source)) {
+            if (strcasecmp(report_buf, "baseline") == 0) {
+                report_baseline = true;
+            } else if (strcasecmp(report_buf, "dfg") == 0) {
+                report_dfg = true;
+            } else if (strcasecmp(report_buf, "all") == 0 ||
+                    browser_text_is_true(report_buf)) {
+                report_baseline = true;
+                report_dfg = true;
+            }
+        }
+        setenv("JSC_reportBaselineCompileTimes",
+                report_baseline ? "true" : "false", 1);
+        setenv("JSC_reportDFGCompileTimes",
+                report_dfg ? "true" : "false", 1);
+        app_log("GATE8_JSC_COMPILE_REPORT baseline=%d dfg=%d source=%s",
+                report_baseline ? 1 : 0, report_dfg ? 1 : 0,
+                report_source ? report_source : "default-off");
+    }
+    {
+        /* 100 is upstream policy. 75 and 50 compile hot code sooner; keep
+         * this independent from the JIT tier switch for clean A/B tests. */
+        char scale_buf[16];
+        const char *scale_source = NULL;
+        static char scale_env[16];
+        long scale_percent = 100;
+
+        if (read_config_text(LOG_DIR "/jsc-jit-scale.txt",
+                    "data/jsc-jit-scale.txt",
+                    scale_buf, sizeof(scale_buf), &scale_source)) {
+            char *end = NULL;
+            long parsed = strtol(scale_buf, &end, 10);
+            if (end != scale_buf && *end == '\0' &&
+                    (parsed == 50 || parsed == 75 || parsed == 100))
+                scale_percent = parsed;
+            else
+                app_log("GATE8_JSC_JIT_SCALE_INVALID raw=%s fallback=100",
+                        scale_buf);
+        }
+        snprintf(scale_env, sizeof(scale_env), "%.2f",
+                (double)scale_percent / 100.0);
+        setenv("JSC_jitPolicyScale", scale_env, 1);
+        app_log("GATE8_JSC_JIT_SCALE percent=%ld env=%s source=%s",
+                scale_percent, scale_env,
+                scale_source ? scale_source : "default");
+    }
+    {
+        /* The QNX Nettle build cannot auto-detect ARM features through
+         * /proc/cpuinfo. The patched library accepts this explicit profile;
+         * legacy is the instant rollback. */
+        char nettle_buf[32];
+        const char *nettle_source = NULL;
+        bool armv7_neon = true;
+
+        if (read_config_text(LOG_DIR "/nettle-mode.txt", "data/nettle-mode.txt",
+                    nettle_buf, sizeof(nettle_buf), &nettle_source)) {
+            if (strcasecmp(nettle_buf, "legacy") == 0 || nettle_buf[0] == '0')
+                armv7_neon = false;
+            else if (strcasecmp(nettle_buf, "armv7-neon") != 0 &&
+                    !browser_text_is_true(nettle_buf))
+                app_log("GATE8_NETTLE_MODE_INVALID raw=%s fallback=armv7-neon",
+                        nettle_buf);
+        }
+        if (armv7_neon)
+            setenv("NETTLE_FAT_OVERRIDE", "arch:7,neon", 1);
+        else
+            unsetenv("NETTLE_FAT_OVERRIDE");
+        unsetenv("NETTLE_FAT_VERBOSE");
+        app_log("GATE8_NETTLE_MODE mode=%s override=%s source=%s",
+                armv7_neon ? "armv7-neon" : "legacy",
+                getenv("NETTLE_FAT_OVERRIDE") ? getenv("NETTLE_FAT_OVERRIDE") : "none",
+                nettle_source ? nettle_source : "default");
     }
     /* b70: JSC_forceRAMSize=128MB made the GC thrash through the whole
      * hydration (naver's hydrated heap wants more than a "128MB machine"
@@ -4506,6 +4637,9 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_context_clear_cache_fn,
             WebKitWebContextClearCacheFn,
             "webkit_web_context_clear_cache");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_context_prefetch_dns_fn,
+            WebKitWebContextPrefetchDNSFn,
+            "webkit_web_context_prefetch_dns");
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_terminate_web_process_fn,
             WebKitWebViewTerminateWebProcessFn,
             "webkit_web_view_terminate_web_process");
@@ -4691,6 +4825,7 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
         webkit_web_context_set_tls_errors_policy_fn(g_webkit_context, 0);
         app_log("wpe html tls errors policy set to ignore value=0");
     }
+    browser_prefetch_configured_dns();
 
     app_log("wpe html view create call backend=%p context=%p", g_webkit_view_backend, g_webkit_context);
     g_webkit_view = webkit_web_view_new_with_context_fn(g_webkit_view_backend, g_webkit_context);

@@ -7,6 +7,7 @@ SHELL := C:/Windows/System32/cmd.exe
 HOST_BIN := $(BBNDK)/host_10_3_1_12/win32/x86/usr/bin
 QCC := $(HOST_BIN)/qcc.exe
 PACKAGER := $(HOST_BIN)/blackberry-nativepackager.bat
+STRIP := $(HOST_BIN)/ntoarmv7-strip.exe
 
 DEBUG_OUT := arm/o.le-v7-g
 RELEASE_OUT := arm/o.le-v7
@@ -65,6 +66,8 @@ prepare-wpe-runtime:
 	@if exist "$(WPE_RUNTIME_LIB_SRC)\cacert.pem" copy /Y "$(WPE_RUNTIME_LIB_SRC)\cacert.pem" "$(RUNTIME_PACKAGE_LIB_DIR)\"
 	@if exist "$(WPE_RUNTIME_LIB_SRC)\gio" xcopy /E /I /Y "$(WPE_RUNTIME_LIB_SRC)\gio" "$(RUNTIME_PACKAGE_LIB_DIR)\gio\"
 	@copy /Y "$(WPE_BACKEND_LIB_SRC)\libWPEBackend-bb10.so" "$(RUNTIME_PACKAGE_LIB_DIR)\"
+	@if not exist "$(RUNTIME_PACKAGE_LIB_DIR)\libWPEWebKit-1.0.so.3" (echo Missing staged WebKit DSO for strip & exit /B 1)
+	$(STRIP) --strip-unneeded "$(RUNTIME_PACKAGE_LIB_DIR)\libWPEWebKit-1.0.so.3"
 	@if not exist "$(RUNTIME_PACKAGE_LIB_DIR)\wpe-webkit-1.0" mkdir "$(RUNTIME_PACKAGE_LIB_DIR)\wpe-webkit-1.0"
 	@echo BB10 WPE support directory marker > "$(RUNTIME_PACKAGE_LIB_DIR)\wpe-webkit-1.0\BB10_WPE_RUNTIME_DIR.txt"
 	@if exist "$(WPE_RUNTIME_LIB_SRC)\wpe-webkit-1.0" xcopy /E /I /Y "$(WPE_RUNTIME_LIB_SRC)\wpe-webkit-1.0" "$(RUNTIME_PACKAGE_LIB_DIR)\wpe-webkit-1.0\"
