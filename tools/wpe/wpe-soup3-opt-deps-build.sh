@@ -144,7 +144,7 @@ meson setup "${libsoup_build}" "${libsoup_src}" \
 # also builds example C executables; on QNX those pull ICU's C++ runtime
 # transitively through GIO and fail under the C linker despite the library
 # itself being complete.
-meson compile -C "${libsoup_build}" -j "${jobs}" libsoup-3.0
+ninja -C "${libsoup_build}" -j "${jobs}" libsoup/libsoup-3.0.so.0.7.0
 meson install -C "${libsoup_build}" --no-rebuild
 
 pkg-config --modversion libnghttp2
