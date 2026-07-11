@@ -11,6 +11,15 @@ cc="${toolchain_root}/bin/arm-blackberry-qnx8eabi-gcc"
 readelf="${toolchain_root}/bin/arm-blackberry-qnx8eabi-readelf"
 fat_setup="${source_dir}/fat-setup.h"
 
+export QNX_TARGET="${toolchain_root}/arm-blackberry-qnx8eabi"
+export QNX_HOST="${toolchain_root}/x86_64-linux"
+export QNX_CONFIGURATION="/work/tgxbb10-gcc9/bbndk"
+export QNX_PREBUILT="${QNX_HOST}/arm-blackberry-qnx8eabi"
+export QNX_PREBUILT_GCCLIB="${QNX_HOST}/arm-blackberry-qnx8eabi/lib64/gcc/arm-blackberry-qnx8eabi/9.3.0"
+export QNX_INC="${toolchain_root}/include"
+export LD_LIBRARY_PATH="${toolchain_root}/x86_64-linux/arm-blackberry-qnx8eabi/lib64:${LD_LIBRARY_PATH:-}"
+export PATH="${toolchain_root}/bin:${PATH}"
+
 for path in "${source_dir}/config.status" "${fat_setup}" "${cc}" \
         "/workspace/tools/wpe/wpe-runtime-bundle.sh" \
         "/workspace/tools/wpe/wpe-nettle-benchmark.c"; do
