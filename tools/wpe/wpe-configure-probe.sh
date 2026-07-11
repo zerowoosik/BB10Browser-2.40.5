@@ -10,6 +10,7 @@ icu_prefix="${WPE_ICU_PREFIX:-/workspace/.bb10-build/icu/qnx-arm-icu-66_1}"
 wpe_deps_prefix="${WPE_DEPS_PREFIX:-/workspace/.bb10-build/wpe-deps/qnx-arm}"
 extra_c_flags="${WPE_EXTRA_C_FLAGS:--Wno-ignored-attributes}"
 extra_cxx_flags="${WPE_EXTRA_CXX_FLAGS:--Wno-ignored-attributes}"
+use_soup2="${WPE_USE_SOUP2:-ON}"
 
 if [[ ! -d "${toolchain_root}" ]]; then
   echo "Missing GCC9 QNX toolchain root: ${toolchain_root}" >&2
@@ -157,7 +158,7 @@ common_cmake_args=(
   -DUSE_LCMS=OFF
   -DUSE_OPENJPEG=OFF
   -DUSE_WOFF2=OFF
-  -DUSE_SOUP2=ON
+  -DUSE_SOUP2="${use_soup2}"
   -DUSE_LIBHYPHEN=OFF
   -DUSE_LIBSECRET=OFF
   -DUSE_GSTREAMER_GL=OFF

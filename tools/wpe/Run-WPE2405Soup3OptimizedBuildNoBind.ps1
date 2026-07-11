@@ -1,0 +1,66 @@
+param(
+    [string]$ProjectPath = 'C:\bb10dev\BB10Browser',
+    [string]$Image = 'bb10browser-jsc-host:22.04-glib-tools',
+    [string]$WorkspaceVolume = 'bb10browser-workspace',
+    [string]$ToolchainVolume = 'bb10-gcc9-work',
+    [int]$Jobs = 8,
+    [string]$ContainerName = 'bb10browser-wpe-2405-soup3-opt',
+    [string]$LogRel = '.bb10-build\logs'
+)
+
+$ErrorActionPreference = 'Stop'
+$docker = 'C:\Program Files\Docker\Docker\resources\bin\docker.exe'
+$context = 'desktop-linux'
+
+if (-not (Test-Path -LiteralPath $docker)) { throw "docker.exe was not found at $docker" }
+if (-not (Test-Path -LiteralPath $ProjectPath)) { throw "Project path does not exist: $ProjectPath" }
+
+$running = & $docker --context $context ps --filter "name=^/$ContainerName$" --format '{{.Status}}'
+if (-not [string]::IsNullOrWhiteSpace(($running | Out-String))) {
+    throw "Soup3 WPE build container is already running: $ContainerName ($running)"
+}
+$existing = & $docker --context $context ps -a --filter "name=^/$ContainerName$" --format '{{.Names}}'
+if (-not [string]::IsNullOrWhiteSpace(($existing | Out-String))) {
+    & $docker --context $context rm $ContainerName | Out-Host
+}
+
+$logDir = Join-Path $ProjectPath $LogRel
+New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+$logPath = Join-Path $logDir ("wpe-2405-soup3-opt-{0}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+
+& $docker --context $context create `
+    --name $ContainerName `
+    -e "WPE_JOBS=$Jobs" `
+    -v "${ToolchainVolume}:/work" `
+    -v "${WorkspaceVolume}:/workspace" `
+    -w /workspace `
+    $Image bash /workspace/tools/wpe/wpe-2405-soup3-opt-build.sh | Out-Host
+if ($LASTEXITCODE -ne 0) { throw "docker create failed with exit code $LASTEXITCODE" }
+
+& $docker --context $context cp (Join-Path $ProjectPath 'tools\.') "${ContainerName}:/workspace/tools"
+if ($LASTEXITCODE -ne 0) { throw "docker cp of project tools failed with exit code $LASTEXITCODE" }
+
+$oldPreference = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+& $docker --context $context start -a $ContainerName 2>&1 | Tee-Object -FilePath $logPath
+$buildExit = $LASTEXITCODE
+$ErrorActionPreference = $oldPreference
+if ($buildExit -ne 0) { throw "WPE Soup3 optimized build failed with exit code $buildExit. Log: $logPath" }
+
+$exportContainer = "$ContainerName-export"
+& $docker --context $context rm -f $exportContainer 2>$null | Out-Null
+& $docker --context $context create --name $exportContainer -v "${WorkspaceVolume}:/workspace" $Image true | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "export container creation failed with exit code $LASTEXITCODE" }
+
+$destination = Join-Path $ProjectPath '.bb10-build\wpe-soup3-opt'
+if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $destination | Out-Null
+& $docker --context $context cp "${exportContainer}:/workspace/.bb10-build/wpe-gcc9/configure-wpe-2.40.5-soup3-opt/lib/." $destination
+$copyExit = $LASTEXITCODE
+& $docker --context $context rm $exportContainer | Out-Null
+if ($copyExit -ne 0) { throw "Soup3 WPE library export failed with exit code $copyExit" }
+
+$bundleLib = Get-ChildItem -LiteralPath $destination -Filter 'libWPEWebKit-2.0.so.*' -File | Sort-Object Name | Select-Object -Last 1
+if ($null -eq $bundleLib) { throw "exported WPE API 2.0 library is missing in $destination" }
+Write-Host "WPE_2405_SOUP3_OPT_EXPORT_OK library=$($bundleLib.FullName)"
+Write-Host "Soup3 WPE build log: $logPath"

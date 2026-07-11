@@ -57,10 +57,14 @@ common_env=(
     "WPE_OPT_FLAGS=${arm_flags}"
     "WPE_FORCE_REBUILD=1"
 )
-env "${common_env[@]}" bash /workspace/tools/wpe/wpe-png-build-probe.sh
-env "${common_env[@]}" bash /workspace/tools/wpe/wpe-webp-build-probe.sh
-env "${common_env[@]}" bash /workspace/tools/wpe/wpe-fonts-build-probe.sh
-env "${common_env[@]}" bash /workspace/tools/wpe/wpe-harfbuzz-build-probe.sh
+if [[ "${WPE_REBUILD_BASE_OPT_DEPS:-1}" == "1" ]]; then
+    env "${common_env[@]}" bash /workspace/tools/wpe/wpe-png-build-probe.sh
+    env "${common_env[@]}" bash /workspace/tools/wpe/wpe-webp-build-probe.sh
+    env "${common_env[@]}" bash /workspace/tools/wpe/wpe-fonts-build-probe.sh
+    env "${common_env[@]}" bash /workspace/tools/wpe/wpe-harfbuzz-build-probe.sh
+else
+    echo "Reusing completed ARMv7 image/compression/font rebuilds for this retry"
+fi
 
 nghttp2_archive="${base_deps_root}/src/nghttp2-${nghttp2_version}.tar.xz"
 nghttp2_src="${base_deps_root}/src/nghttp2-${nghttp2_version}"
@@ -120,7 +124,7 @@ endian = 'little'
 pkg_config_libdir = ['${prefix}/lib/pkgconfig', '${icu_prefix}/lib/pkgconfig', '${QNX_TARGET}/usr/lib/pkgconfig', '${QNX_TARGET}/usr/share/pkgconfig']
 
 [built-in options]
-c_args = ['--sysroot=${QNX_TARGET}', '-I${prefix}/include', '-I${icu_prefix}/include', '-D__QNXNTO__', '-O2', '-fPIC', '-march=armv7-a', '-mthumb', '-mtune=cortex-a15', '-mfpu=neon', '-mfloat-abi=softfp', '-fomit-frame-pointer', '-include', 'stdint.h']
+c_args = ['--sysroot=${QNX_TARGET}', '-I${prefix}/include', '-I${icu_prefix}/include', '-D__QNXNTO__', '-O2', '-fPIC', '-march=armv7-a', '-mthumb', '-mtune=cortex-a15', '-mfpu=neon', '-mfloat-abi=softfp', '-fomit-frame-pointer', '-include', 'stdint.h', '-Wno-error=format']
 cpp_args = ['--sysroot=${QNX_TARGET}', '-I${prefix}/include', '-I${icu_prefix}/include', '-D__QNXNTO__', '-O2', '-fPIC', '-march=armv7-a', '-mthumb', '-mtune=cortex-a15', '-mfpu=neon', '-mfloat-abi=softfp', '-fomit-frame-pointer']
 c_link_args = ['--sysroot=${QNX_TARGET}', '-L${prefix}/lib', '-L${icu_prefix}/lib', '-Wl,-rpath-link,${prefix}/lib', '-Wl,-rpath-link,${icu_prefix}/lib', '-Wl,-rpath-link,${QNX_TARGET}/usr/lib', '-lsocket']
 cpp_link_args = ['--sysroot=${QNX_TARGET}', '-L${prefix}/lib', '-L${icu_prefix}/lib', '-Wl,-rpath-link,${prefix}/lib', '-Wl,-rpath-link,${icu_prefix}/lib', '-Wl,-rpath-link,${QNX_TARGET}/usr/lib', '-lsocket']

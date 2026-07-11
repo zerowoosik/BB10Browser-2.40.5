@@ -4,6 +4,7 @@ param(
     [string]$WorkspaceVolume = 'bb10browser-workspace',
     [string]$ToolchainVolume = 'bb10-gcc9-work',
     [int]$Jobs = 8,
+    [bool]$RebuildBaseOptimizedDeps = $true,
     [string]$ContainerName = 'bb10browser-wpe-soup3-opt-deps',
     [string]$LogRel = '.bb10-build\logs'
 )
@@ -27,10 +28,12 @@ if (-not [string]::IsNullOrWhiteSpace(($existing | Out-String))) {
 $logDir = Join-Path $ProjectPath $LogRel
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $logPath = Join-Path $logDir ("wpe-soup3-opt-deps-{0}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$rebuildBase = if ($RebuildBaseOptimizedDeps) { '1' } else { '0' }
 
 & $docker --context $context create `
     --name $ContainerName `
     -e "WPE_DEPS_JOBS=$Jobs" `
+    -e "WPE_REBUILD_BASE_OPT_DEPS=$rebuildBase" `
     -v "${ToolchainVolume}:/work" `
     -v "${WorkspaceVolume}:/workspace" `
     -w /workspace `
