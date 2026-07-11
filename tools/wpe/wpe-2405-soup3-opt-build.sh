@@ -7,6 +7,7 @@ build_dir="${WPE_BUILD_DIR:-/workspace/.bb10-build/wpe-gcc9/configure-wpe-2.40.5
 icu_prefix="${WPE_ICU_PREFIX:-/workspace/.bb10-build/icu/qnx-arm-icu-66_1}"
 deps_prefix="${WPE_DEPS_PREFIX:-/workspace/.bb10-build/wpe-deps-soup3-opt/qnx-arm}"
 jobs="${WPE_JOBS:-8}"
+resume="${WPE_RESUME:-0}"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 opt_flags="-O2 -march=armv7-a -mthumb -mtune=cortex-a15 -mfpu=neon -mfloat-abi=softfp -fomit-frame-pointer -Wno-ignored-attributes"
 
@@ -22,16 +23,24 @@ export PATH="${toolchain_root}/bin:${PATH}"
 [[ -f "${deps_prefix}/lib/pkgconfig/libsoup-3.0.pc" ]] || { echo "missing libsoup3 prefix: ${deps_prefix}" >&2; exit 20; }
 [[ -f "${deps_prefix}/lib/libnghttp2.so" ]] || { echo "missing nghttp2: ${deps_prefix}" >&2; exit 21; }
 
-echo "Configuring WPE 2.40.5 API 2.0/Soup3 with verified ARMv7 Thumb-2 flags"
-BB10_GCC9_ROOT="${toolchain_root}" \
-WEBKIT_SOURCE="${webkit_source}" \
-WPE_BUILD_DIR="${build_dir}" \
-WPE_DEPS_PREFIX="${deps_prefix}" \
-WPE_ICU_PREFIX="${icu_prefix}" \
-WPE_USE_SOUP2=OFF \
-WPE_EXTRA_C_FLAGS="${opt_flags}" \
-WPE_EXTRA_CXX_FLAGS="${opt_flags}" \
-  bash "${script_dir}/wpe-configure-probe.sh"
+if [[ "${resume}" != "1" ]]; then
+  echo "Configuring WPE 2.40.5 API 2.0/Soup3 with verified ARMv7 Thumb-2 flags"
+  BB10_GCC9_ROOT="${toolchain_root}" \
+  WEBKIT_SOURCE="${webkit_source}" \
+  WPE_BUILD_DIR="${build_dir}" \
+  WPE_DEPS_PREFIX="${deps_prefix}" \
+  WPE_ICU_PREFIX="${icu_prefix}" \
+  WPE_USE_SOUP2=OFF \
+  WPE_EXTRA_C_FLAGS="${opt_flags}" \
+  WPE_EXTRA_CXX_FLAGS="${opt_flags}" \
+    bash "${script_dir}/wpe-configure-probe.sh"
+else
+  [[ -f "${build_dir}/build.ninja" ]] || {
+    echo "Resume requested but build.ninja is missing: ${build_dir}" >&2
+    exit 22
+  }
+  echo "Resuming existing WPE Soup3 build without deleting named-volume objects"
+fi
 
 apply_patch_script() {
     local name="$1"
@@ -57,8 +66,10 @@ apply_patch_script wpe-webkit-qnx-upload-band-knob-patch.sh
 apply_patch_script wpe-webkit-qnx-runtime-tuning-patch.sh
 apply_patch_script wpe-webkit-qnx-quiet-logging-patch.sh
 
-BB10_GCC9_ROOT="${toolchain_root}" WPE_BUILD_DIR="${build_dir}" \
-  bash "${script_dir}/wpe-jit-reconfigure.sh"
+if [[ "${resume}" != "1" ]]; then
+  BB10_GCC9_ROOT="${toolchain_root}" WPE_BUILD_DIR="${build_dir}" \
+    bash "${script_dir}/wpe-jit-reconfigure.sh"
+fi
 
 echo "Patching QNX link closure and LLInt-only -O1"
 WPE_DEPS_PREFIX_FOR_NINJA="${deps_prefix}" \
@@ -90,7 +101,7 @@ extra_libs = (
 
 lines = []
 in_llint = False
-llint_patched = 0
+llint_seen = 0
 for line in path.read_text().splitlines():
     if line.startswith("build "):
         in_llint = target in line
@@ -99,17 +110,17 @@ for line in path.read_text().splitlines():
     elif line.startswith("  LINK_LIBRARIES =") and "libpcre2-8.so" not in line:
         line += extra_libs
     elif in_llint and line.startswith("  FLAGS ="):
+        llint_seen += 1
         updated = re.sub(r"(?<!\S)-O[023s](?!\S)", "-O1", line)
         if "-DRELEASE_WITHOUT_OPTIMIZATIONS" not in updated:
             updated += " -DRELEASE_WITHOUT_OPTIMIZATIONS"
-        if updated != line:
-            llint_patched += 1
-            line = updated
+        line = updated
     lines.append(line)
 
-if llint_patched != 1:
-    raise SystemExit(f"expected one LLInt flags line, patched {llint_patched}")
-lines.append("# BB10BROWSER_SOUP3_OPT_LINK_AND_LLINT_O1_V1")
+if llint_seen != 1:
+    raise SystemExit(f"expected one LLInt flags line, found {llint_seen}")
+if "# BB10BROWSER_SOUP3_OPT_LINK_AND_LLINT_O1_V1" not in lines:
+    lines.append("# BB10BROWSER_SOUP3_OPT_LINK_AND_LLINT_O1_V1")
 path.write_text("\n".join(lines) + "\n")
 PY
 

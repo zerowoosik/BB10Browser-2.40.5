@@ -4,6 +4,7 @@ param(
     [string]$WorkspaceVolume = 'bb10browser-workspace',
     [string]$ToolchainVolume = 'bb10-gcc9-work',
     [int]$Jobs = 8,
+    [switch]$Resume,
     [string]$ContainerName = 'bb10browser-wpe-2405-soup3-opt',
     [string]$LogRel = '.bb10-build\logs'
 )
@@ -27,10 +28,12 @@ if (-not [string]::IsNullOrWhiteSpace(($existing | Out-String))) {
 $logDir = Join-Path $ProjectPath $LogRel
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $logPath = Join-Path $logDir ("wpe-2405-soup3-opt-{0}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$resumeValue = if ($Resume) { '1' } else { '0' }
 
 & $docker --context $context create `
     --name $ContainerName `
     -e "WPE_JOBS=$Jobs" `
+    -e "WPE_RESUME=$resumeValue" `
     -v "${ToolchainVolume}:/work" `
     -v "${WorkspaceVolume}:/workspace" `
     -w /workspace `
