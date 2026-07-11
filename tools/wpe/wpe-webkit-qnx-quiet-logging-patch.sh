@@ -92,7 +92,7 @@ def replace_once(relative: str, old: str, new: str, label: str) -> None:
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
 
 replace_once(
-    "Source/WTF/wtf/MemoryFootprintGeneric.cpp",
+    "Source/WTF/wtf/generic/MemoryFootprintGeneric.cpp",
     '''        if (callCount < 5 || (callCount % 12) == 0)
             fprintf(stderr, "[WEBKIT] bb10 memoryFootprint=%lluMB maps=%d\\n",
                 (unsigned long long)(total >> 20), filled);
