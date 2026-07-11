@@ -1,4 +1,4 @@
-# BB10Browser — 최신 인계 문서 (b90, 2026-07-11)
+# BB10Browser — 최신 인계 문서 (b95, 2026-07-12)
 
 이 문서는 BB10Browser의 유일한 canonical 인계서다. b81 기반의 과거 handoff와
 완료된 JSC/WPE/WebKit 중간 gate 문서는 현재 코드·빌드 스크립트에 반영된 뒤
@@ -317,6 +317,25 @@ ENABLE_C_LOOP=OFF
   bubbling `input` 이벤트를 발생시킨다. 길게 누른 반복 입력도 허용한다.
 - 모두 앱 단독 변경이며 WPE/JSC 라이브러리 재빌드는 필요 없다.
 
+### b95 — 한국어 선호 언어·Term49 상태 배지·클릭 전달 보강
+
+- `language.txt=ko-KR|en-US`를 추가하고 기본값을 `ko-KR`로 했다. QNX에는
+  사용할 수 있는 locale catalogue가 없어 `LANG=ko_KR.UTF-8`만으로는 실패한다.
+  대신 자식 프로세스에 `LANGUAGE=ko_KR:ko:en_US:en`을 전달하고 document-start
+  스크립트에서 `navigator.language(s)`도 같은 순서로 맞춘다. 서버의 실제
+  `Accept-Language` 반영 여부는 설치 후 실기기에서 판정하며, 실패하면 WPE
+  NetworkProcess 패치가 다음 단계다.
+- 터치 강조의 inset box-shadow를 제거해 바깥 1px outline 한 겹만 남겼다.
+  10% cyan 배경 반응은 유지한다. block link/`role=button` 부모가 실제 클릭한
+  자식보다 3배 이상 크고 4096px²를 넘으면 내부 시각 영역을 강조한다.
+- b94 로그에서 free RAM 약 695MB일 때 `touch resume` 2ms 뒤 soft governor가
+  다시 suspend해 실제 release/click 전에 페이지를 멈추는 반복이 확인됐다.
+  650MB hard guard는 그대로 두고, touch-down 뒤 soft suspend만 1.5초 유예한다.
+- Term49의 실제 UI를 다시 대조해 한/A 배지를 검은 글자+cyan 배경으로 맞추고,
+  물리 modifier 상태가 활성일 때 green `↑`(Shift)와 `a`(Alt) 배지를 표시한다.
+  Term49의 PTY/metamode 키 매핑은 웹 입력과 맞지 않아 이식하지 않는다.
+- 모두 앱 단독 변경이며 WPE/JSC 라이브러리 재빌드는 필요 없다.
+
 ## 4. 현재 기기 설정값
 
 경로:
@@ -372,6 +391,7 @@ b89~b93에서 추가된 노브의 코드 기본값은 다음과 같다.
 | `jsc-dfg-threshold.txt` | `default` | DFG warm-up 계열 pre-scale threshold |
 | `hangul-input.txt` | `on` | Shift+Space 두벌식 입력 및 네이티브 한/A 표시 |
 | `touch-highlight.txt` | `on` | 실제 DOM 터치 대상 outline 피드백 |
+| `language.txt` | `ko-KR` | GLib/WebKit 선호 언어 및 `navigator.language(s)` |
 | `active-frame-ms.txt` | `16` | 터치/스크롤 활성 구간 약 60fps |
 | `loading-frame-ms.txt` | `33` | 로딩 구간 약 30fps |
 | `all-frame-ms.txt` | `off` | 전 구간 frame interval 강제 override |

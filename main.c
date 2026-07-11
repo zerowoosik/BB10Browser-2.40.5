@@ -39,7 +39,7 @@
 #include "hangul.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b94"
+#define APP_VERSION "b95"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -51,6 +51,7 @@
 #define START_URL_FILE LOG_DIR "/start-url.txt"
 #define MODE_FILE LOG_DIR "/mode.txt"
 #define UA_FILE LOG_DIR "/ua.txt"
+#define LANGUAGE_FILE LOG_DIR "/language.txt"
 #define AUTO_REMOTE_FILE LOG_DIR "/auto-remote.txt"
 #define DOM_PROBE_FILE LOG_DIR "/dom-probe.txt"
 #define STARTUP_SMOKE_FILE LOG_DIR "/startup-smoke.txt"
@@ -60,6 +61,7 @@
 #define SANDBOX_START_URL_FILE "data/start-url.txt"
 #define SANDBOX_MODE_FILE "data/mode.txt"
 #define SANDBOX_UA_FILE "data/ua.txt"
+#define SANDBOX_LANGUAGE_FILE "data/language.txt"
 #define SANDBOX_AUTO_REMOTE_FILE "data/auto-remote.txt"
 #define SANDBOX_DOM_PROBE_FILE "data/dom-probe.txt"
 #define SANDBOX_STARTUP_SMOKE_FILE "data/startup-smoke.txt"
@@ -96,6 +98,7 @@ static char g_wpe_pacing_file[WPE_PACING_PATH_LEN];
 #define BROWSER_GOV_CACHE_CLEAR_MB 800
 #define BROWSER_GOV_SUSPEND_MB 720
 #define BROWSER_GOV_RESUME_MB 780
+#define BROWSER_GOV_TOUCH_GRACE_MS 1500
 #define BROWSER_GOV_CACHE_CLEAR_INTERVAL_MS 30000
 #define BROWSER_RECOVER_WINDOW_MS 60000
 #define BROWSER_RECOVER_MAX_PER_WINDOW 2
@@ -122,6 +125,9 @@ static char g_wpe_pacing_file[WPE_PACING_PATH_LEN];
 #endif
 #ifndef KEYCODE_MENU_ESCAPE
 #define KEYCODE_MENU_ESCAPE 27
+#endif
+#ifndef KEYCODE_BB_ALT_KEY
+#define KEYCODE_BB_ALT_KEY 0xF0E9
 #endif
 #define BB10_QNX_KEYCODE_BACKSPACE 0xF008
 
@@ -388,6 +394,7 @@ typedef struct {
     int browser_touch_start_x;
     int browser_touch_start_y;
     bool browser_page_suspended;
+    long long browser_governor_touch_grace_until_ms;
     long long browser_last_cache_clear_ms;
     long long browser_last_memdump_ms;
     int browser_memdump_seq;
@@ -1224,6 +1231,11 @@ static int g_browser_zoom_pct = 100;
  * WPE using hangul-input.txt=off. */
 static bool g_hangul_input_feature_enabled = true;
 static bool g_hangul_shift_held;
+static bool g_keyboard_shift_active;
+static bool g_keyboard_shift_locked;
+static bool g_keyboard_alt_active;
+static char g_browser_language[16] = "ko-KR";
+static char g_browser_language_env[64] = "ko_KR:ko:en_US:en";
 /* b93: document-start touch feedback is on by default and can be disabled for
  * compatibility tests with touch-highlight.txt=off. */
 static bool g_touch_highlight_enabled = true;
@@ -1585,6 +1597,35 @@ static void configure_wpe_child_environment(void)
     if (!package_name) {
         app_log("wpe env skipped: HOME unset");
         return;
+    }
+
+    /* b95: QNX exposes no usable locale catalogue on these devices, so
+     * LANG=ko_KR.UTF-8 alone falls back to the C locale. LANGUAGE still feeds
+     * GLib/WebKit's preferred-language path and is safe to pass to every
+     * child; the document-start companion below covers navigator.language. */
+    {
+        char language_buf[32];
+        const char *language_source = NULL;
+
+        if (read_config_text(LANGUAGE_FILE, SANDBOX_LANGUAGE_FILE,
+                    language_buf, sizeof(language_buf), &language_source)) {
+            if (strcasecmp(language_buf, "en") == 0 ||
+                    strcasecmp(language_buf, "en-US") == 0 ||
+                    strcasecmp(language_buf, "en_US") == 0) {
+                snprintf(g_browser_language, sizeof(g_browser_language), "en-US");
+                snprintf(g_browser_language_env, sizeof(g_browser_language_env),
+                        "en_US:en");
+            } else if (strcasecmp(language_buf, "ko") != 0 &&
+                    strcasecmp(language_buf, "ko-KR") != 0 &&
+                    strcasecmp(language_buf, "ko_KR") != 0) {
+                app_log("GATE5_LANGUAGE_INVALID raw=%s fallback=ko-KR",
+                        language_buf);
+            }
+        }
+        setenv("LANGUAGE", g_browser_language_env, 1);
+        app_log("GATE5_LANGUAGE_CONFIG requested=%s language_env=%s source=%s",
+                g_browser_language, g_browser_language_env,
+                language_source ? language_source : "default-ko-KR");
     }
 
     {
@@ -2192,7 +2233,7 @@ static void configure_wpe_child_environment(void)
     ensure_runtime_symlink("/tmp/wpe-lib", wpe_lib_runtime_dir);
     ensure_runtime_symlink("/tmp/wpe-webkit-1.0", wpe_libexec_runtime_dir);
 
-    app_log("wpe env package=%s native=%s exec=%s old_ld=%s new_ld=%s locale=%s lang=%s lc_all=%s charset=%s gio_vfs=%s gio_tls=%s gio_modules=%s ssl_cert=%s cache=%s fontconfig_cache=%s dbus_session=%s",
+    app_log("wpe env package=%s native=%s exec=%s old_ld=%s new_ld=%s locale=%s lang=%s language=%s lc_all=%s charset=%s gio_vfs=%s gio_tls=%s gio_modules=%s ssl_cert=%s cache=%s fontconfig_cache=%s dbus_session=%s",
             package_name,
             native_dir,
             exec_dir,
@@ -2200,6 +2241,7 @@ static void configure_wpe_child_environment(void)
             getenv("LD_LIBRARY_PATH") ? getenv("LD_LIBRARY_PATH") : "unset",
             active_locale ? active_locale : "unset",
             getenv("LANG") ? getenv("LANG") : "unset",
+            getenv("LANGUAGE") ? getenv("LANGUAGE") : "unset",
             getenv("LC_ALL") ? getenv("LC_ALL") : "unset",
             getenv("CHARSET") ? getenv("CHARSET") : "unset",
             getenv("GIO_USE_VFS") ? getenv("GIO_USE_VFS") : "unset",
@@ -3749,15 +3791,22 @@ static void browser_install_document_start_policy(void)
         "function actionable(n){var s='a,button,input,select,textarea,label,summary,[role=button],[onclick]';"
         "while(n&&n!==document&&n!==document.documentElement){var m=n.matches||n.webkitMatchesSelector;"
         "if(m&&m.call(n,s))return n;n=n.parentElement;}return null;}"
-        "function show(n){clear(0);n=actionable(n);if(!n)return false;"
-        "try{n.setAttribute('data-bb10-touch-active','1');active=n;return true;}catch(e){return false;}}"
+        "function area(r){return r&&r.width>0&&r.height>0?r.width*r.height:0;}"
+        "function compact(raw,action){if(!raw||raw===action||!raw.getBoundingClientRect)return action;"
+        "var ar=action.getBoundingClientRect(),aa=area(ar),n=raw,best=null,ba=0;"
+        "while(n&&n!==action){if(n.getBoundingClientRect){var r=n.getBoundingClientRect(),a=area(r);"
+        "if(r.width>=12&&r.height>=12&&a>ba&&a<aa*.75){best=n;ba=a;}}n=n.parentElement;}"
+        "return best&&aa>4096&&aa>ba*3?best:action;}"
+        "function show(raw){clear(0);var action=actionable(raw);if(!action)return false;"
+        "var n=compact(raw,action);try{n.setAttribute('data-bb10-touch-active','1');active=n;return true;}catch(e){return false;}}"
         "window.__bb10TouchFeedback={clear:clear};"
         "function css(){if(document.getElementById('__bb10_touch_feedback'))return;"
         "var s=document.createElement('style');s.id='__bb10_touch_feedback';"
-        "s.textContent=\"[data-bb10-touch-active='1']{outline:1px solid rgba(24,160,251,.9)!important;outline-offset:1px!important;box-shadow:inset 0 0 0 1px rgba(24,160,251,.16)!important;}\";"
+        "s.textContent=\"[data-bb10-touch-active='1']{outline:1px solid rgba(24,160,251,.95)!important;outline-offset:1px!important;box-shadow:none!important;background-color:rgba(24,160,251,.10)!important;}\";"
         "(document.head||document.documentElement).appendChild(s);}css();"
         "document.addEventListener('click',function(e){if(show(e.target))clear(160);},true);"
         "document.addEventListener('dragstart',function(){clear(0);},true);})();";
+    char language_script[1200];
     char policy_buf[24];
     char preconnect_buf[24];
     char hangul_buf[24];
@@ -3807,6 +3856,22 @@ static void browser_install_document_start_policy(void)
     if (!manager) {
         app_log("GATE6_DOCUMENT_START_POLICY unavailable manager=null");
         return;
+    }
+
+    snprintf(language_script, sizeof(language_script),
+            "(function(){'use strict';var l='%s',ls=[l,l.split('-')[0],'en-US','en'];"
+            "function d(o,n,v){try{Object.defineProperty(o,n,{configurable:true,get:function(){return v;}});return true;}catch(e){return false;}}"
+            "var p=window.Navigator&&Navigator.prototype;if(!p||!d(p,'language',l))d(navigator,'language',l);"
+            "if(!p||!d(p,'languages',ls))d(navigator,'languages',ls);"
+            "window.__bb10BrowserLanguage=l;})();", g_browser_language);
+    if (g_webkit_user_script_new_fn && g_webkit_user_script_unref_fn) {
+        content = g_webkit_user_script_new_fn(language_script, 1, 0, NULL, NULL);
+        if (content) {
+            g_webkit_user_content_manager_add_script_fn(manager, content);
+            g_webkit_user_script_unref_fn(content);
+        }
+        app_log("GATE5_LANGUAGE_SCRIPT requested=%s installed=%d",
+                g_browser_language, content ? 1 : 0);
     }
 
     if (policy_enabled && g_webkit_user_style_sheet_new_fn &&
@@ -4212,7 +4277,8 @@ static void browser_run_memory_governor(app_state_t *state, long long free_mb, l
         app_log("GATE9_GOVERNOR_CLEAR_CACHE freemem_mb=%lld", free_mb);
     }
 
-    if (!state->browser_page_suspended && free_mb < BROWSER_GOV_SUSPEND_MB) {
+    if (!state->browser_page_suspended && free_mb < BROWSER_GOV_SUSPEND_MB &&
+            now >= state->browser_governor_touch_grace_until_ms) {
         browser_governor_suspend_page(state, free_mb);
     } else if (state->browser_page_suspended && free_mb > BROWSER_GOV_RESUME_MB) {
         browser_governor_resume_page(state, "memory-recovered");
@@ -5913,7 +5979,7 @@ static void draw_hangul_input_indicator(const app_state_t *state)
 {
     int x;
     int y;
-    const float white = 0.96f;
+    const float ink = 0.03f;
 
     if (!state || !g_hangul_input_feature_enabled || state->screen_width < 60 ||
             state->screen_height < 40) {
@@ -5921,22 +5987,53 @@ static void draw_hangul_input_indicator(const app_state_t *state)
     }
     x = state->screen_width - 45;
     y = state->screen_height - 35;
-    draw_solid_rect(x, y, 35, 27, 0.04f, 0.48f, 0.75f, 1.0f);
+    /* Term49's input-mode badge: black glyph over cyan lock-state fill. */
+    draw_solid_rect(x, y, 35, 27, 0.31f, 0.75f, 0.86f, 1.0f);
 
     if (!hangul_enabled()) {
-        draw_line("A", x + 10, y + 5, white, white, white);
+        draw_line("A", x + 10, y + 5, ink, ink, ink);
         return;
     }
 
     /* Compact 한: ㅎ (upper-left), ㅏ (right), ㄴ (bottom). */
-    draw_solid_rect(x + 6, y + 21, 13, 2, white, white, white, 1.0f);
-    draw_solid_rect(x + 8, y + 13, 10, 2, white, white, white, 1.0f);
-    draw_solid_rect(x + 7, y + 14, 2, 6, white, white, white, 1.0f);
-    draw_solid_rect(x + 17, y + 14, 2, 6, white, white, white, 1.0f);
-    draw_solid_rect(x + 24, y + 10, 2, 13, white, white, white, 1.0f);
-    draw_solid_rect(x + 20, y + 16, 8, 2, white, white, white, 1.0f);
-    draw_solid_rect(x + 7, y + 5, 2, 6, white, white, white, 1.0f);
-    draw_solid_rect(x + 7, y + 5, 19, 2, white, white, white, 1.0f);
+    draw_solid_rect(x + 6, y + 21, 13, 2, ink, ink, ink, 1.0f);
+    draw_solid_rect(x + 8, y + 13, 10, 2, ink, ink, ink, 1.0f);
+    draw_solid_rect(x + 7, y + 14, 2, 6, ink, ink, ink, 1.0f);
+    draw_solid_rect(x + 17, y + 14, 2, 6, ink, ink, ink, 1.0f);
+    draw_solid_rect(x + 24, y + 10, 2, 13, ink, ink, ink, 1.0f);
+    draw_solid_rect(x + 20, y + 16, 8, 2, ink, ink, ink, 1.0f);
+    draw_solid_rect(x + 7, y + 5, 2, 6, ink, ink, ink, 1.0f);
+    draw_solid_rect(x + 7, y + 5, 19, 2, ink, ink, ink, 1.0f);
+}
+
+static void draw_keyboard_modifier_indicators(const app_state_t *state)
+{
+    int y;
+    int x;
+    const float ink = 0.03f;
+
+    if (!state || state->screen_width < 110 || state->screen_height < 75) {
+        return;
+    }
+    y = state->screen_height - 69;
+    x = state->screen_width - 45;
+
+    if (g_keyboard_shift_active) {
+        if (g_keyboard_shift_locked)
+            draw_solid_rect(x, y, 35, 27, 0.31f, 0.75f, 0.86f, 1.0f);
+        else
+            draw_solid_rect(x, y, 35, 27, 0.12f, 0.84f, 0.31f, 1.0f);
+        /* Term49's up-arrow, drawn as vectors because bbutil is ASCII-only. */
+        draw_solid_rect(x + 16, y + 6, 3, 14, ink, ink, ink, 1.0f);
+        draw_solid_rect(x + 11, y + 16, 13, 3, ink, ink, ink, 1.0f);
+        draw_solid_rect(x + 13, y + 19, 9, 3, ink, ink, ink, 1.0f);
+        draw_solid_rect(x + 16, y + 22, 3, 2, ink, ink, ink, 1.0f);
+        x -= 39;
+    }
+    if (g_keyboard_alt_active) {
+        draw_solid_rect(x, y, 35, 27, 0.12f, 0.84f, 0.31f, 1.0f);
+        draw_line("a", x + 11, y + 5, ink, ink, ink);
+    }
 }
 
 static void draw_browser_toolbar(const app_state_t *state)
@@ -5975,6 +6072,7 @@ static void draw_browser_toolbar(const app_state_t *state)
         draw_solid_rect(0, toolbar_y, width, 3, 0.08f, 0.64f, 0.94f, 1.0f);
     }
     draw_hangul_input_indicator(state);
+    draw_keyboard_modifier_indicators(state);
 }
 
 static void render_status(const app_state_t *state)
@@ -6145,6 +6243,40 @@ static bool is_space_key(int sym, int cap)
     return sym == KEYCODE_SPACE || cap == KEYCODE_SPACE || sym == ' ' || cap == ' ';
 }
 
+static bool is_alt_key(int sym, int cap)
+{
+    return sym == KEYCODE_BB_ALT_KEY || cap == KEYCODE_BB_ALT_KEY ||
+        sym == KEYCODE_LEFT_ALT || sym == KEYCODE_RIGHT_ALT ||
+        cap == KEYCODE_LEFT_ALT || cap == KEYCODE_RIGHT_ALT;
+}
+
+static void browser_update_modifier_indicators(int flags, int sym, int cap,
+        int modifiers)
+{
+    bool key_down = (flags & SCREEN_FLAG_KEY_DOWN) != 0;
+    bool shift_locked = (modifiers & (KEYMOD_SHIFT_LOCK | KEYMOD_CAPS_LOCK)) != 0;
+    bool shift_active = shift_locked || (modifiers & KEYMOD_SHIFT) != 0;
+    bool alt_active = (modifiers & KEYMOD_ALT) != 0;
+
+    if (is_shift_key(sym, cap)) {
+        shift_active = key_down || shift_locked;
+    }
+    if (is_alt_key(sym, cap)) {
+        alt_active = key_down;
+    }
+    if (shift_active != g_keyboard_shift_active ||
+            shift_locked != g_keyboard_shift_locked ||
+            alt_active != g_keyboard_alt_active) {
+        g_keyboard_shift_active = shift_active;
+        g_keyboard_shift_locked = shift_locked;
+        g_keyboard_alt_active = alt_active;
+        g_native_overlay_dirty = true;
+        app_log("GATE9_KEY_MODIFIERS shift=%d shift_lock=%d alt=%d mod=0x%x",
+                shift_active ? 1 : 0, shift_locked ? 1 : 0,
+                alt_active ? 1 : 0, modifiers);
+    }
+}
+
 static void browser_insert_hangul_text(const hangul_char_t *characters, int count,
         const char *reason)
 {
@@ -6233,6 +6365,7 @@ static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int 
     size_t length;
     int effective_modifiers = modifiers;
 
+    browser_update_modifier_indicators(flags, sym, cap, modifiers);
     if (is_shift_key(sym, cap)) {
         g_hangul_shift_held = (flags & SCREEN_FLAG_KEY_DOWN) != 0;
     }
@@ -6515,6 +6648,12 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
                     BROWSER_TOOLBAR_HEIGHT);
             return false;
         }
+        /* b95: b94 could resume a low-memory page on touch-down and suspend
+         * it again 2ms later, before release dispatched the actual click.
+         * The hard 650MB guard remains active; only the soft 720MB pause gets
+         * a short grace period long enough to deliver this interaction. */
+        state->browser_governor_touch_grace_until_ms =
+            now_ms() + BROWSER_GOV_TOUCH_GRACE_MS;
         browser_governor_resume_page(state, "touch");
         state->browser_last_touch_ms = now_ms();
         state->browser_touch_active = true;
