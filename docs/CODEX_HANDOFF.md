@@ -267,6 +267,21 @@ ENABLE_C_LOOP=OFF
 - 이번 빌드는 1~3번 앱-only A/B만 포함한다. 호스트당 연결 수와 memory-only cache는
   실기기 결과를 본 뒤 WPE 빌드 단계에서 진행한다.
 
+### b92 — JSC 저비용 A/B 노브
+
+- WPE/JSC 라이브러리는 재빌드하지 않고 앱이 자식 프로세스 환경을 설정하는 노브만
+  추가한다. 이 BAR를 한 번 설치한 뒤에는 파일 변경과 앱 재실행만 필요하다.
+- `jsc-regexp-jit.txt=off|on` (기본 off): Yarr RegExp JIT를 독립적으로 시험한다.
+- `jsc-concurrent-jit.txt=off|on` (기본 off): JIT 백그라운드 컴파일을 독립적으로
+  시험한다. 듀얼코어 활용 가능성이 있지만 동시부하·안정성 때문에 반드시 단독 A/B한다.
+- `jsc-baseline-threshold.txt=default|10..5000`: Baseline warm-up threshold의
+  pre-scale 값을 설정한다.
+- `jsc-dfg-threshold.txt=default|20..20000`: DFG warm-up/long-warm-up/soon
+  threshold의 공통 pre-scale 값을 설정한다.
+- 개별 threshold에는 `jsc-jit-scale.txt`가 추가로 곱해진다. 예를 들어 threshold
+  500, scale 75면 유효값은 약 375다. 첫 b92 검증은 개별 threshold default,
+  RegExp/Concurrent off를 유지하고 scale 75만 시험한다.
+
 ## 4. 현재 기기 설정값
 
 경로:
@@ -298,8 +313,13 @@ ENABLE_C_LOOP=OFF
 | `document-start-fast-policy.txt` | `on` | b91 조기 Malgun/animation/font-preload 정책 |
 | `loading-cover-poll-ms.txt` | `250` | b91 FCP cover A/B 주기 |
 | `preconnect.txt` | `naver` | b91 Pstatic 핵심 2호스트 preconnect |
+| `jsc-regexp-jit.txt` | `off` 예정 | b92 첫 실행은 RegExp JIT 비활성 |
+| `jsc-concurrent-jit.txt` | `off` 예정 | b92 첫 실행은 Concurrent JIT 비활성 |
+| `jsc-baseline-threshold.txt` | `default` 예정 | b92 첫 실행은 upstream threshold 유지 |
+| `jsc-dfg-threshold.txt` | `default` 예정 | b92 첫 실행은 upstream threshold 유지 |
+| `jsc-jit-scale.txt` | `75` 예정 | b92 첫 A/B 대상 |
 
-b89~b91에서 추가된 노브의 코드 기본값은 다음과 같다.
+b89~b92에서 추가된 노브의 코드 기본값은 다음과 같다.
 
 | 파일 | 기본값 | 의미 |
 |---|---:|---|
@@ -311,10 +331,14 @@ b89~b91에서 추가된 노브의 코드 기본값은 다음과 같다.
 | `document-start-fast-policy.txt` | `on` | parser 시작 전 시스템 글꼴/animation/font preload 정책 |
 | `loading-cover-poll-ms.txt` | `500` | FCP cover 확인 주기(100~2000ms) |
 | `preconnect.txt` | `off` | `naver`일 때 Pstatic 핵심 2호스트 TCP/TLS 사전 연결 힌트 |
+| `jsc-regexp-jit.txt` | `off` | RegExp JIT 독립 A/B |
+| `jsc-concurrent-jit.txt` | `off` | Concurrent JIT 독립 A/B |
+| `jsc-baseline-threshold.txt` | `default` | Baseline warm-up pre-scale threshold |
+| `jsc-dfg-threshold.txt` | `default` | DFG warm-up 계열 pre-scale threshold |
 
 b90 A/B 완료 후 Q20은 `nettle-mode.txt=legacy`,
 `nettle-benchmark.txt=off`로 복구했다. 현재 소스 기본값은 여전히
-`armv7-neon`이므로 다음 앱 빌드에서 기본값도 legacy로 정리해야 한다.
+`armv7-neon`이며 이번 b92는 JSC 노브만 다루므로 변경하지 않는다.
 
 동적 페이싱은 load/active 33ms, idle 99ms, deep-idle 500ms로 변한다.
 child stdio는 기본 `/dev/shmem/wpe-child-*`에 기록되어 재부팅 시 사라진다.

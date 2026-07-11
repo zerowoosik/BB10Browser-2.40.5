@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b91"
+#define APP_VERSION "b92"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -1618,12 +1618,18 @@ static void configure_wpe_child_environment(void)
     {
         /* b65: jsc-jit.txt now takes off | on (baseline, default) | dfg.
          * dfg adds the optimizing tier for hydration-heavy pages (naver's
-         * buttons/indices are JS output); still no FTL/concurrency, polling
-         * traps stay on, and JSC_watchdog bounds runaway scripts. */
+         * buttons/indices are JS output); FTL stays off, concurrency is an
+         * explicit default-off A/B knob, and polling traps stay on. */
         char jit_buf[16];
+        char regexp_buf[16];
+        char concurrent_buf[16];
         const char *jit_source = NULL;
+        const char *regexp_source = NULL;
+        const char *concurrent_source = NULL;
         bool jit_on = true;
         bool jit_dfg = false;
+        bool regexp_jit = false;
+        bool concurrent_jit = false;
 
         if (read_config_text(LOG_DIR "/jsc-jit.txt", "data/jsc-jit.txt",
                     jit_buf, sizeof(jit_buf), &jit_source)) {
@@ -1632,20 +1638,33 @@ static void configure_wpe_child_environment(void)
             else if (strcasecmp(jit_buf, "dfg") == 0)
                 jit_dfg = true;
         }
+        if (read_config_text(LOG_DIR "/jsc-regexp-jit.txt",
+                    "data/jsc-regexp-jit.txt",
+                    regexp_buf, sizeof(regexp_buf), &regexp_source))
+            regexp_jit = browser_text_is_true(regexp_buf);
+        if (read_config_text(LOG_DIR "/jsc-concurrent-jit.txt",
+                    "data/jsc-concurrent-jit.txt",
+                    concurrent_buf, sizeof(concurrent_buf), &concurrent_source))
+            concurrent_jit = browser_text_is_true(concurrent_buf);
         setenv("JSC_useJIT", jit_on ? "true" : "false", 1);
         setenv("JSC_useBaselineJIT", jit_on ? "true" : "false", 1);
         setenv("JSC_usePollingTraps", jit_on ? "true" : "false", 1);
         setenv("JSC_useDFGJIT", (jit_on && jit_dfg) ? "true" : "false", 1);
         setenv("JSC_useFTLJIT", "false", 1);
         setenv("JSC_useOMGJIT", "false", 1);
-        setenv("JSC_useRegExpJIT", "false", 1);
-        setenv("JSC_useConcurrentJIT", "false", 1);
+        setenv("JSC_useRegExpJIT", (jit_on && regexp_jit) ? "true" : "false", 1);
+        setenv("JSC_useConcurrentJIT", (jit_on && concurrent_jit) ? "true" : "false", 1);
         setenv("JSC_useWebAssembly", "false", 1);
         /* b66: JSC_watchdog removed - it armed an 8s timer in the APP
          * process's smoke-test VM too, which fired into the idle VM and
          * segfaulted the app ~9.8s after launch (b65 was unlaunchable). */
-        app_log("GATE8_JSC_JIT baseline=%d dfg=%d (jsc-jit.txt: off|on|dfg)",
-                jit_on ? 1 : 0, (jit_on && jit_dfg) ? 1 : 0);
+        app_log("GATE8_JSC_JIT baseline=%d dfg=%d regexp=%d concurrent=%d jit_source=%s regexp_source=%s concurrent_source=%s",
+                jit_on ? 1 : 0, (jit_on && jit_dfg) ? 1 : 0,
+                (jit_on && regexp_jit) ? 1 : 0,
+                (jit_on && concurrent_jit) ? 1 : 0,
+                jit_source ? jit_source : "default-on",
+                regexp_source ? regexp_source : "default-off",
+                concurrent_source ? concurrent_source : "default-off");
     }
     {
         /* Diagnostic only. Compile-time reporting is disabled by default
@@ -1702,6 +1721,65 @@ static void configure_wpe_child_environment(void)
         app_log("GATE8_JSC_JIT_SCALE percent=%ld env=%s source=%s",
                 scale_percent, scale_env,
                 scale_source ? scale_source : "default");
+    }
+    {
+        /* Optional exact pre-scale warm-up thresholds. JSC applies
+         * jitPolicyScale after parsing these values, so a configured 500
+         * with scale=75 becomes an effective threshold near 375. "default"
+         * leaves the upstream 2.40.5 value untouched. */
+        char baseline_buf[24];
+        char dfg_buf[24];
+        const char *baseline_source = NULL;
+        const char *dfg_source = NULL;
+        static char baseline_env[24];
+        static char dfg_env[24];
+        long baseline_threshold = -1;
+        long dfg_threshold = -1;
+
+        if (read_config_text(LOG_DIR "/jsc-baseline-threshold.txt",
+                    "data/jsc-baseline-threshold.txt",
+                    baseline_buf, sizeof(baseline_buf), &baseline_source) &&
+                strcasecmp(baseline_buf, "default") != 0) {
+            char *end = NULL;
+            long parsed = strtol(baseline_buf, &end, 10);
+            if (end != baseline_buf && *end == '\0' && parsed >= 10 && parsed <= 5000)
+                baseline_threshold = parsed;
+            else
+                app_log("GATE8_JSC_BASELINE_THRESHOLD_INVALID raw=%s fallback=default",
+                        baseline_buf);
+        }
+        if (read_config_text(LOG_DIR "/jsc-dfg-threshold.txt",
+                    "data/jsc-dfg-threshold.txt",
+                    dfg_buf, sizeof(dfg_buf), &dfg_source) &&
+                strcasecmp(dfg_buf, "default") != 0) {
+            char *end = NULL;
+            long parsed = strtol(dfg_buf, &end, 10);
+            if (end != dfg_buf && *end == '\0' && parsed >= 20 && parsed <= 20000)
+                dfg_threshold = parsed;
+            else
+                app_log("GATE8_JSC_DFG_THRESHOLD_INVALID raw=%s fallback=default",
+                        dfg_buf);
+        }
+
+        unsetenv("JSC_thresholdForJITAfterWarmUp");
+        unsetenv("JSC_thresholdForOptimizeAfterWarmUp");
+        unsetenv("JSC_thresholdForOptimizeAfterLongWarmUp");
+        unsetenv("JSC_thresholdForOptimizeSoon");
+        if (baseline_threshold >= 0) {
+            snprintf(baseline_env, sizeof(baseline_env), "%ld", baseline_threshold);
+            setenv("JSC_thresholdForJITAfterWarmUp", baseline_env, 1);
+        }
+        if (dfg_threshold >= 0) {
+            snprintf(dfg_env, sizeof(dfg_env), "%ld", dfg_threshold);
+            setenv("JSC_thresholdForOptimizeAfterWarmUp", dfg_env, 1);
+            setenv("JSC_thresholdForOptimizeAfterLongWarmUp", dfg_env, 1);
+            setenv("JSC_thresholdForOptimizeSoon", dfg_env, 1);
+        }
+        app_log("GATE8_JSC_THRESHOLDS baseline=%s dfg=%s scale_applies=1 baseline_source=%s dfg_source=%s",
+                baseline_threshold >= 0 ? baseline_env : "default",
+                dfg_threshold >= 0 ? dfg_env : "default",
+                baseline_source ? baseline_source : "default",
+                dfg_source ? dfg_source : "default");
     }
     {
         /* The QNX Nettle build cannot auto-detect ARM features through
