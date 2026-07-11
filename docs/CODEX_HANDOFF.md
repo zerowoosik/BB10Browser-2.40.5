@@ -15,13 +15,11 @@
 | 항목 | 현재 값 |
 |---|---|
 | 저장소 | `/Users/zerowoo6/blackberry/dev/BB10Browser` |
-| 앱 실행 코드 기준 | `bc871f1` (b89 저비용 시작/TLS 최적화) |
+| 앱 실행 코드 기준 | `9f198eb` (b90 signed-app Nettle benchmark) |
 | 저장소 정리 기준 | `ada5b69` 이후 문서 단일화 작업 포함 |
 | 설치 확인 기기 | Q20 `BLACKBERRY-2DEB` |
-| 설치 버전 | `1.0.0.88`, `progress::100`, `result::success` |
-| b88 BAR SHA-256 | `5fb6bacca81858e167fdac0a8c38f8ca8bab0aa8d061b64ecdb0a8cd136a4de6` |
-| b89 빌드 상태 | Windows BAR 생성·검증 완료, **기기 미설치** |
-| b89 BAR SHA-256 | `70c55f430f8093bdaee3589c7ceb63cd27e0c282a644639ae06c26806c05e520` |
+| 설치 버전 | `1.0.0.90`, `progress::100`, `result::success` |
+| b90 BAR SHA-256 | `82edc69f9df6de6a3b6bc72f425c5834fa7542511305bd6fc78118119685467f` |
 | 엔진 | WPE WebKit 2.40.5, real baseline+DFG JIT 포함 |
 | 물리 패널 | 720x720 |
 | WebKit 표시 영역 | 720x640 (상단 네이티브 툴바 80px 제외) |
@@ -29,8 +27,8 @@
 | 최신 관측 시각 | `Jul 11 18:33:38 KST 2026` |
 | 최신 관측 상태 | 앱/WebProcess/NetworkProcess 실행 중, 커널 리셋 없음 |
 
-현재 기기는 b88이며 b89 BAR는 아직 설치하지 않았다. 따라서 아래 기기 관측은
-b88 기준이다. 기기의
+현재 Q20에는 b90이 설치되어 있으며 아래 성능 관측은 benchmark 추가 전의
+b88/b89 실행을 기준으로 한다. 기기의
 `ua.txt`에는 아래 저사양 UA A/B 값이 들어가 있다. 이는 **런타임 설정 실험**이며
 BAR나 git 소스 변경이 아니다.
 
@@ -227,9 +225,9 @@ ENABLE_C_LOOP=OFF
   - Nettle만 증분 재빌드했으며 WebKit 전체 재빌드는 하지 않았다.
   - 런타임 `libnettle.so.8` SHA-256:
     `cb37d36affd85d575c191a6b0623c9c5e53576fd907f08d724d9af16427fca1c`
-- ARM용 AES-128/SHA-256 microbenchmark도 생성했다. Windows 위치는
-  `.bb10-build/nettle-benchmark/nettle-benchmark`이며 아직 기기에 복사하거나
-  실행하지 않았다.
+- ARM용 AES-128/SHA-256 standalone microbenchmark도 생성했다. Windows 위치는
+  `.bb10-build/nettle-benchmark/nettle-benchmark`다. writable storage로 복사한
+  ELF는 BB10 신뢰 실행 정책에 막혀 실행되지 않아 b90에서 앱 내장형으로 바꿨다.
 
 ### b90 — 서명된 앱 내 Nettle microbenchmark
 
@@ -277,6 +275,10 @@ b89에서 새로 인식하는 파일은 아직 기기에 만들지 않았다.
 | `dns-prefetch.txt` | `off` | `naver`일 때 Naver/Pstatic DNS 사전 조회 |
 | `nettle-mode.txt` | `armv7-neon` | QNX에서 ARMv7/NEON crypto dispatch 강제 |
 | `nettle-benchmark.txt` | `off` | 앱 시작 전 현재 Nettle profile AES/SHA-256 진단 |
+
+b90 설치 직후 첫 측정을 위해 Q20에는 `nettle-benchmark.txt=on`을 만들었다.
+`nettle-mode.txt`는 없으므로 첫 실행은 기본 `armv7-neon` profile을 측정한다.
+측정이 끝나면 `legacy` 별도 실행까지 비교한 뒤 benchmark를 `off`로 되돌린다.
 
 동적 페이싱은 load/active 33ms, idle 99ms, deep-idle 500ms로 변한다.
 child stdio는 기본 `/dev/shmem/wpe-child-*`에 기록되어 재부팅 시 사라진다.
