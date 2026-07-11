@@ -1,4 +1,4 @@
-# BB10Browser — 최신 인계 문서 (b99, 2026-07-12)
+# BB10Browser — 최신 인계 문서 (b100, 2026-07-12)
 
 이 문서는 BB10Browser의 유일한 canonical 인계서다. b81 기반의 과거 handoff와
 완료된 JSC/WPE/WebKit 중간 gate 문서는 현재 코드·빌드 스크립트에 반영된 뒤
@@ -15,37 +15,27 @@
 | 항목 | 현재 값 |
 |---|---|
 | 저장소 | `/Users/zerowoo6/blackberry/dev/BB10Browser` |
-| 앱 실행 코드 기준 | `6c45e12` (b99 quiet WPE runtime, buildId 99) |
-| WPE runtime 기준 | `6c45e12` (normal trace 기본 OFF, failure log 유지) |
+| 앱 실행 코드 기준 | `c382a04` (b100 native content filter, buildId 100) |
+| WPE runtime 기준 | `6c45e12` 계열 b99 runtime (normal trace 기본 OFF, failure log 유지) |
 | 설치 확인 기기 | Q20 `BLACKBERRY-2DEB` |
-| 설치 버전 | `1.0.0.98`, `progress::100`, `result::success` |
-| b98 BAR SHA-256 | `d52492b8d28f009b05de7fb8734d690072ceb901d42212d8fb1910b6da25eaa5` |
-| 설치 WebKit DSO | 36,798,244 bytes, SHA-256 `c744225c40f4b222344b52a93950817878ca8c3702cb0395f42e5e2c43749186` |
-| 대기 중인 b99 BAR | 43,196,757 bytes, SHA-256 `242c384b2392576db125a0b2244991532f7f96fa4b9a5e44f2326970609c8d3d` |
+| 설치 버전 | `1.0.0.100`, `progress::100`, `result::success` |
+| b100 BAR | `1.0.0.100`, SHA-256 `1a32a8d1d470325d5774e96c7e12ab1d0b93a8db3d5443b090912d0e0bec5618` |
 | b99 WebKit DSO | 36,798,020 bytes, SHA-256 `924781d6ec5be161f289498369f9acf7fe87b8dcf5702aef9663e99f22012765` |
 | 엔진 | WPE WebKit 2.40.5, real baseline+DFG JIT 포함 |
 | 물리 패널 | 720x720 |
 | WebKit 표시 영역 | 720x640 (상단 네이티브 툴바 80px 제외) |
 | 최신 관측 BootTime | `Jul 11 20:06:33 KST 2026` |
-| 최신 관측 시각 | `Jul 12 04:49 KST 2026` |
-| 최신 관측 상태 | b98 실행 중, b99 빌드 완료·설치 대기, 커널 리셋 없음 |
+| 최신 관측 시각 | `Jul 12 06:15 KST 2026` |
+| 최신 관측 상태 | b100 설치 완료, 앱 미실행, Q20 생존 |
 
-현재 Q20에는 b98이 설치되어 있고 b99는 BAR 빌드까지만 끝났다. 실행 중인 앱을
-AI가 종료하지 않는 원칙 때문에 사용자가 앱을 닫은 뒤 설치해야 한다. 기기의
-`ua.txt`에는 아래 저사양 UA A/B 값이 들어가 있다. 이는 **런타임 설정 실험**이며
-BAR나 git 소스 변경이 아니다.
+현재 b100 BAR 빌드·manifest 검증·Q20 설치까지 완료했다. 설치 전 BerryBrowserWPE와
+모든 WebProcess/NetworkProcess가 종료된 것을 확인했고, AI는 앱을 실행하지 않았다.
 
 2026-07-11 저장소 정리에서 완료된 일회성 인계/체크포인트 문서와 미참조
 카메라 캡처를 제거했고, Mac의 ignored `.bb10-build` 캐시 약 849MB도 삭제했다.
 현재 git은 바이너리 라이브러리/BAR를 추적하지 않으며 제품 패키징은 standalone
 JSC 경로 없이 WPE runtime 하나로 통일됐다. 실제 재빌드 자산은 Windows Docker
 named volume에 유지된다.
-
-```text
-Mozilla/5.0 (Linux; Android 8.1.0; SM-J260N Build/M1AJB)
-AppleWebKit/537.36 (KHTML, like Gecko)
-Chrome/74.0.3729.157 Mobile Safari/537.36
-```
 
 ## 2. 반드시 지킬 운영 경계
 
@@ -407,8 +397,32 @@ ENABLE_C_LOOP=OFF
   `CACHEFLUSH_SOURCE_VERIFY qnx_msync=present`, `WPE_2405_JIT_BUILD_OK`를 확인했다.
   패키징된 DSO에서 shared `debug.log` 문자열은 없고
   `BB10_WPE_DIAGNOSTIC_TRACE` 게이트는 존재한다.
-- b99 BAR는 빌드 완료했으나 아직 설치하지 않았다. 설치 전 반드시 app,
+- b99 quiet runtime은 이후 b100 BAR에 그대로 포함됐다. 설치 전 반드시 app,
   WPEWebProcess, WPENetworkProcess가 모두 종료됐는지 확인한다.
+
+### b100 — 범용 네이티브 콘텐츠 필터·초기 DOM 비용 제거·한/A 복구 (`c382a04`)
+
+- 실제 패키징된 WPE 2.40.5 DSO에서 다음 공개 심볼을 확인한 뒤 앱에서 동적
+  해석한다: `webkit_user_content_filter_store_*`,
+  `webkit_user_content_manager_add_filter`, `webkit_user_content_filter_unref`.
+- `assets/content-blocker.json`은 Naver 전용 DOM 조작이 아니라 광고망·분석망과
+  보수적인 third-party ad/tracker URL을 요청 전 차단하는 범용 규칙이다.
+- `content-filter.txt=off`가 즉시 rollback이다. 기본은 on이다.
+- 첫 실행만 JSON을 `data/content-filters`에 컴파일해 저장하고, 다음 실행부터는
+  `bb10browser-general-v1` compiled filter를 읽는다. 지속적인 HTTP 디스크 캐시는
+  여전히 0이며, 필터 저장은 버전당 한 번만 발생한다.
+- AdGuard/EasyList 원문 문법을 WPE가 직접 읽는 것은 아니다. 대형 목록을 쓰려면
+  호스트 빌드 시 WebKit content-blocker JSON으로 변환해야 한다. 현재는 시작 비용과
+  오탐을 제한한 내장 범용 규칙부터 적용한다.
+- 모든 DOM 자손에 강제 폰트를 매기던 selector를 제거했다. 글꼴은 `html/body`와
+  폼 컨트롤에서 상속시키며, font preload MutationObserver는 최대 3초 뒤 종료한다.
+- commit-time `tveta` 등 사이트별 iframe 제거 코드는 삭제했다. 차단은 네트워크
+  필터 한 경로로 통일한다.
+- 한/A badge가 비었던 원인은 Malgun Gothic 경로가 `/usr/fonts/...`로 잘못돼
+  있었기 때문이다. Term49와 같은 U+D55C 직접 렌더링을 유지하면서 실제 BB10
+  경로 `/base/usr/fonts/font_repository/monotype/malgun.ttf`로 고쳤다.
+- BAR manifest에서 `native/assets/content-blocker.json`과 version `1.0.0.100`을
+  확인했다.
 
 ## 4. 현재 기기 설정값
 
@@ -423,29 +437,34 @@ ENABLE_C_LOOP=OFF
 | `render-downscale.txt` | `100` | 네이티브 1:1 렌더 |
 | `device-scale-factor.txt` | `1` | CSS/device scale 1 |
 | `nicosia-painting-threads.txt` | `1` | painting worker 1 |
-| `zoom-level.txt` | `100` | 페이지 확대 없음 |
+| `zoom-level.txt` | `150` | Q20/Q5 요청 배율; 렌더 surface는 720x640 유지 |
 | `scroll-invert.txt` | `off` | 자연스러운 손가락 방향 |
 | `upload-band-kb.txt` | `512` | 현재 공격적 업로드 밴드 |
 | `upload-budget.txt` | `67108864` | 64MB마다 업로드 glFinish drain |
 | `gpu-fence.txt` | `4` | 매 4번째 frame complete에서 glFinish |
+| `texture-budget-mb.txt` | `160` | GL texture 생존 예산 |
 | `jsc-jit.txt` | `dfg` | baseline+DFG 허용 |
 | `jsc-ram.txt` | `512` | JSC RAM cap 512MB |
 | `nettle-mode.txt` | `legacy` | Q20 실측상 더 빠른 Nettle 자동/legacy 경로 |
 | `nettle-benchmark.txt` | `off` | 완료된 앱 내 AES/SHA 진단 비활성 |
 | `tile-coalesce.txt` | `on` | 중복 tile update 합치기 |
-| `active-frame-ms.txt` | `33` | active 약 30fps |
+| `active-frame-ms.txt` | `16` | 터치/스크롤 활성 구간 약 60fps |
+| `loading-frame-ms.txt` | `33` | 로딩 구간 약 30fps |
+| `all-frame-ms.txt` | `off` | 유휴까지 60fps로 강제하지 않음 |
 | `min-frame-ms.txt` | `33` | startup frame 하한 33ms |
 | `cache-model.txt` | `0` | remote resource cache off |
 | `page-cache.txt` | `off` | back/forward page cache off |
-| `ua.txt` | Android 8.1 / Chrome 74 | **현재 A/B 실험값** |
+| `ua.txt` | 파일 없음 | 코드 기본 Android 10 / Chrome 120 범용 UA |
 | `document-start-fast-policy.txt` | `on` | b91 조기 Malgun/animation/font-preload 정책 |
-| `loading-cover-poll-ms.txt` | `250` | b91 FCP cover A/B 주기 |
-| `preconnect.txt` | `naver` | b91 Pstatic 핵심 2호스트 preconnect |
+| `loading-cover-poll-ms.txt` | `500` | FCP probe IPC를 초당 2회로 제한 |
+| `preconnect.txt` | `off` | 사이트 전용 preconnect 비활성 |
+| `dns-prefetch.txt` | `off` | 사이트 전용 DNS 목록 비활성 |
+| `content-filter.txt` | `on` | b100 범용 요청 전 광고·분석 차단 |
 | `jsc-regexp-jit.txt` | `off` | b92 첫 실행은 RegExp JIT 비활성 |
-| `jsc-concurrent-jit.txt` | `off` | b92 첫 실행은 Concurrent JIT 비활성 |
+| `jsc-concurrent-jit.txt` | `on` | 단일 A/B에서 채택한 concurrent compile |
 | `jsc-baseline-threshold.txt` | `default` | b92 첫 실행은 upstream threshold 유지 |
 | `jsc-dfg-threshold.txt` | `default` | b92 첫 실행은 upstream threshold 유지 |
-| `jsc-jit-scale.txt` | `75` | b92 첫 A/B 대상 |
+| `jsc-jit-scale.txt` | `100` | upstream JIT threshold; 75 A/B 이득 없음 |
 | `max-connections-per-host.txt` | `8` | b98 첫 Soup2 호스트별 연결 A/B |
 | `max-connections-total.txt` | `32` | b98 첫 Soup2 전체 연결 A/B |
 | `memory-resource-cache-mb.txt` | `32` | 디스크 0 유지, WebCore RAM 캐시 정확히 32MB |
@@ -453,6 +472,7 @@ ENABLE_C_LOOP=OFF
 | `webkit-ipc-trace.txt` | `off` | 시작 IPC trace 비활성; on도 RAM stderr만 사용 |
 | `pinch-zoom.txt` | `on` | 두 손가락 WebKit page zoom 활성 |
 | `touch-highlight.txt` | `on` | all-frame 클릭 피드백 활성 |
+| `language.txt` | `ko-KR` | 선호 언어·navigator language 한국어 |
 
 b89~b93에서 추가된 노브의 코드 기본값은 다음과 같다.
 
