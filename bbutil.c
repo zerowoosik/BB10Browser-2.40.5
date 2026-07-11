@@ -332,7 +332,8 @@ nextp2(int x)
     return val;
 }
 
-font_t* bbutil_load_font(const char* path, int point_size, int dpi) {
+static font_t* bbutil_load_font_internal(const char* path, int point_size, int dpi,
+        unsigned long extra_codepoint) {
     FT_Library library;
     FT_Face face;
     int c;
@@ -386,7 +387,8 @@ font_t* bbutil_load_font(const char* path, int point_size, int dpi) {
 
     //First calculate the max width and height of a character in a passed font
     for(c = 0; c < 128; c++) {
-        if(FT_Load_Char(face, c, FT_LOAD_RENDER)) {
+        unsigned long codepoint = c == 127 && extra_codepoint ? extra_codepoint : (unsigned long)c;
+        if(FT_Load_Char(face, codepoint, FT_LOAD_RENDER)) {
             fprintf(stderr, "FT_Load_Char failed\n");
             free(font);
             return NULL;
@@ -422,7 +424,8 @@ font_t* bbutil_load_font(const char* path, int point_size, int dpi) {
 
     // Fill font texture bitmap with individual bmp data and record appropriate size, texture coordinates and offsets for every glyph
     for(c = 0; c < 128; c++) {
-        if(FT_Load_Char(face, c, FT_LOAD_RENDER)) {
+        unsigned long codepoint = c == 127 && extra_codepoint ? extra_codepoint : (unsigned long)c;
+        if(FT_Load_Char(face, codepoint, FT_LOAD_RENDER)) {
             fprintf(stderr, "FT_Load_Char failed\n");
             free(font);
             return NULL;
@@ -471,6 +474,15 @@ font_t* bbutil_load_font(const char* path, int point_size, int dpi) {
 
     font->initialized = 1;
     return font;
+}
+
+font_t* bbutil_load_font(const char* path, int point_size, int dpi) {
+    return bbutil_load_font_internal(path, point_size, dpi, 0);
+}
+
+font_t* bbutil_load_font_with_extra_glyph(const char* path, int point_size,
+        int dpi, unsigned long extra_codepoint) {
+    return bbutil_load_font_internal(path, point_size, dpi, extra_codepoint);
 }
 
 void bbutil_render_text(font_t* font, const char* msg, float x, float y, float r, float g, float b, float a) {

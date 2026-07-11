@@ -17,6 +17,7 @@ BAR_RELEASE := $(APP_NAME)-Device-Release-unsigned.bar
 WPE_RUNTIME_LIB_SRC := .bb10-build\wpe-runtime\qnx-arm-wpe-smoke\lib
 WPE_RUNTIME_LIBEXEC_SRC := .bb10-build\wpe-runtime\qnx-arm-wpe-smoke\libexec
 WPE_BACKEND_LIB_SRC := .bb10-build\wpe-backend-bb10
+WPE_DEPS_PREFIX := .bb10-build/wpe-deps/qnx-arm
 RUNTIME_PACKAGE_LIB_DIR := package\runtime-lib
 RUNTIME_PACKAGE_LIBEXEC_DIR := package\runtime-libexec
 
@@ -24,6 +25,8 @@ SRCS := main.c bbutil.c hangul.c
 COMMON_CFLAGS := -Vgcc_ntoarmv7le -Wall -Wextra \
 	-DUSING_GL20 \
 	-I$(QNX_TARGET)/usr/include/freetype2 \
+	-I$(WPE_DEPS_PREFIX)/include/glib-2.0 \
+	-I$(WPE_DEPS_PREFIX)/lib/glib-2.0/include \
 	-I$(QNX_TARGET)/../target-override/armle-v7/usr/include \
 	-I$(QNX_TARGET)/../target-override/usr/include
 DEBUG_CFLAGS := $(COMMON_CFLAGS) -g -O2
@@ -31,7 +34,8 @@ RELEASE_CFLAGS := $(COMMON_CFLAGS) -O2 -fstack-protector-strong -D_FORTIFY_SOURC
 
 COMMON_LDFLAGS := -L$(QNX_TARGET)/../target-override/armle-v7/lib \
 	-L$(QNX_TARGET)/../target-override/armle-v7/usr/lib \
-	-lbps -lscreen -lEGL -lGLESv2 -lfreetype -lpng -lm
+	-L$(WPE_DEPS_PREFIX)/lib \
+	-lbps -lscreen -lEGL -lGLESv2 -lfreetype -lpng -lgobject-2.0 -lglib-2.0 -lm
 RELEASE_LDFLAGS := -Wl,-z,relro -Wl,-z,now -pie
 
 .PHONY: all debug release clean prepare-wpe-runtime package-debug package-dev package-wpe-smoke package-release list-bar list-manifest

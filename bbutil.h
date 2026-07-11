@@ -66,6 +66,14 @@ screen_window_t bbutil_screen_window(void);
 font_t* bbutil_load_font(const char* font_file, int point_size, int dpi);
 
 /**
+ * Loads the normal ASCII atlas and maps one extra Unicode glyph to byte 0x7f.
+ * This keeps the tiny native overlay renderer byte-oriented while allowing a
+ * single system-font status glyph such as Korean "han" to be rendered.
+ */
+font_t* bbutil_load_font_with_extra_glyph(const char* font_file, int point_size,
+        int dpi, unsigned long extra_codepoint);
+
+/**
  * Destroys the passed font
  * @param font to be destroyed
  */

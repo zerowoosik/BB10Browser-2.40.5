@@ -17,6 +17,8 @@
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 
+#include <glib-object.h>
+
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -39,7 +41,7 @@
 #include "hangul.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b96"
+#define APP_VERSION "b97"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -71,6 +73,9 @@
 #define SHARED_CA_CERT_FILE LOG_DIR "/cacert.pem"
 #define SANDBOX_LOG_DIR "data/logs"
 #define SANDBOX_DEBUG_LOG_FILE SANDBOX_LOG_DIR "/debug.log"
+#define INPUT_BRIDGE_SCRIPT_FILE "assets/input-bridge.js"
+#define INPUT_BRIDGE_SCRIPT_MAX_BYTES 32768
+#define BB10_INDICATOR_FONT "/usr/fonts/font_repository/monotype/malgun.ttf"
 
 /* b78: where child (WebProcess/NetworkProcess) stdio logs live. Default RAM
  * (/dev/shmem) - flash-backed child logs kept feeding the devb-sdmmc
@@ -99,6 +104,8 @@ static char g_wpe_pacing_file[WPE_PACING_PATH_LEN];
 #define BROWSER_GOV_SUSPEND_MB 680
 #define BROWSER_GOV_RESUME_MB 720
 #define BROWSER_GOV_INTERACTION_GRACE_MS 15000
+#define BROWSER_GOV_POST_LOAD_GRACE_MS 60000
+#define BROWSER_GOV_EDITOR_IDLE_GRACE_MS 60000
 #define BROWSER_GOV_CACHE_CLEAR_INTERVAL_MS 30000
 #define BROWSER_RECOVER_WINDOW_MS 60000
 #define BROWSER_RECOVER_MAX_PER_WINDOW 2
@@ -209,6 +216,10 @@ typedef void (*WebKitWebContextSetCacheModelFn)(void *context, int cache_model);
 typedef void (*WebKitWebContextClearCacheFn)(void *context);
 typedef void (*WebKitWebContextPrefetchDNSFn)(void *context, const char *hostname);
 typedef void (*WebKitWebViewTerminateWebProcessFn)(void *view);
+typedef GType (*WebKitInputMethodContextGetTypeFn)(void);
+typedef void (*WebKitWebViewSetInputMethodContextFn)(void *view, void *context);
+typedef void *(*WebKitInputMethodUnderlineNewFn)(unsigned int start_offset,
+        unsigned int end_offset);
 typedef void *(*WebKitMemoryPressureSettingsNewFn)(void);
 typedef void (*WebKitMemoryPressureSettingsSetMemoryLimitFn)(void *settings, unsigned int memory_limit_mb);
 typedef void (*WebKitMemoryPressureSettingsSetDoubleFn)(void *settings, double value);
@@ -395,6 +406,9 @@ typedef struct {
     int browser_touch_start_y;
     bool browser_page_suspended;
     bool browser_engine_parked;
+    bool browser_editor_active;
+    bool browser_editor_rich;
+    long long browser_editor_last_activity_ms;
     long long browser_governor_interaction_grace_until_ms;
     long long browser_last_cache_clear_ms;
     long long browser_last_memdump_ms;
@@ -451,6 +465,7 @@ typedef struct {
 
 static screen_context_t g_screen_context;
 static font_t *g_font;
+static font_t *g_indicator_font;
 static app_state_t g_state;
 static FILE *g_debug_log;
 static FILE *g_touch_log;
@@ -537,6 +552,9 @@ static WebKitSettingsSetBoolFn g_webkit_settings_set_enable_developer_extras_fn;
 static WebKitSettingsSetBoolFn g_webkit_settings_set_enable_write_console_messages_to_stdout_fn;
 static WebKitWebContextSetCacheModelFn g_webkit_web_context_set_cache_model_fn;
 static WebKitWebViewTerminateWebProcessFn g_webkit_web_view_terminate_web_process_fn;
+static WebKitInputMethodContextGetTypeFn g_webkit_input_method_context_get_type_fn;
+static WebKitWebViewSetInputMethodContextFn g_webkit_web_view_set_input_method_context_fn;
+static WebKitInputMethodUnderlineNewFn g_webkit_input_method_underline_new_fn;
 static WebKitWebViewRunJavascriptFn g_webkit_web_view_run_javascript_fn;
 static WebKitWebViewRunJavascriptFinishFn g_webkit_web_view_run_javascript_finish_fn;
 static WebKitJavascriptResultGetJSValueFn g_webkit_javascript_result_get_js_value_fn;
@@ -546,6 +564,12 @@ static WebKitConsoleMessageGetTextFn g_webkit_console_message_get_text_fn;
 static WebKitConsoleMessageGetSourceIdFn g_webkit_console_message_get_source_id_fn;
 static WebKitConsoleMessageGetLineFn g_webkit_console_message_get_line_fn;
 static WebKitConsoleMessageGetLevelFn g_webkit_console_message_get_level_fn;
+static void *g_native_input_context;
+static bool g_native_input_context_focused;
+static GQuark g_native_input_context_data_quark;
+static unsigned int g_input_bridge_sequence;
+static long long g_input_result_last_log_ms;
+static unsigned int g_input_result_suppressed;
 static GFreeFn g_g_free_fn;
 static long long g_console_last_log_ms;
 static unsigned int g_console_suppressed;
@@ -563,6 +587,36 @@ static void *g_wpe_renderer_backend;
 static void *g_wpe_renderer_target;
 
 typedef struct {
+    char preedit_utf8[16];
+    bool preedit_enabled;
+    bool preedit_started;
+} bb10_native_input_context_data_t;
+
+/* Public WebKitInputMethodContextClass layout in WebKit 2.40. The parent type
+ * and all functions are still resolved from the packaged WPE DSO at runtime;
+ * this compatibility view only supplies the documented virtual methods for
+ * our small app-side input method subclass. */
+typedef struct {
+    GObjectClass parent_class;
+    void (*preedit_started)(void *context);
+    void (*preedit_changed)(void *context);
+    void (*preedit_finished)(void *context);
+    void (*committed)(void *context, const char *text);
+    gboolean (*delete_surrounding)(void *context, int offset, guint n_chars);
+    void (*set_enable_preedit)(void *context, gboolean enabled);
+    void (*get_preedit)(void *context, gchar **text, GList **underlines,
+            guint *cursor_offset);
+    gboolean (*filter_key_event)(void *context, void *key_event);
+    void (*notify_focus_in)(void *context);
+    void (*notify_focus_out)(void *context);
+    void (*notify_cursor_area)(void *context, int x, int y, int width, int height);
+    void (*notify_surrounding)(void *context, const char *text, guint length,
+            guint cursor_index, guint selection_index);
+    void (*reset)(void *context);
+    void *reserved[8];
+} webkit_input_method_context_class_compat_t;
+
+typedef struct {
     int renderer_fd;
     uint32_t width;
     uint32_t height;
@@ -577,6 +631,7 @@ static wpe_html_smoke_state_t g_wpe_html_smoke = {
 static long long now_ms(void);
 static void app_log(const char *format, ...);
 static void pump_glib_main_context(const char *reason, unsigned passes);
+static void browser_setup_native_input_context(void);
 
 static void copy_shared_debug_tail_to_path(const char *path)
 {
@@ -768,6 +823,54 @@ static bool read_text_file_trimmed(const char *path, char *output, size_t output
     output[bytes_read] = '\0';
     trim_ascii_text(output);
     return output[0] != '\0';
+}
+
+static char *read_text_file_allocated(const char *path, size_t max_bytes,
+        size_t *length_out)
+{
+    char *buffer;
+    size_t total = 0;
+    ssize_t bytes_read;
+    int fd;
+
+    if (length_out) {
+        *length_out = 0;
+    }
+    if (!path || max_bytes == 0) {
+        return NULL;
+    }
+    fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        return NULL;
+    }
+    buffer = (char *)malloc(max_bytes + 1);
+    if (!buffer) {
+        close(fd);
+        return NULL;
+    }
+    while (total < max_bytes) {
+        bytes_read = read(fd, buffer + total, max_bytes - total);
+        if (bytes_read < 0) {
+            free(buffer);
+            close(fd);
+            return NULL;
+        }
+        if (bytes_read == 0) {
+            break;
+        }
+        total += (size_t)bytes_read;
+    }
+    close(fd);
+    if (total == 0 || total == max_bytes) {
+        free(buffer);
+        errno = total == max_bytes ? EFBIG : EINVAL;
+        return NULL;
+    }
+    buffer[total] = '\0';
+    if (length_out) {
+        *length_out = total;
+    }
+    return buffer;
 }
 
 static bool read_config_text(const char *shared_path,
@@ -3888,6 +3991,8 @@ static void browser_install_document_start_policy(void)
     const char *touch_source = NULL;
     bool policy_enabled = true;
     bool preconnect_naver = false;
+    char *input_bridge_script = NULL;
+    size_t input_bridge_length = 0;
     void *manager;
     void *content;
 
@@ -3944,6 +4049,27 @@ static void browser_install_document_start_policy(void)
         app_log("GATE5_LANGUAGE_SCRIPT requested=%s installed=%d",
                 g_browser_language, content ? 1 : 0);
     }
+
+    input_bridge_script = read_text_file_allocated(INPUT_BRIDGE_SCRIPT_FILE,
+            INPUT_BRIDGE_SCRIPT_MAX_BYTES, &input_bridge_length);
+    if (input_bridge_script && g_webkit_user_script_new_fn &&
+            g_webkit_user_script_unref_fn) {
+        /* ALL_FRAMES=0 is essential: WebKit performs the injection inside
+         * every origin, so the bridge can reach cross-origin editor frames
+         * without violating same-origin DOM access from the top document. */
+        content = g_webkit_user_script_new_fn(input_bridge_script, 0, 0, NULL, NULL);
+        if (content) {
+            g_webkit_user_content_manager_add_script_fn(manager, content);
+            g_webkit_user_script_unref_fn(content);
+        }
+        app_log("GATE9_INPUT_BRIDGE installed=%d frames=all bytes=%u path=%s",
+                content ? 1 : 0, (unsigned int)input_bridge_length,
+                INPUT_BRIDGE_SCRIPT_FILE);
+    } else {
+        app_log("GATE9_INPUT_BRIDGE installed=0 errno=%d path=%s",
+                errno, INPUT_BRIDGE_SCRIPT_FILE);
+    }
+    free(input_bridge_script);
 
     if (policy_enabled && g_webkit_user_style_sheet_new_fn &&
             g_webkit_user_style_sheet_unref_fn && g_webkit_user_script_new_fn &&
@@ -4062,6 +4188,8 @@ static void webkit_load_changed_cb(void *web_view, int load_event, void *user_da
             g_state.browser_dom_probes = 0;
             g_state.browser_last_dom_probe_ms = 0;
             g_state.browser_last_heartbeat_ms = 0;
+            g_state.browser_editor_active = false;
+            g_state.browser_editor_rich = false;
             /* Every navigation owns a fresh timeout/progress clock. b93 kept
              * the first navigation timestamp and reported immediate 120s
              * timeouts on later clicks. */
@@ -4090,6 +4218,11 @@ static void webkit_load_changed_cb(void *web_view, int load_event, void *user_da
             g_state.browser_load_in_progress = false;
             g_state.browser_load_progress_pct = 100;
             g_state.browser_last_load_finish_ms = now_ms();
+            if (g_state.browser_governor_interaction_grace_until_ms <
+                    g_state.browser_last_load_finish_ms + BROWSER_GOV_POST_LOAD_GRACE_MS) {
+                g_state.browser_governor_interaction_grace_until_ms =
+                    g_state.browser_last_load_finish_ms + BROWSER_GOV_POST_LOAD_GRACE_MS;
+            }
             g_state.browser_repaint_nudge_pending = true;
             g_state.browser_post_load_probes = 0;
             g_state.browser_load_timed_out = false;
@@ -4099,6 +4232,9 @@ static void webkit_load_changed_cb(void *web_view, int load_event, void *user_da
             app_log("GATE5_LOAD_FINISHED title=%s url=%s",
                     g_state.browser_title[0] ? g_state.browser_title : "(untitled)",
                     g_state.browser_committed_url[0] ? g_state.browser_committed_url : "(unknown)");
+            app_log("GATE9_POST_LOAD_GRACE ms=%d soft_suspend_mb=%d hard_guard_mb=%d",
+                    BROWSER_GOV_POST_LOAD_GRACE_MS, BROWSER_GOV_SUSPEND_MB,
+                    g_state.browser_mem_guard_mb);
             browser_apply_fast_page_policy("load-finished");
             browser_probe_language();
             browser_probe_waterfall("load-finished");
@@ -4350,9 +4486,17 @@ static void browser_governor_resume_page(app_state_t *state, const char *reason)
  * animations, rendering) when it narrows further, resume with hysteresis. */
 static void browser_run_memory_governor(app_state_t *state, long long free_mb, long long now)
 {
+    bool post_load_grace;
+    bool editor_grace;
+
     if (state->browser_engine_parked) {
         return;
     }
+    post_load_grace = state->browser_last_load_finish_ms > 0 &&
+        now - state->browser_last_load_finish_ms < BROWSER_GOV_POST_LOAD_GRACE_MS;
+    editor_grace = state->browser_editor_active ||
+        (state->browser_editor_last_activity_ms > 0 &&
+         now - state->browser_editor_last_activity_ms < BROWSER_GOV_EDITOR_IDLE_GRACE_MS);
     if (free_mb < BROWSER_GOV_CACHE_CLEAR_MB &&
             g_webkit_web_context_clear_cache_fn && g_webkit_context &&
             (state->browser_last_cache_clear_ms <= 0 ||
@@ -4370,6 +4514,8 @@ static void browser_run_memory_governor(app_state_t *state, long long free_mb, l
      * real runaway WebProcess. */
     if (!state->browser_page_suspended &&
             !state->browser_load_in_progress &&
+            !post_load_grace &&
+            !editor_grace &&
             free_mb < BROWSER_GOV_SUSPEND_MB &&
             now >= state->browser_governor_interaction_grace_until_ms) {
         browser_governor_suspend_page(state, free_mb);
@@ -4976,9 +5122,55 @@ static int webkit_console_message_cb(void *web_view, void *message, void *user_d
         g_webkit_console_message_get_line_fn(message) : 0;
     int level = g_webkit_console_message_get_level_fn ?
         g_webkit_console_message_get_level_fn(message) : -1;
+    int active = 0;
+    int ok = 0;
+    char kind[16] = "none";
 
     (void)web_view;
     (void)user_data;
+    if (text && strncmp(text, "BB10_INPUT_FOCUS ", 17) == 0 &&
+            sscanf(text, "BB10_INPUT_FOCUS active=%d kind=%15s", &active, kind) >= 2) {
+        bool was_active = g_state.browser_editor_active;
+        bool was_rich = g_state.browser_editor_rich;
+        g_state.browser_editor_active = active != 0;
+        g_state.browser_editor_rich = active != 0 && strcmp(kind, "rich") == 0;
+        if (g_state.browser_editor_active) {
+            g_state.browser_editor_last_activity_ms = now;
+            g_state.browser_governor_interaction_grace_until_ms =
+                now + BROWSER_GOV_INTERACTION_GRACE_MS;
+        }
+        if (was_active != g_state.browser_editor_active ||
+                was_rich != g_state.browser_editor_rich) {
+            app_log("GATE9_INPUT_FOCUS active=%d rich=%d native_ime=%d message=%.*s",
+                    g_state.browser_editor_active ? 1 : 0,
+                    g_state.browser_editor_rich ? 1 : 0,
+                    g_native_input_context_focused ? 1 : 0,
+                    220, text);
+        }
+        return 1;
+    }
+    if (text && strncmp(text, "BB10_INPUT_RESULT ", 18) == 0) {
+        const char *ok_text = strstr(text, " ok=");
+        if (ok_text) {
+            ok = atoi(ok_text + 4);
+        }
+        if (ok) {
+            g_state.browser_editor_active = true;
+            g_state.browser_editor_last_activity_ms = now;
+            g_state.browser_governor_interaction_grace_until_ms =
+                now + BROWSER_GOV_INTERACTION_GRACE_MS;
+        }
+        if (g_input_result_last_log_ms <= 0 ||
+                now - g_input_result_last_log_ms >= 1000) {
+            app_log("GATE9_INPUT_RESULT_1HZ suppressed=%u message=%.*s",
+                    g_input_result_suppressed, 300, text);
+            g_input_result_last_log_ms = now;
+            g_input_result_suppressed = 0;
+        } else {
+            g_input_result_suppressed++;
+        }
+        return 1;
+    }
     if (g_console_last_log_ms > 0 && now - g_console_last_log_ms < 1000) {
         g_console_suppressed++;
         return 1;
@@ -5381,6 +5573,15 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_terminate_web_process_fn,
             WebKitWebViewTerminateWebProcessFn,
             "webkit_web_view_terminate_web_process");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_input_method_context_get_type_fn,
+            WebKitInputMethodContextGetTypeFn,
+            "webkit_input_method_context_get_type");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_set_input_method_context_fn,
+            WebKitWebViewSetInputMethodContextFn,
+            "webkit_web_view_set_input_method_context");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_input_method_underline_new_fn,
+            WebKitInputMethodUnderlineNewFn,
+            "webkit_input_method_underline_new");
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_run_javascript_fn,
             WebKitWebViewRunJavascriptFn,
             "webkit_web_view_run_javascript");
@@ -5572,6 +5773,7 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
         return false;
     }
     app_log("wpe html view=%p", g_webkit_view);
+    browser_setup_native_input_context();
     browser_install_document_start_policy();
     browser_apply_mobile_user_agent();
     connect_webkit_load_diagnostics(g_webkit_view);
@@ -6056,6 +6258,17 @@ static void draw_line(const char *text, int x, int y, float r, float g, float b)
     }
 }
 
+static void draw_indicator_text(const char *text, int x, int y,
+        float r, float g, float b)
+{
+    if (g_indicator_font) {
+        bbutil_render_text(g_indicator_font, text, (float)x, (float)y,
+                r, g, b, 1.0f);
+    } else {
+        draw_line(text, x, y, r, g, b);
+    }
+}
+
 static void draw_solid_rect(int x, int y, int width, int height,
         float r, float g, float b, float a)
 {
@@ -6069,38 +6282,28 @@ static void draw_solid_rect(int x, int y, int width, int height,
     glDisable(GL_SCISSOR_TEST);
 }
 
-/* bbutil's tiny status font atlas is Latin-only. Draw the 한 badge as a small
- * native vector glyph so the Term49-style A/한 state remains readable without
- * bundling another font or lowering the WebView resolution. */
+/* Match Term49's one-font-cell IME badge. The second tiny atlas uses the BB10
+ * system Malgun font and maps U+D55C to byte 0x7f, so both A and 한 have the
+ * same baseline and the cyan box no longer changes apparent size by mode. */
 static void draw_hangul_input_indicator(const app_state_t *state)
 {
     int x;
     int y;
     const float ink = 0.03f;
 
-    if (!state || !g_hangul_input_feature_enabled || state->screen_width < 60 ||
+    if (!state || !g_hangul_input_feature_enabled || state->screen_width < 45 ||
             state->screen_height < 40) {
         return;
     }
-    x = state->screen_width - 45;
-    y = state->screen_height - 35;
-    /* Term49's input-mode badge: black glyph over cyan lock-state fill. */
-    draw_solid_rect(x, y, 35, 27, 0.31f, 0.75f, 0.86f, 1.0f);
+    x = state->screen_width - 30;
+    y = state->screen_height - 30;
+    draw_solid_rect(x, y, 24, 24, 0.31f, 0.75f, 0.86f, 1.0f);
 
     if (!hangul_enabled()) {
-        draw_line("A", x + 10, y + 5, ink, ink, ink);
+        draw_indicator_text("A", x + 6, y + 3, ink, ink, ink);
         return;
     }
-
-    /* Compact 한: ㅎ (upper-left), ㅏ (right), ㄴ (bottom). */
-    draw_solid_rect(x + 6, y + 21, 13, 2, ink, ink, ink, 1.0f);
-    draw_solid_rect(x + 8, y + 13, 10, 2, ink, ink, ink, 1.0f);
-    draw_solid_rect(x + 7, y + 14, 2, 6, ink, ink, ink, 1.0f);
-    draw_solid_rect(x + 17, y + 14, 2, 6, ink, ink, ink, 1.0f);
-    draw_solid_rect(x + 24, y + 10, 2, 13, ink, ink, ink, 1.0f);
-    draw_solid_rect(x + 20, y + 16, 8, 2, ink, ink, ink, 1.0f);
-    draw_solid_rect(x + 7, y + 5, 2, 6, ink, ink, ink, 1.0f);
-    draw_solid_rect(x + 7, y + 5, 19, 2, ink, ink, ink, 1.0f);
+    draw_indicator_text("\x7f", x + 3, y + 3, ink, ink, ink);
 }
 
 static void draw_keyboard_modifier_indicators(const app_state_t *state)
@@ -6109,27 +6312,25 @@ static void draw_keyboard_modifier_indicators(const app_state_t *state)
     int x;
     const float ink = 0.03f;
 
-    if (!state || state->screen_width < 110 || state->screen_height < 75) {
+    if (!state || state->screen_width < 90 || state->screen_height < 65) {
         return;
     }
-    y = state->screen_height - 69;
-    x = state->screen_width - 45;
+    y = state->screen_height - 58;
+    x = state->screen_width - 30;
 
     if (g_keyboard_shift_active) {
         if (g_keyboard_shift_locked)
-            draw_solid_rect(x, y, 35, 27, 0.31f, 0.75f, 0.86f, 1.0f);
+            draw_solid_rect(x, y, 24, 24, 0.31f, 0.75f, 0.86f, 1.0f);
         else
-            draw_solid_rect(x, y, 35, 27, 0.12f, 0.84f, 0.31f, 1.0f);
-        /* Term49's up-arrow, drawn as vectors because bbutil is ASCII-only. */
-        draw_solid_rect(x + 16, y + 6, 3, 14, ink, ink, ink, 1.0f);
-        draw_solid_rect(x + 11, y + 16, 13, 3, ink, ink, ink, 1.0f);
-        draw_solid_rect(x + 13, y + 19, 9, 3, ink, ink, ink, 1.0f);
-        draw_solid_rect(x + 16, y + 22, 3, 2, ink, ink, ink, 1.0f);
-        x -= 39;
+            draw_solid_rect(x, y, 24, 24, 0.12f, 0.84f, 0.31f, 1.0f);
+        draw_solid_rect(x + 11, y + 5, 2, 13, ink, ink, ink, 1.0f);
+        draw_solid_rect(x + 7, y + 14, 10, 2, ink, ink, ink, 1.0f);
+        draw_solid_rect(x + 9, y + 17, 6, 2, ink, ink, ink, 1.0f);
+        x -= 28;
     }
     if (g_keyboard_alt_active) {
-        draw_solid_rect(x, y, 35, 27, 0.12f, 0.84f, 0.31f, 1.0f);
-        draw_line("a", x + 11, y + 5, ink, ink, ink);
+        draw_solid_rect(x, y, 24, 24, 0.12f, 0.84f, 0.31f, 1.0f);
+        draw_indicator_text("a", x + 7, y + 3, ink, ink, ink);
     }
 }
 
@@ -6330,6 +6531,23 @@ static char printable_key_char(int sym, int cap, int alternate_sym)
     return '\0';
 }
 
+/* SCREEN_PROPERTY_KEY_SYM carries the actual shifted/alternate character,
+ * while KEY_CAP is the physical key label. DOM fallback must prefer SYM so
+ * Alt+V becomes '?' instead of the cap label 'v'. */
+static char printable_dom_key_char(int sym, int cap, int alternate_sym)
+{
+    if (sym >= 32 && sym <= 126) {
+        return (char)sym;
+    }
+    if (alternate_sym >= 32 && alternate_sym <= 126) {
+        return (char)alternate_sym;
+    }
+    if (cap >= 32 && cap <= 126) {
+        return (char)cap;
+    }
+    return '\0';
+}
+
 static bool is_shift_key(int sym, int cap)
 {
     return sym == KEYCODE_LEFT_SHIFT || sym == KEYCODE_RIGHT_SHIFT ||
@@ -6375,48 +6593,308 @@ static void browser_update_modifier_indicators(int flags, int sym, int cap,
     }
 }
 
-static void browser_insert_hangul_text(const hangul_char_t *characters, int count,
-        const char *reason)
+static bb10_native_input_context_data_t *browser_native_input_context_data(void *context)
 {
-    char escaped[96];
-    char script[2300];
+    if (!context || !g_native_input_context_data_quark) {
+        return NULL;
+    }
+    return (bb10_native_input_context_data_t *)g_object_get_qdata(
+            G_OBJECT(context), g_native_input_context_data_quark);
+}
+
+static void browser_native_input_context_data_free(gpointer pointer)
+{
+    g_free(pointer);
+}
+
+static void browser_native_input_context_instance_init(GTypeInstance *instance,
+        gpointer class_data)
+{
+    bb10_native_input_context_data_t *data;
+    (void)class_data;
+    data = g_new0(bb10_native_input_context_data_t, 1);
+    data->preedit_enabled = true;
+    g_object_set_qdata_full(G_OBJECT(instance), g_native_input_context_data_quark,
+            data, browser_native_input_context_data_free);
+}
+
+static void browser_native_input_context_set_enable_preedit(void *context,
+        gboolean enabled)
+{
+    bb10_native_input_context_data_t *data =
+        browser_native_input_context_data(context);
+    if (data) {
+        data->preedit_enabled = enabled != FALSE;
+    }
+}
+
+static void browser_native_input_context_get_preedit(void *context, gchar **text,
+        GList **underlines, guint *cursor_offset)
+{
+    bb10_native_input_context_data_t *data =
+        browser_native_input_context_data(context);
+    const char *preedit = data && data->preedit_enabled ? data->preedit_utf8 : "";
+    guint chars = (guint)g_utf8_strlen(preedit, -1);
+
+    if (text) {
+        *text = g_strdup(preedit);
+    }
+    if (underlines) {
+        *underlines = NULL;
+        if (chars > 0 && g_webkit_input_method_underline_new_fn) {
+            *underlines = g_list_append(NULL,
+                    g_webkit_input_method_underline_new_fn(0, chars));
+        }
+    }
+    if (cursor_offset) {
+        *cursor_offset = chars;
+    }
+}
+
+static gboolean browser_native_input_context_filter_key_event(void *context,
+        void *key_event)
+{
+    (void)context;
+    (void)key_event;
+    return FALSE;
+}
+
+static void browser_native_input_context_focus_in(void *context)
+{
+    long long now = now_ms();
+    (void)context;
+    g_native_input_context_focused = true;
+    g_state.browser_editor_active = true;
+    g_state.browser_editor_last_activity_ms = now;
+    g_state.browser_governor_interaction_grace_until_ms =
+        now + BROWSER_GOV_INTERACTION_GRACE_MS;
+    app_log("GATE9_NATIVE_IME_FOCUS active=1");
+}
+
+static void browser_native_input_context_focus_out(void *context)
+{
+    (void)context;
+    g_native_input_context_focused = false;
+    g_state.browser_editor_active = false;
+    g_state.browser_editor_rich = false;
+    app_log("GATE9_NATIVE_IME_FOCUS active=0");
+}
+
+static void browser_native_input_context_reset(void *context)
+{
+    bb10_native_input_context_data_t *data =
+        browser_native_input_context_data(context);
+    if (data) {
+        data->preedit_utf8[0] = '\0';
+        data->preedit_started = false;
+    }
+    app_log("GATE9_NATIVE_IME_RESET");
+}
+
+static void browser_native_input_context_class_init(gpointer g_class,
+        gpointer class_data)
+{
+    webkit_input_method_context_class_compat_t *klass =
+        (webkit_input_method_context_class_compat_t *)g_class;
+    (void)class_data;
+    klass->set_enable_preedit = browser_native_input_context_set_enable_preedit;
+    klass->get_preedit = browser_native_input_context_get_preedit;
+    klass->filter_key_event = browser_native_input_context_filter_key_event;
+    klass->notify_focus_in = browser_native_input_context_focus_in;
+    klass->notify_focus_out = browser_native_input_context_focus_out;
+    klass->reset = browser_native_input_context_reset;
+}
+
+static void browser_setup_native_input_context(void)
+{
+    static GType bb10_input_context_type;
+    GType parent_type;
+    GTypeQuery query;
+
+    if (!g_webkit_view || !g_webkit_input_method_context_get_type_fn ||
+            !g_webkit_web_view_set_input_method_context_fn) {
+        app_log("GATE9_NATIVE_IME_SETUP available=0 fallback=all-frame-dom");
+        return;
+    }
+    parent_type = g_webkit_input_method_context_get_type_fn();
+    memset(&query, 0, sizeof(query));
+    g_type_query(parent_type, &query);
+    if (query.class_size < sizeof(webkit_input_method_context_class_compat_t) ||
+            query.instance_size < sizeof(GTypeInstance)) {
+        app_log("GATE9_NATIVE_IME_SETUP available=0 reason=abi-size class=%u expected=%u instance=%u",
+                (unsigned int)query.class_size,
+                (unsigned int)sizeof(webkit_input_method_context_class_compat_t),
+                (unsigned int)query.instance_size);
+        return;
+    }
+    if (!g_native_input_context_data_quark) {
+        g_native_input_context_data_quark =
+            g_quark_from_static_string("bb10-browser-native-input-context-data");
+    }
+    if (!bb10_input_context_type) {
+        bb10_input_context_type = g_type_register_static_simple(parent_type,
+                "BB10BrowserInputMethodContext",
+                query.class_size,
+                browser_native_input_context_class_init,
+                query.instance_size,
+                browser_native_input_context_instance_init,
+                0);
+    }
+    if (!bb10_input_context_type) {
+        app_log("GATE9_NATIVE_IME_SETUP available=0 reason=type-register");
+        return;
+    }
+    g_native_input_context = g_object_new(bb10_input_context_type, NULL);
+    if (!g_native_input_context) {
+        app_log("GATE9_NATIVE_IME_SETUP available=0 reason=object-new");
+        return;
+    }
+    g_webkit_web_view_set_input_method_context_fn(g_webkit_view,
+            g_native_input_context);
+    app_log("GATE9_NATIVE_IME_SETUP available=1 context=%p preedit=1 underline=%d fallback=all-frame-dom",
+            g_native_input_context,
+            g_webkit_input_method_underline_new_fn ? 1 : 0);
+}
+
+static int browser_encode_utf8(const hangul_char_t *characters, int count,
+        char *output, size_t output_size)
+{
     size_t offset = 0;
     int i;
 
-    if (!characters || count <= 0 || !g_webkit_view ||
-            !g_webkit_web_view_run_javascript_fn) {
+    if (!output || output_size == 0) {
+        return 0;
+    }
+    output[0] = '\0';
+    for (i = 0; characters && i < count; ++i) {
+        unsigned int ch = characters[i];
+        if (ch < 0x80 && offset + 1 < output_size) {
+            output[offset++] = (char)ch;
+        } else if (ch < 0x800 && offset + 2 < output_size) {
+            output[offset++] = (char)(0xc0 | (ch >> 6));
+            output[offset++] = (char)(0x80 | (ch & 0x3f));
+        } else if (offset + 3 < output_size) {
+            output[offset++] = (char)(0xe0 | (ch >> 12));
+            output[offset++] = (char)(0x80 | ((ch >> 6) & 0x3f));
+            output[offset++] = (char)(0x80 | (ch & 0x3f));
+        } else {
+            break;
+        }
+    }
+    output[offset] = '\0';
+    return (int)offset;
+}
+
+static void browser_native_preedit(const hangul_char_t *characters, int count,
+        const char *reason)
+{
+    bb10_native_input_context_data_t *data =
+        browser_native_input_context_data(g_native_input_context);
+    char utf8[16];
+    bool had_preedit;
+
+    if (!data || !g_native_input_context) {
+        return;
+    }
+    had_preedit = data->preedit_utf8[0] != '\0';
+    browser_encode_utf8(characters, count, utf8, sizeof(utf8));
+    snprintf(data->preedit_utf8, sizeof(data->preedit_utf8), "%s", utf8);
+    if (!had_preedit && data->preedit_utf8[0]) {
+        data->preedit_started = true;
+        g_signal_emit_by_name(g_native_input_context, "preedit-started");
+    }
+    g_signal_emit_by_name(g_native_input_context, "preedit-changed");
+    if (had_preedit && !data->preedit_utf8[0]) {
+        data->preedit_started = false;
+        g_signal_emit_by_name(g_native_input_context, "preedit-finished");
+    }
+    app_log("GATE9_NATIVE_IME_PREEDIT chars=%d first=U+%04X focused=%d reason=%s",
+            count, count > 0 ? (unsigned int)characters[0] : 0,
+            g_native_input_context_focused ? 1 : 0,
+            reason ? reason : "compose");
+}
+
+static void browser_native_commit(const hangul_char_t *characters, int count,
+        const char *reason)
+{
+    bb10_native_input_context_data_t *data =
+        browser_native_input_context_data(g_native_input_context);
+    char utf8[32];
+    bool had_preedit;
+
+    if (!data || !g_native_input_context ||
+            browser_encode_utf8(characters, count, utf8, sizeof(utf8)) <= 0) {
+        return;
+    }
+    had_preedit = data->preedit_utf8[0] != '\0';
+    g_signal_emit_by_name(g_native_input_context, "committed", utf8);
+    if (had_preedit) {
+        data->preedit_utf8[0] = '\0';
+        g_signal_emit_by_name(g_native_input_context, "preedit-changed");
+        data->preedit_started = false;
+        g_signal_emit_by_name(g_native_input_context, "preedit-finished");
+    }
+    app_log("GATE9_NATIVE_IME_COMMIT chars=%d first=U+%04X focused=%d reason=%s",
+            count, (unsigned int)characters[0],
+            g_native_input_context_focused ? 1 : 0,
+            reason ? reason : "compose");
+}
+
+static void browser_input_bridge_send(const char *operation,
+        const hangul_char_t *characters, int count, const char *reason)
+{
+    char escaped[128];
+    char script[420];
+    size_t offset = 0;
+    unsigned int id;
+    int i;
+
+    if (!operation || !g_webkit_view || !g_webkit_web_view_run_javascript_fn) {
+        app_log("GATE9_INPUT_BRIDGE_SEND ok=0 op=%s reason=unavailable",
+                operation ? operation : "none");
         return;
     }
     escaped[0] = '\0';
-    for (i = 0; i < count && offset + 7 < sizeof(escaped); ++i) {
+    for (i = 0; characters && i < count && offset + 7 < sizeof(escaped); ++i) {
         int written = snprintf(escaped + offset, sizeof(escaped) - offset,
-                "\\u%04x", (unsigned)characters[i]);
+                "\\u%04x", (unsigned int)characters[i]);
         if (written <= 0 || (size_t)written >= sizeof(escaped) - offset) {
             break;
         }
         offset += (size_t)written;
     }
-    if (!offset) {
+    id = ++g_input_bridge_sequence;
+    if (!id) {
+        id = ++g_input_bridge_sequence;
+    }
+    snprintf(script, sizeof(script),
+            "window.postMessage({marker:'__bb10InputBridgeCommand',id:%u,op:'%s',text:'%s'},'*')",
+            id, operation, escaped);
+    g_webkit_web_view_run_javascript_fn(g_webkit_view, script, NULL, NULL, NULL);
+    app_log("GATE9_INPUT_BRIDGE_SEND id=%u op=%s chars=%d first=U+%04X reason=%s",
+            id, operation, count,
+            count > 0 && characters ? (unsigned int)characters[0] : 0,
+            reason ? reason : "unknown");
+}
+
+static void browser_deliver_composed_text(const char *operation,
+        const hangul_char_t *characters, int count, const char *reason)
+{
+    if (g_native_input_context && g_native_input_context_focused) {
+        if (strcmp(operation, "preedit") == 0) {
+            browser_native_preedit(characters, count, reason);
+        } else {
+            browser_native_commit(characters, count, reason);
+        }
         return;
     }
+    browser_input_bridge_send(operation, characters, count, reason);
+}
 
-    snprintf(script, sizeof(script),
-        "(function(){try{var t=document.activeElement,s='%s';if(!t)return false;"
-        "var tag=String(t.tagName||'').toLowerCase();"
-        "if(tag==='input'||tag==='textarea'){var a=typeof t.selectionStart==='number'?t.selectionStart:String(t.value||'').length;"
-        "var b=typeof t.selectionEnd==='number'?t.selectionEnd:a,v=String(t.value||''),nv=v.slice(0,a)+s+v.slice(b);"
-        "var p=tag==='textarea'?window.HTMLTextAreaElement&&HTMLTextAreaElement.prototype:window.HTMLInputElement&&HTMLInputElement.prototype;"
-        "var d=p&&Object.getOwnPropertyDescriptor(p,'value');if(d&&d.set)d.set.call(t,nv);else t.value=nv;"
-        "try{t.setSelectionRange(a+s.length,a+s.length);}catch(x){}"
-        "var e;try{e=new InputEvent('input',{bubbles:true,inputType:'insertText',data:s});}catch(x){e=document.createEvent('Event');e.initEvent('input',true,false);}"
-        "t.dispatchEvent(e);return true;}"
-        "if(t.isContentEditable){if(document.execCommand&&document.execCommand('insertText',false,s))return true;"
-        "var q=window.getSelection&&getSelection();if(q&&q.rangeCount){var r=q.getRangeAt(0);r.deleteContents();var n=document.createTextNode(s);r.insertNode(n);r.setStartAfter(n);r.collapse(true);q.removeAllRanges();q.addRange(r);"
-        "var e2=document.createEvent('Event');e2.initEvent('input',true,false);t.dispatchEvent(e2);return true;}}"
-        "return false;}catch(e){return false;}})()", escaped);
-    g_webkit_web_view_run_javascript_fn(g_webkit_view, script, NULL, NULL, NULL);
-    app_log("GATE9_HANGUL_INSERT queued chars=%d first=U+%04X reason=%s",
-            count, (unsigned)characters[0], reason ? reason : "compose");
+static void browser_insert_hangul_text(const hangul_char_t *characters, int count,
+        const char *reason)
+{
+    browser_deliver_composed_text("commit", characters, count, reason);
 }
 
 static void browser_flush_hangul(const char *reason)
@@ -6433,33 +6911,34 @@ static void browser_flush_hangul(const char *reason)
     }
 }
 
+static void browser_update_hangul_preedit(const char *reason)
+{
+    hangul_char_t preview[2];
+    int count = hangul_get_preedit(preview,
+            (int)(sizeof(preview) / sizeof(preview[0])));
+    browser_deliver_composed_text("preedit", preview, count, reason);
+}
+
 static void browser_delete_backward(void)
 {
-    static const char *script =
-        "(function(){try{var t=document.activeElement;if(!t)return false;"
-        "var tag=String(t.tagName||'').toLowerCase();"
-        "if(tag==='input'||tag==='textarea'){var v=String(t.value||''),a=typeof t.selectionStart==='number'?t.selectionStart:v.length;"
-        "var b=typeof t.selectionEnd==='number'?t.selectionEnd:a,s=a;if(a===b&&s>0){s--;"
-        "if(s>0&&v.charCodeAt(s)>=0xdc00&&v.charCodeAt(s)<=0xdfff&&v.charCodeAt(s-1)>=0xd800&&v.charCodeAt(s-1)<=0xdbff)s--;}"
-        "var nv=v.slice(0,s)+v.slice(b),p=tag==='textarea'?window.HTMLTextAreaElement&&HTMLTextAreaElement.prototype:window.HTMLInputElement&&HTMLInputElement.prototype;"
-        "var d=p&&Object.getOwnPropertyDescriptor(p,'value');if(d&&d.set)d.set.call(t,nv);else t.value=nv;"
-        "try{t.setSelectionRange(s,s);}catch(x){}var e;"
-        "try{e=new InputEvent('input',{bubbles:true,inputType:'deleteContentBackward',data:null});}catch(x){e=document.createEvent('Event');e.initEvent('input',true,false);}"
-        "t.dispatchEvent(e);return true;}"
-        "if(t.isContentEditable&&document.execCommand)return document.execCommand('delete',false,null);"
-        "return false;}catch(e){return false;}})()";
+    gboolean handled = FALSE;
 
-    if (!g_webkit_view || !g_webkit_web_view_run_javascript_fn) {
-        return;
+    if (g_native_input_context && g_native_input_context_focused) {
+        g_signal_emit_by_name(g_native_input_context, "delete-surrounding",
+                -1, 1u, &handled);
+        app_log("GATE9_BACKSPACE_NATIVE_IME handled=%d", handled ? 1 : 0);
+        if (handled) {
+            return;
+        }
     }
-    g_webkit_web_view_run_javascript_fn(g_webkit_view, script, NULL, NULL, NULL);
-    app_log("GATE9_BACKSPACE_TO_WEB method=dom-delete");
+    browser_input_bridge_send("delete", NULL, 0, "backspace");
 }
 
 static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int cap,
         int alternate_sym, int modifiers)
 {
     char ch;
+    char dom_ch;
     size_t length;
     int effective_modifiers = modifiers;
 
@@ -6476,12 +6955,17 @@ static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int 
     }
 
     if (!state->url_editing && !state->browser_engine_parked) {
+        long long interaction_now = now_ms();
         state->browser_governor_interaction_grace_until_ms =
-            now_ms() + BROWSER_GOV_INTERACTION_GRACE_MS;
+            interaction_now + BROWSER_GOV_INTERACTION_GRACE_MS;
+        if (state->browser_editor_active || g_native_input_context_focused) {
+            state->browser_editor_last_activity_ms = interaction_now;
+        }
         browser_governor_resume_page(state, "keyboard");
     }
 
     ch = printable_key_char(sym, cap, alternate_sym);
+    dom_ch = printable_dom_key_char(sym, cap, alternate_sym);
     if (g_hangul_shift_held) {
         effective_modifiers |= KEYMOD_SHIFT;
     }
@@ -6546,9 +7030,10 @@ static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int 
                 (int)(sizeof(output) / sizeof(output[0])), &consumed);
 
         if (count > 0) {
-            browser_insert_hangul_text(output, count, "compose");
+            browser_deliver_composed_text("commit", output, count, "compose");
         }
         if (consumed) {
+            browser_update_hangul_preedit("compose");
             app_log("GATE9_HANGUL_KEY consumed=1 sym=%d output=%d", sym, count);
             return;
         }
@@ -6556,6 +7041,14 @@ static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int 
 
     if (is_backspace_key(sym, cap)) {
         browser_delete_backward();
+        return;
+    }
+
+    if (state->browser_editor_rich && dom_ch) {
+        hangul_char_t text = (hangul_char_t)(unsigned char)dom_ch;
+        browser_input_bridge_send("insert", &text, 1, "rich-editor-ascii-fallback");
+        app_log("GATE9_KEY_TO_WEB method=all-frame-dom sym=%d cap=%d ch=%c",
+                sym, cap, dom_ch);
         return;
     }
 
@@ -6765,6 +7258,10 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
                     state->browser_view_height,
                     BROWSER_TOOLBAR_HEIGHT);
             return false;
+        }
+        if (hangul_enabled() && hangul_has_preedit()) {
+            /* Commit to the old focused editor before the tap moves focus. */
+            browser_flush_hangul("touch-focus-change");
         }
         /* b95/b96: b94 could resume a low-memory page on touch-down and suspend
          * it again 2ms later, before release dispatched the actual click.
@@ -7057,6 +7554,10 @@ static int initialize_native_shell(app_state_t *state)
     } else {
         app_log("font loaded");
     }
+    g_indicator_font = bbutil_load_font_with_extra_glyph(BB10_INDICATOR_FONT,
+            18, 72, 0xd55c);
+    app_log("GATE9_IME_INDICATOR_FONT loaded=%d path=%s glyph=U+D55C cell=24",
+            g_indicator_font ? 1 : 0, BB10_INDICATOR_FONT);
 
     if (screen_request_events(g_screen_context) != BPS_SUCCESS) {
         app_log("screen_request_events failed");
@@ -7105,6 +7606,14 @@ static void shutdown_native_shell(void)
     if (g_font) {
         bbutil_destroy_font(g_font);
         g_font = NULL;
+    }
+    if (g_indicator_font) {
+        bbutil_destroy_font(g_indicator_font);
+        g_indicator_font = NULL;
+    }
+    if (g_native_input_context) {
+        g_object_unref(g_native_input_context);
+        g_native_input_context = NULL;
     }
 
     bbutil_terminate();

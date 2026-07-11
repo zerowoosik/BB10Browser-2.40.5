@@ -29,6 +29,11 @@ static int has_state(void)
     return choseong >= 0 || jungseong >= 0 || jongseong > 0;
 }
 
+int hangul_has_preedit(void)
+{
+    return has_state();
+}
+
 static void reset_state(void)
 {
     choseong = -1;
@@ -50,6 +55,21 @@ static int emit_current(hangul_char_t *out, int out_cap)
         out[0] = jungseong_jamo[jungseong];
     }
     reset_state();
+    return 1;
+}
+
+int hangul_get_preedit(hangul_char_t *out, int out_cap)
+{
+    if (!out || out_cap <= 0 || !has_state()) {
+        return 0;
+    }
+    if (choseong >= 0 && jungseong >= 0) {
+        out[0] = compose_syllable(choseong, jungseong, jongseong);
+    } else if (choseong >= 0) {
+        out[0] = choseong_jamo[choseong];
+    } else {
+        out[0] = jungseong_jamo[jungseong];
+    }
     return 1;
 }
 
@@ -149,6 +169,16 @@ static int combine_vowel(int left, int right)
     return -1;
 }
 
+static int base_vowel_for_backspace(int combined)
+{
+    switch (combined) {
+    case 9: case 10: case 11: return 8;
+    case 14: case 15: case 16: return 13;
+    case 19: return 18;
+    default: return -1;
+    }
+}
+
 static int combine_jongseong(int left, int right)
 {
     if (left == 1 && right == 19) return 3;
@@ -238,7 +268,21 @@ int hangul_process_key(int key, int modifiers, hangul_char_t *out, int out_cap,
 
     if ((key == KEYCODE_BACKSPACE || key == 8 || key == 127 || key == 0xF008) &&
             has_state()) {
-        reset_state();
+        /* Preedit-aware delete: gam -> ga -> giyeok -> empty. Compound
+         * vowels/finals step back to their first component instead of
+         * discarding the entire composing syllable. */
+        if (jongseong > 0) {
+            int left_t = 0;
+            int right_l = -1;
+            split_jongseong(jongseong, &left_t, &right_l);
+            (void)right_l;
+            jongseong = left_t;
+        } else if (jungseong >= 0) {
+            int base = base_vowel_for_backspace(jungseong);
+            jungseong = base >= 0 ? base : -1;
+        } else {
+            choseong = -1;
+        }
         *consumed = 1;
         return 0;
     }
