@@ -3335,6 +3335,55 @@ static void browser_dom_probe_finished_cb(void *source_object, void *result, voi
     }
 }
 
+static void browser_language_probe_finished_cb(void *source_object, void *result,
+        void *user_data)
+{
+    g_error_compat_t *error = NULL;
+    void *javascript_result = NULL;
+    void *value = NULL;
+    char *text = NULL;
+
+    (void)user_data;
+    if (!g_webkit_web_view_run_javascript_finish_fn ||
+            !g_webkit_javascript_result_get_js_value_fn ||
+            !g_jsc_value_to_string_fn) {
+        return;
+    }
+    javascript_result = g_webkit_web_view_run_javascript_finish_fn(
+            source_object, result, (void **)&error);
+    if (!javascript_result) {
+        app_log("GATE5_LANGUAGE_PROBE_FAIL message=%s",
+                (error && error->message) ? error->message : "(null)");
+        return;
+    }
+    value = g_webkit_javascript_result_get_js_value_fn(javascript_result);
+    if (value) {
+        text = g_jsc_value_to_string_fn(value);
+    }
+    app_log("GATE5_LANGUAGE_PROBE requested=%s actual=%s",
+            g_browser_language, text && text[0] ? text : "(empty)");
+    if (text && g_g_free_fn) {
+        g_g_free_fn(text);
+    }
+    if (g_webkit_javascript_result_unref_fn) {
+        g_webkit_javascript_result_unref_fn(javascript_result);
+    }
+}
+
+static void browser_probe_language(void)
+{
+    static const char *language_js =
+        "(function(){try{return String(navigator.language||'')+'|'+"
+        "Array.prototype.join.call(navigator.languages||[],',');}"
+        "catch(e){return 'ERR:'+String(e&&e.message||e);}})()";
+
+    if (!g_webkit_view || !g_webkit_web_view_run_javascript_fn) {
+        return;
+    }
+    g_webkit_web_view_run_javascript_fn(g_webkit_view, language_js, NULL,
+            browser_language_probe_finished_cb, NULL);
+}
+
 /* b76: log the page's own network waterfall. gapMs = time with NO request
  * in flight inside the resource span (CPU/scheduler-bound time); span ~=
  * netBusy means network-bound. top = slowest resources, s=start d=duration
@@ -4028,6 +4077,7 @@ static void webkit_load_changed_cb(void *web_view, int load_event, void *user_da
                     g_state.browser_title[0] ? g_state.browser_title : "(untitled)",
                     g_state.browser_committed_url[0] ? g_state.browser_committed_url : "(unknown)");
             browser_apply_fast_page_policy("load-finished");
+            browser_probe_language();
             browser_probe_waterfall("load-finished");
             browser_probe_dom("load-finished");
             if (g_loading_cover_visible) {

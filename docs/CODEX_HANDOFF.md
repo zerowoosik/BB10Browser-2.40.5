@@ -324,7 +324,8 @@ ENABLE_C_LOOP=OFF
   대신 자식 프로세스에 `LANGUAGE=ko_KR:ko:en_US:en`을 전달하고 document-start
   스크립트에서 `navigator.language(s)`도 같은 순서로 맞춘다. 서버의 실제
   `Accept-Language` 반영 여부는 설치 후 실기기에서 판정하며, 실패하면 WPE
-  NetworkProcess 패치가 다음 단계다.
+  NetworkProcess 패치가 다음 단계다. 각 load-finished에서 실제 페이지 값을
+  `GATE5_LANGUAGE_PROBE requested=... actual=...`로 한 번 기록한다.
 - 터치 강조의 inset box-shadow를 제거해 바깥 1px outline 한 겹만 남겼다.
   10% cyan 배경 반응은 유지한다. block link/`role=button` 부모가 실제 클릭한
   자식보다 3배 이상 크고 4096px²를 넘으면 내부 시각 영역을 강조한다.
