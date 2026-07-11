@@ -14,6 +14,17 @@ if [[ ! -f "${stack_bounds}" ]]; then
   exit 20
 fi
 
+# The long-lived 2.40.5 source tree already carries the original inline
+# procfs implementation. It is a real DCMD_PROC_TIDSTATUS measurement (not
+# the old +/-1MB approximation), so preserve it instead of trying to migrate
+# it through the helper-layout-only V2 transformer.
+if grep -q 'BB10BROWSER_QNX_REAL_STACK_BOUNDS_V1' "${stack_bounds}" &&
+    grep -q 'DCMD_PROC_TIDSTATUS' "${stack_bounds}" &&
+    ! grep -q 'QNX has no pthread_getattr_np(). This is a JSC gate approximation' "${stack_bounds}"; then
+  echo "QNX inline procfs StackBounds patch already present: ${stack_bounds}"
+  exit 0
+fi
+
 if grep -q "${marker}" "${stack_bounds}" &&
     ! grep -Eq 'BB10BROWSER_QNX_REAL_STACK_BOUNDS_V1|static StackBounds qnxStackBoundsFromProcfs|return qnxStackBoundsFromProcfs\(thread\);' "${stack_bounds}"; then
   echo "QNX real StackBounds patch already present: ${stack_bounds}"
