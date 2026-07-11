@@ -331,7 +331,13 @@ ENABLE_C_LOOP=OFF
   자식보다 3배 이상 크고 4096px²를 넘으면 내부 시각 영역을 강조한다.
 - b94 로그에서 free RAM 약 695MB일 때 `touch resume` 2ms 뒤 soft governor가
   다시 suspend해 실제 release/click 전에 페이지를 멈추는 반복이 확인됐다.
-  650MB hard guard는 그대로 두고, touch-down 뒤 soft suspend만 1.5초 유예한다.
+  650MB hard guard는 그대로 두고, touch-down 또는 물리 키 입력 뒤 soft
+  suspend만 1.5초 유예한다. 입력 중에는 각 키가 유예를 갱신한다.
+- 실제 작성 페이지에서 free RAM 644MB로 hard guard가 발동해 WebProcess를
+  종료한 뒤 child window가 사라지고 검은 바탕만 남았다. 엔진 종료 상태를
+  명시적으로 park하고 밝은 native 안내 화면과 `R` 재로드 경로를 유지한다.
+  parked 상태에서는 governor/storm/memory 검사와 콘텐츠 입력이 죽은 엔진의
+  상태 문구를 덮어쓰지 않는다. 자동 WebProcess 재생성 금지 원칙은 유지한다.
 - Term49의 실제 UI를 다시 대조해 한/A 배지를 검은 글자+cyan 배경으로 맞추고,
   물리 modifier 상태가 활성일 때 green `↑`(Shift)와 `a`(Alt) 배지를 표시한다.
   Term49의 PTY/metamode 키 매핑은 웹 입력과 맞지 않아 이식하지 않는다.

@@ -98,7 +98,7 @@ static char g_wpe_pacing_file[WPE_PACING_PATH_LEN];
 #define BROWSER_GOV_CACHE_CLEAR_MB 800
 #define BROWSER_GOV_SUSPEND_MB 720
 #define BROWSER_GOV_RESUME_MB 780
-#define BROWSER_GOV_TOUCH_GRACE_MS 1500
+#define BROWSER_GOV_INTERACTION_GRACE_MS 1500
 #define BROWSER_GOV_CACHE_CLEAR_INTERVAL_MS 30000
 #define BROWSER_RECOVER_WINDOW_MS 60000
 #define BROWSER_RECOVER_MAX_PER_WINDOW 2
@@ -394,7 +394,8 @@ typedef struct {
     int browser_touch_start_x;
     int browser_touch_start_y;
     bool browser_page_suspended;
-    long long browser_governor_touch_grace_until_ms;
+    bool browser_engine_parked;
+    long long browser_governor_interaction_grace_until_ms;
     long long browser_last_cache_clear_ms;
     long long browser_last_memdump_ms;
     int browser_memdump_seq;
@@ -2853,6 +2854,7 @@ static bool browser_remote_dom_probe_enabled(void)
 static void browser_load_url(app_state_t *state, const char *input)
 {
     char normalized[BROWSER_URL_LEN];
+    bool was_parked;
 
     browser_normalize_url(input, normalized, sizeof(normalized));
     browser_apply_site_mode_for_url(state, normalized);
@@ -2869,6 +2871,17 @@ static void browser_load_url(app_state_t *state, const char *input)
                 (void *)g_webkit_web_view_load_uri_fn,
                 normalized);
         return;
+    }
+
+    was_parked = state->browser_engine_parked;
+    state->browser_engine_parked = false;
+    if (was_parked) {
+        g_loading_cover_visible = true;
+        g_loading_cover_retired = false;
+        g_loading_cover_started_ms = now_ms();
+        g_loading_cover_generation++;
+        g_native_overlay_dirty = true;
+        app_log("GATE9_ENGINE_RESTART_REQUEST source=load-url");
     }
 
     state->browser_loads++;
@@ -2888,6 +2901,15 @@ static void browser_load_url(app_state_t *state, const char *input)
 static void browser_reload(app_state_t *state)
 {
     if (g_webkit_view && g_webkit_web_view_reload_fn) {
+        if (state->browser_engine_parked) {
+            state->browser_engine_parked = false;
+            g_loading_cover_visible = true;
+            g_loading_cover_retired = false;
+            g_loading_cover_started_ms = now_ms();
+            g_loading_cover_generation++;
+            g_native_overlay_dirty = true;
+            app_log("GATE9_ENGINE_RESTART_REQUEST source=reload");
+        }
         set_browser_status(state, "Reload");
         app_log("GATE5_RELOAD");
         g_webkit_web_view_reload_fn(g_webkit_view);
@@ -4022,6 +4044,7 @@ static void webkit_load_changed_cb(void *web_view, int load_event, void *user_da
     if (g_state.browser_ready && web_view == g_webkit_view) {
         browser_refresh_title(&g_state);
         if (load_event == 0) {
+            g_state.browser_engine_parked = false;
             g_loading_cover_visible = !g_loading_cover_retired;
             g_loading_paint_probe_pending = false;
             g_loading_paint_last_probe_ms = 0;
@@ -4203,7 +4226,14 @@ static void browser_recover_after_web_process_death(const char *cause)
     long long now = now_ms();
 
     state->browser_load_in_progress = false;
+    state->browser_load_committed = false;
     state->browser_page_suspended = false;
+    state->browser_engine_parked = true;
+    g_loading_cover_visible = true;
+    g_loading_cover_retired = false;
+    g_loading_cover_started_ms = 0;
+    g_loading_paint_probe_pending = false;
+    g_native_overlay_dirty = true;
 
     /* Loading the crash page relaunches the WebProcess; if that relaunch also
      * dies, an unbounded loop respawns the process several times a second.
@@ -4269,7 +4299,8 @@ static void webkit_web_process_terminated_cb(void *web_view, int reason, void *u
 
 static void browser_governor_suspend_page(app_state_t *state, long long free_mb)
 {
-    if (state->browser_page_suspended || !g_wpe_view_backend ||
+    if (state->browser_engine_parked || state->browser_page_suspended ||
+            !g_wpe_view_backend ||
             !g_wpe_view_backend_remove_activity_state_fn) {
         return;
     }
@@ -4283,7 +4314,8 @@ static void browser_governor_suspend_page(app_state_t *state, long long free_mb)
 
 static void browser_governor_resume_page(app_state_t *state, const char *reason)
 {
-    if (!state->browser_page_suspended || !g_wpe_view_backend ||
+    if (state->browser_engine_parked || !state->browser_page_suspended ||
+            !g_wpe_view_backend ||
             !g_wpe_view_backend_add_activity_state_fn) {
         return;
     }
@@ -4318,6 +4350,9 @@ static void browser_governor_resume_page(app_state_t *state, const char *reason)
  * animations, rendering) when it narrows further, resume with hysteresis. */
 static void browser_run_memory_governor(app_state_t *state, long long free_mb, long long now)
 {
+    if (state->browser_engine_parked) {
+        return;
+    }
     if (free_mb < BROWSER_GOV_CACHE_CLEAR_MB &&
             g_webkit_web_context_clear_cache_fn && g_webkit_context &&
             (state->browser_last_cache_clear_ms <= 0 ||
@@ -4328,7 +4363,7 @@ static void browser_run_memory_governor(app_state_t *state, long long free_mb, l
     }
 
     if (!state->browser_page_suspended && free_mb < BROWSER_GOV_SUSPEND_MB &&
-            now >= state->browser_governor_touch_grace_until_ms) {
+            now >= state->browser_governor_interaction_grace_until_ms) {
         browser_governor_suspend_page(state, free_mb);
     } else if (state->browser_page_suspended && free_mb > BROWSER_GOV_RESUME_MB) {
         browser_governor_resume_page(state, "memory-recovered");
@@ -4352,7 +4387,7 @@ static void browser_run_drain_watchdog(app_state_t *state, long long free_mb, lo
     bool rate_trip = false;
     int i;
 
-    if (!state->browser_ready) {
+    if (!state->browser_ready || state->browser_engine_parked) {
         return;
     }
 
@@ -4495,7 +4530,8 @@ static void browser_check_poisoned_session(app_state_t *state)
     int fail_count = 0;
     const char *cursor;
 
-    if (!state || !state->browser_ready || state->browser_poison_declared ||
+    if (!state || !state->browser_ready || state->browser_engine_parked ||
+            state->browser_poison_declared ||
             state->browser_load_started_ms <= 0) {
         return;
     }
@@ -4733,7 +4769,8 @@ static void browser_check_storm(app_state_t *state)
     int fail_count = 0;
     const char *cursor;
 
-    if (!state || !state->browser_ready || state->browser_poison_declared) {
+    if (!state || !state->browser_ready || state->browser_engine_parked ||
+            state->browser_poison_declared) {
         return;
     }
 
@@ -4822,7 +4859,8 @@ static void browser_check_memory_guard(app_state_t *state)
     const char *trip_reason = NULL;
     bool prev_set;
 
-    if (!state || !state->browser_ready || state->browser_mem_guard_mb <= 0) {
+    if (!state || !state->browser_ready || state->browser_engine_parked ||
+            state->browser_mem_guard_mb <= 0) {
         return;
     }
 
@@ -6137,7 +6175,8 @@ static void render_status(const app_state_t *state)
         glClear(GL_COLOR_BUFFER_BIT);
         draw_line("BB10Browser", 38, state->screen_height - 118,
                 0.08f, 0.12f, 0.17f);
-        draw_line(state->browser_ready ? "Loading page..." : "Starting browser...",
+        draw_line(state->browser_engine_parked ? "Web engine stopped - tap R to reload" :
+                (state->browser_ready ? "Loading page..." : "Starting browser..."),
                 38, state->screen_height - 170, 0.24f, 0.31f, 0.39f);
         draw_line(state->browser_status[0] ? state->browser_status : "Please wait",
                 38, state->screen_height - 215, 0.38f, 0.45f, 0.53f);
@@ -6427,6 +6466,12 @@ static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int 
         return;
     }
 
+    if (!state->url_editing && !state->browser_engine_parked) {
+        state->browser_governor_interaction_grace_until_ms =
+            now_ms() + BROWSER_GOV_INTERACTION_GRACE_MS;
+        browser_governor_resume_page(state, "keyboard");
+    }
+
     ch = printable_key_char(sym, cap, alternate_sym);
     if (g_hangul_shift_held) {
         effective_modifiers |= KEYMOD_SHIFT;
@@ -6476,6 +6521,12 @@ static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int 
             set_browser_status(state, "Editing URL");
             return;
         }
+        return;
+    }
+
+    if (state->browser_engine_parked) {
+        app_log("GATE9_KEY_TO_WEB_SKIP reason=engine-parked sym=%d cap=%d",
+                sym, cap);
         return;
     }
 
@@ -6680,6 +6731,14 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
     int web_y = 0;
     int effective_touch_id = touch_id >= 0 ? touch_id : 0;
 
+    if (state && state->browser_engine_parked) {
+        if (screen_event_type == SCREEN_EVENT_MTOUCH_TOUCH) {
+            app_log("GATE6_TOUCH_DISPATCH_SKIP reason=engine-parked screen=%d,%d",
+                    screen_x, screen_y);
+        }
+        return false;
+    }
+
     if (!state || !g_wpe_view_backend ||
             !g_wpe_view_backend_dispatch_pointer_event_fn ||
             !g_wpe_view_backend_dispatch_axis_event_fn) {
@@ -6702,8 +6761,8 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
          * it again 2ms later, before release dispatched the actual click.
          * The hard 650MB guard remains active; only the soft 720MB pause gets
          * a short grace period long enough to deliver this interaction. */
-        state->browser_governor_touch_grace_until_ms =
-            now_ms() + BROWSER_GOV_TOUCH_GRACE_MS;
+        state->browser_governor_interaction_grace_until_ms =
+            now_ms() + BROWSER_GOV_INTERACTION_GRACE_MS;
         browser_governor_resume_page(state, "touch");
         state->browser_last_touch_ms = now_ms();
         state->browser_touch_active = true;
