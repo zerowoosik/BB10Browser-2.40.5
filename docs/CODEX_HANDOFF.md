@@ -1,4 +1,4 @@
-# BB10Browser — 최신 인계 문서 (b95, 2026-07-12)
+# BB10Browser — 최신 인계 문서 (b98, 2026-07-12)
 
 이 문서는 BB10Browser의 유일한 canonical 인계서다. b81 기반의 과거 handoff와
 완료된 JSC/WPE/WebKit 중간 gate 문서는 현재 코드·빌드 스크립트에 반영된 뒤
@@ -15,22 +15,24 @@
 | 항목 | 현재 값 |
 |---|---|
 | 저장소 | `/Users/zerowoo6/blackberry/dev/BB10Browser` |
-| 앱 실행 코드 기준 | `9f198eb` (b90 signed-app Nettle benchmark) |
-| 저장소 정리 기준 | `ada5b69` 이후 문서 단일화 작업 포함 |
+| 앱 실행 코드 기준 | `d2349a2` (b98 packaged input bridge 경로 수정) |
+| WPE runtime 기준 | `6ce7285` (연결·메모리 캐시·네트워크 계측 노브) |
 | 설치 확인 기기 | Q20 `BLACKBERRY-2DEB` |
-| 설치 버전 | `1.0.0.90`, `progress::100`, `result::success` |
-| b90 BAR SHA-256 | `82edc69f9df6de6a3b6bc72f425c5834fa7542511305bd6fc78118119685467f` |
+| 설치 버전 | `1.0.0.98`, `progress::100`, `result::success` |
+| b98 BAR SHA-256 | `d52492b8d28f009b05de7fb8734d690072ceb901d42212d8fb1910b6da25eaa5` |
+| 설치 WebKit DSO | 36,798,244 bytes, SHA-256 `c744225c40f4b222344b52a93950817878ca8c3702cb0395f42e5e2c43749186` |
 | 엔진 | WPE WebKit 2.40.5, real baseline+DFG JIT 포함 |
 | 물리 패널 | 720x720 |
 | WebKit 표시 영역 | 720x640 (상단 네이티브 툴바 80px 제외) |
-| 최신 관측 BootTime | `Jul 11 11:43:00 KST 2026` |
-| 최신 관측 시각 | `Jul 11 18:33:38 KST 2026` |
-| 최신 관측 상태 | 앱/WebProcess/NetworkProcess 실행 중, 커널 리셋 없음 |
+| 최신 관측 BootTime | `Jul 11 20:06:33 KST 2026` |
+| 최신 관측 시각 | `Jul 12 04:32 KST 2026` |
+| 최신 관측 상태 | b98 설치 완료, 앱 자동 실행 없음, 커널 리셋 없음 |
 
-현재 Q20에는 b90이 설치되어 있으며 아래 성능 관측은 benchmark 추가 전의
-b88/b89 실행을 기준으로 한다. 기기의
-`ua.txt`에는 아래 저사양 UA A/B 값이 들어가 있다. 이는 **런타임 설정 실험**이며
-BAR나 git 소스 변경이 아니다.
+현재 Q20에는 b98이 설치되어 있다. 아래의 b88~b95 성능 관측은 당시 실행의
+기록이며 최신 b98 성능 판정이 아니다. b98은 사용자가 직접 실행한 뒤 새 WPE
+노브와 pinch/click/input 회귀를 확인해야 한다. 기기의 `ua.txt`에는 아래 저사양
+UA A/B 값이 들어가 있다. 이는 **런타임 설정 실험**이며 BAR나 git 소스 변경이
+아니다.
 
 2026-07-11 저장소 정리에서 완료된 일회성 인계/체크포인트 문서와 미참조
 카메라 캡처를 제거했고, Mac의 ignored `.bb10-build` 캐시 약 849MB도 삭제했다.
@@ -343,6 +345,45 @@ ENABLE_C_LOOP=OFF
   Term49의 PTY/metamode 키 매핑은 웹 입력과 맞지 않아 이식하지 않는다.
 - 모두 앱 단독 변경이며 WPE/JSC 라이브러리 재빌드는 필요 없다.
 
+### b96 — active browsing 메모리 governor 완화
+
+- 로딩 중 소프트 정지를 금지하고 load-finished 뒤 60초 grace를 둔다.
+- soft suspend/resume 기준은 680/720MB, 터치·키 입력 grace는 15초다.
+- 650MB hard guard는 유지한다. 즉 정상 browsing을 터치 직후 다시 멈추던
+  문제만 줄였고 커널 사망 방어선을 제거하지 않았다.
+
+### b97 — all-frame 편집기 입력·native IME preedit
+
+- `assets/input-bridge.js`를 모든 프레임에 document-start 주입해 iframe,
+  shadow DOM, contenteditable의 실제 selection에 한글/Backspace를 전달한다.
+- native `WebKitInputMethodContext` preedit와 밑줄을 사용해 `ㄱ → 가 → 감`처럼
+  조합 중인 글자를 즉시 표시한다.
+- b97 실기기 로그에서 상대경로 `assets/input-bridge.js`가 `errno=2`로 빠진 것이
+  발견됐고 b98에서 `/apps/<package>/native/assets/input-bridge.js` fallback을
+  추가해 실제 설치 파일 존재까지 확인했다.
+
+### b98 — 클릭 피드백·pinch zoom·WPE runtime tuning
+
+- 클릭 피드백의 JS 160ms/native 180ms 이중 조기 제거를 없앴다. 실제
+  `requestAnimationFrame` 두 번 뒤 450ms 유지하며 모든 iframe에 주입한다.
+- 두 손가락 거리를 WebKit page zoom 50~300%로 매핑한다. 720x640 native surface는
+  유지하므로 render downscale과 다르다. `pinch-zoom.txt=off`가 rollback이다.
+- WPE 2.40.5를 Docker named volume에서 `-j8`로 증분 빌드했다. 성공 검증:
+  `JIT_BINARY_VERIFY jit_strings=91 cloop_strings=0`, QNX cacheFlush `msync` 유지,
+  `WPE_2405_JIT_BUILD_OK`, `WPE_2405_JIT_EXPORT_OK`.
+- 새 WPE/app 노브:
+  - `max-connections-per-host.txt=1..32` (기본 6)
+  - `max-connections-total.txt=8..128` (기본 17)
+  - `memory-resource-cache-mb.txt=0..128` (파일 없음은 upstream auto, 0은 정확히 0)
+  - `network-trace.txt=on|off` (기본 off, queue/DNS/TCP/TLS/total을 RAM child log에 기록)
+  - `webkit-ipc-trace.txt=on|off` (기본 off, 켜도 RAM stderr만 사용)
+- `cache-model=0`의 정확한 원본 동작을 재확인했다. 디스크 NetworkCache는 0이지만
+  WebCore 메모리 캐시는 RAM 크기에 따라 자동 할당된다. 따라서 b98 메모리 노브는
+  `auto/정확한 MB/0`을 구분하며 디스크 캐시와 독립적으로 동작한다.
+- 첫 기기 A/B 값은 per-host 8, total 32, memory cache 32MB, 두 trace off다.
+- b98 설치: `1.0.0.98`, PPS `progress::100 result::success`; 설치 뒤 BootTime 변화와
+  자동 앱 실행은 없었다.
+
 ## 4. 현재 기기 설정값
 
 경로:
@@ -379,6 +420,13 @@ ENABLE_C_LOOP=OFF
 | `jsc-baseline-threshold.txt` | `default` | b92 첫 실행은 upstream threshold 유지 |
 | `jsc-dfg-threshold.txt` | `default` | b92 첫 실행은 upstream threshold 유지 |
 | `jsc-jit-scale.txt` | `75` | b92 첫 A/B 대상 |
+| `max-connections-per-host.txt` | `8` | b98 첫 Soup2 호스트별 연결 A/B |
+| `max-connections-total.txt` | `32` | b98 첫 Soup2 전체 연결 A/B |
+| `memory-resource-cache-mb.txt` | `32` | 디스크 0 유지, WebCore RAM 캐시 정확히 32MB |
+| `network-trace.txt` | `off` | 평상시 native request timing 로그 비활성 |
+| `webkit-ipc-trace.txt` | `off` | 시작 IPC trace 비활성; on도 RAM stderr만 사용 |
+| `pinch-zoom.txt` | `on` | 두 손가락 WebKit page zoom 활성 |
+| `touch-highlight.txt` | `on` | all-frame 클릭 피드백 활성 |
 
 b89~b93에서 추가된 노브의 코드 기본값은 다음과 같다.
 
