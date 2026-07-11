@@ -147,6 +147,8 @@ meson setup "${libsoup_build}" "${libsoup_src}" \
 ninja -C "${libsoup_build}" -j "${jobs}" libsoup/libsoup-3.0.so.0.7.0
 meson install -C "${libsoup_build}" --no-rebuild
 
+python3 /workspace/tools/wpe/fix-libz-needed.py "${prefix}/lib/libsoup-3.0.so.0.7.0"
+
 pkg-config --modversion libnghttp2
 pkg-config --modversion libsoup-3.0
 for file in "${prefix}/lib/libnghttp2.so" "${prefix}/lib/libsoup-3.0.so"; do
@@ -157,5 +159,9 @@ done
 if ! "${readelf}" -d "${prefix}/lib/libsoup-3.0.so" | grep -q 'libnghttp2'; then
     echo "FATAL: libsoup3 is not linked to libnghttp2" >&2
     exit 51
+fi
+if "${readelf}" -d "${prefix}/lib/libsoup-3.0.so" | grep NEEDED | grep -q '/workspace'; then
+    echo "FATAL: libsoup3 retains an absolute named-volume dependency" >&2
+    exit 52
 fi
 echo "SOUP3_HTTP2_DEPS_OK prefix=${prefix} flags=${arm_flags}"

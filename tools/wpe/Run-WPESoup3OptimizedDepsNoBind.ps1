@@ -51,7 +51,10 @@ $ErrorActionPreference = $oldPreference
 if ($buildExit -ne 0) { throw "Soup3 optimized dependency build failed with exit code $buildExit. Log: $logPath" }
 
 $exportContainer = "$ContainerName-export"
-& $docker --context $context rm -f $exportContainer 2>$null | Out-Null
+$existingExport = & $docker --context $context ps -a --filter "name=^/$exportContainer$" --format '{{.Names}}'
+if (-not [string]::IsNullOrWhiteSpace(($existingExport | Out-String))) {
+    & $docker --context $context rm -f $exportContainer | Out-Null
+}
 & $docker --context $context create --name $exportContainer -v "${WorkspaceVolume}:/workspace" $Image true | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "export container creation failed with exit code $LASTEXITCODE" }
 
