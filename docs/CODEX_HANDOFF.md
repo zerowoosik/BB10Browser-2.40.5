@@ -250,6 +250,23 @@ ENABLE_C_LOOP=OFF
   같은 두 실행의 페이지 지표도 legacy가 FCP 6.235초/전체 18.322초로,
   armv7-neon의 6.679초/19.240초보다 빨랐지만 페이지 지표는 각 1회라 참고값이다.
 
+### b91 — document-start 경량화·FCP cover·preconnect 노브
+
+- WPE 재빌드 없이 WebKit user-content API를 앱에서 동적 해석해 첫 navigation 전에
+  정책을 설치한다.
+- `document-start-fast-policy.txt=on|off` (기본 on): document-start에서 시스템
+  Malgun Gothic을 우선하고 CSS animation/transition을 즉시 단축한다. 아이콘 계열
+  class는 글꼴 강제 대상에서 제외한다. font preload 노드는 초기/동적 삽입 모두
+  제거하지만 일반 CSS/JS/이미지나 아이콘 폰트 전체를 차단하지 않는다.
+- `loading-cover-poll-ms.txt=100..2000` (기본 500): FCP 확인 주기를 기존 고정
+  1000ms에서 설정 가능하게 했다. 250ms A/B로 실제 페이지는 그대로 두고 이미
+  그려진 WebKit surface를 네이티브 cover 뒤에서 늦게 노출하던 지연만 줄인다.
+- `preconnect.txt=off|naver` (기본 off): `naver`에서 document-start에
+  `ssl.pstatic.net`, `mm.pstatic.net` 두 호스트만 preconnect한다. DNS-only인
+  `dns-prefetch.txt`와 별개이며, 연결 폭증을 피하려고 두 핵심 호스트로 제한했다.
+- 이번 빌드는 1~3번 앱-only A/B만 포함한다. 호스트당 연결 수와 memory-only cache는
+  실기기 결과를 본 뒤 WPE 빌드 단계에서 진행한다.
+
 ## 4. 현재 기기 설정값
 
 경로:
@@ -278,8 +295,11 @@ ENABLE_C_LOOP=OFF
 | `cache-model.txt` | `0` | remote resource cache off |
 | `page-cache.txt` | `off` | back/forward page cache off |
 | `ua.txt` | Android 8.1 / Chrome 74 | **현재 A/B 실험값** |
+| `document-start-fast-policy.txt` | `on` 예정 | b91 조기 Malgun/animation/font-preload 정책 |
+| `loading-cover-poll-ms.txt` | `250` 예정 | b91 FCP cover A/B 주기 |
+| `preconnect.txt` | `naver` 예정 | b91 Pstatic 핵심 2호스트 preconnect |
 
-b89/b90에서 추가된 노브의 코드 기본값은 다음과 같다.
+b89~b91에서 추가된 노브의 코드 기본값은 다음과 같다.
 
 | 파일 | 기본값 | 의미 |
 |---|---:|---|
@@ -288,6 +308,9 @@ b89/b90에서 추가된 노브의 코드 기본값은 다음과 같다.
 | `dns-prefetch.txt` | `off` | `naver`일 때 Naver/Pstatic DNS 사전 조회 |
 | `nettle-mode.txt` | `armv7-neon` | QNX에서 ARMv7/NEON crypto dispatch 강제 |
 | `nettle-benchmark.txt` | `off` | 앱 시작 전 현재 Nettle profile AES/SHA-256 진단 |
+| `document-start-fast-policy.txt` | `on` | parser 시작 전 시스템 글꼴/animation/font preload 정책 |
+| `loading-cover-poll-ms.txt` | `500` | FCP cover 확인 주기(100~2000ms) |
+| `preconnect.txt` | `off` | `naver`일 때 Pstatic 핵심 2호스트 TCP/TLS 사전 연결 힌트 |
 
 b90 A/B 완료 후 Q20은 `nettle-mode.txt=legacy`,
 `nettle-benchmark.txt=off`로 복구했다. 현재 소스 기본값은 여전히

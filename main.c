@@ -37,7 +37,7 @@
 #include "bbutil.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b90"
+#define APP_VERSION "b91"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -182,6 +182,17 @@ typedef void (*WebKitWebViewGoForwardFn)(void *view);
 typedef int (*WebKitWebViewCanGoBackFn)(void *view);
 typedef int (*WebKitWebViewCanGoForwardFn)(void *view);
 typedef void *(*WebKitWebViewGetSettingsFn)(void *view);
+typedef void *(*WebKitWebViewGetUserContentManagerFn)(void *view);
+typedef void *(*WebKitUserStyleSheetNewFn)(const char *source,
+        int injected_frames, int level,
+        const char *const *allow_list, const char *const *block_list);
+typedef void (*WebKitUserStyleSheetUnrefFn)(void *style_sheet);
+typedef void (*WebKitUserContentManagerAddStyleSheetFn)(void *manager, void *style_sheet);
+typedef void *(*WebKitUserScriptNewFn)(const char *source,
+        int injected_frames, int injection_time,
+        const char *const *allow_list, const char *const *block_list);
+typedef void (*WebKitUserScriptUnrefFn)(void *script);
+typedef void (*WebKitUserContentManagerAddScriptFn)(void *manager, void *script);
 typedef void (*WebKitSettingsSetUserAgentFn)(void *settings, const char *user_agent);
 typedef void (*WebKitSettingsSetBoolFn)(void *settings, int enabled);
 typedef void (*WebKitWebContextSetCacheModelFn)(void *context, int cache_model);
@@ -445,6 +456,7 @@ static bool g_loading_cover_visible = true;
 static bool g_loading_paint_probe_pending;
 static long long g_loading_cover_started_ms;
 static long long g_loading_paint_last_probe_ms;
+static int g_loading_paint_probe_interval_ms = 500;
 static unsigned int g_loading_cover_generation;
 static bool g_native_surface_check_pending = true;
 static unsigned long long g_native_loop_count;
@@ -482,6 +494,14 @@ static WebKitWebViewGoForwardFn g_webkit_web_view_go_forward_fn;
 static WebKitWebViewCanGoBackFn g_webkit_web_view_can_go_back_fn;
 static WebKitWebViewCanGoForwardFn g_webkit_web_view_can_go_forward_fn;
 static WebKitWebViewGetSettingsFn g_webkit_web_view_get_settings_fn;
+static WebKitWebViewGetUserContentManagerFn g_webkit_web_view_get_user_content_manager_fn;
+static WebKitUserStyleSheetNewFn g_webkit_user_style_sheet_new_fn;
+static WebKitUserStyleSheetUnrefFn g_webkit_user_style_sheet_unref_fn;
+static WebKitUserContentManagerAddStyleSheetFn
+    g_webkit_user_content_manager_add_style_sheet_fn;
+static WebKitUserScriptNewFn g_webkit_user_script_new_fn;
+static WebKitUserScriptUnrefFn g_webkit_user_script_unref_fn;
+static WebKitUserContentManagerAddScriptFn g_webkit_user_content_manager_add_script_fn;
 static WebKitSettingsSetUserAgentFn g_webkit_settings_set_user_agent_fn;
 static WebKitSettingsSetBoolFn g_webkit_settings_set_enable_javascript_fn;
 static WebKitSettingsSetBoolFn g_webkit_settings_set_javascript_can_open_windows_automatically_fn;
@@ -1546,6 +1566,28 @@ static void configure_wpe_child_environment(void)
     if (!package_name) {
         app_log("wpe env skipped: HOME unset");
         return;
+    }
+
+    {
+        char poll_buf[16];
+        const char *poll_source = NULL;
+
+        if (read_config_text(LOG_DIR "/loading-cover-poll-ms.txt",
+                    "data/loading-cover-poll-ms.txt",
+                    poll_buf, sizeof(poll_buf), &poll_source)) {
+            char *end = NULL;
+            long parsed = strtol(poll_buf, &end, 10);
+
+            if (end != poll_buf && *end == '\0' && parsed >= 100 && parsed <= 2000) {
+                g_loading_paint_probe_interval_ms = (int)parsed;
+            } else {
+                app_log("GATE0_LOADING_COVER_POLL_INVALID raw=%s fallback_ms=500",
+                        poll_buf);
+            }
+        }
+        app_log("GATE0_LOADING_COVER_POLL interval_ms=%d source=%s",
+                g_loading_paint_probe_interval_ms,
+                poll_source ? poll_source : "default");
     }
 
     snprintf(native_dir, sizeof(native_dir), "/apps/%s/native", package_name);
@@ -3242,7 +3284,7 @@ static void browser_loading_paint_finished_cb(void *source_object, void *result,
     }
 }
 
-/* Polling is intentionally silent and capped at 1Hz. The callback logs only
+/* Polling is intentionally silent and bounded by a config knob. The callback logs only
  * the one transition that removes the cover, so it cannot create an I/O
  * storm while the page is busy. */
 static void browser_probe_loading_paint(app_state_t *state)
@@ -3269,7 +3311,8 @@ static void browser_probe_loading_paint(app_state_t *state)
     if (g_loading_paint_probe_pending) {
         return;
     }
-    if (g_loading_paint_last_probe_ms > 0 && now - g_loading_paint_last_probe_ms < 1000) {
+    if (g_loading_paint_last_probe_ms > 0 &&
+            now - g_loading_paint_last_probe_ms < g_loading_paint_probe_interval_ms) {
         return;
     }
     g_loading_paint_last_probe_ms = now;
@@ -3531,6 +3574,103 @@ static void browser_log_loading_heartbeat(app_state_t *state)
             state->browser_title[0] ? state->browser_title : "(null)",
             browser_mode_name(state->browser_mode),
             device_free_memory_mb());
+}
+
+/* b91: install the fast-page policy before the document parser starts. The
+ * older commit-time policy remains as a fallback for nodes inserted later.
+ * These are WebKit user-content objects, so no WPE rebuild is required. */
+static void browser_install_document_start_policy(void)
+{
+    static const char *fast_style =
+        "html,body,button,input,textarea,select,option{font-family:'Malgun Gothic',Arial,sans-serif!important;}"
+        "body *:not([class*='icon']):not([class*='ico']):not([class*='symbol']):not([class*='glyph']){font-family:'Malgun Gothic',Arial,sans-serif!important;}"
+        "*,*::before,*::after{animation-duration:.001s!important;animation-delay:0s!important;animation-iteration-count:1!important;transition-duration:0s!important;transition-delay:0s!important;}";
+    static const char *font_preload_script =
+        "(function(){'use strict';"
+        "function isFontPreload(n){if(!n||String(n.tagName).toLowerCase()!=='link')return false;"
+        "var r=String(n.rel||'').toLowerCase(),a=String(n.getAttribute('as')||'').toLowerCase(),h=String(n.href||'').toLowerCase();"
+        "return r.indexOf('preload')>=0&&(a==='font'||/\\.(woff2?|ttf|otf)([?#]|$)/.test(h));}"
+        "function drop(n){if(isFontPreload(n)&&n.parentNode)n.parentNode.removeChild(n);"
+        "if(n&&n.querySelectorAll){var q=n.querySelectorAll(\"link[rel~='preload'][as='font'],link[rel~='preload'][href$='.woff'],link[rel~='preload'][href$='.woff2']\");"
+        "for(var i=0;i<q.length;i++)if(q[i].parentNode)q[i].parentNode.removeChild(q[i]);}}"
+        "drop(document);new MutationObserver(function(ms){for(var i=0;i<ms.length;i++)for(var j=0;j<ms[i].addedNodes.length;j++)drop(ms[i].addedNodes[j]);})"
+        ".observe(document,{childList:true,subtree:true});})();";
+    static const char *naver_preconnect_script =
+        "(function(){'use strict';if(window.__bb10_preconnect)return;window.__bb10_preconnect=1;"
+        "var hs=['https://ssl.pstatic.net','https://mm.pstatic.net'];"
+        "function add(){var h=document.head||document.documentElement;if(!h)return false;"
+        "for(var i=0;i<hs.length;i++){var l=document.createElement('link');l.rel='preconnect';l.href=hs[i];l.crossOrigin='anonymous';h.appendChild(l);}return true;}"
+        "if(!add()){new MutationObserver(function(m,o){if(add())o.disconnect();}).observe(document,{childList:true,subtree:true});}})();";
+    char policy_buf[24];
+    char preconnect_buf[24];
+    const char *policy_source = NULL;
+    const char *preconnect_source = NULL;
+    bool policy_enabled = true;
+    bool preconnect_naver = false;
+    void *manager;
+    void *content;
+
+    if (read_config_text(LOG_DIR "/document-start-fast-policy.txt",
+                "data/document-start-fast-policy.txt",
+                policy_buf, sizeof(policy_buf), &policy_source)) {
+        policy_enabled = strcasecmp(policy_buf, "off") != 0 && policy_buf[0] != '0';
+    }
+    if (read_config_text(LOG_DIR "/preconnect.txt", "data/preconnect.txt",
+                preconnect_buf, sizeof(preconnect_buf), &preconnect_source)) {
+        preconnect_naver = strcasecmp(preconnect_buf, "naver") == 0 ||
+            browser_text_is_true(preconnect_buf);
+    }
+
+    if (!g_webkit_view || !g_webkit_web_view_get_user_content_manager_fn ||
+            !g_webkit_user_content_manager_add_style_sheet_fn ||
+            !g_webkit_user_content_manager_add_script_fn) {
+        app_log("GATE6_DOCUMENT_START_POLICY unavailable view=%p manager_symbol=%p",
+                g_webkit_view,
+                (void *)g_webkit_web_view_get_user_content_manager_fn);
+        return;
+    }
+    manager = g_webkit_web_view_get_user_content_manager_fn(g_webkit_view);
+    if (!manager) {
+        app_log("GATE6_DOCUMENT_START_POLICY unavailable manager=null");
+        return;
+    }
+
+    if (policy_enabled && g_webkit_user_style_sheet_new_fn &&
+            g_webkit_user_style_sheet_unref_fn && g_webkit_user_script_new_fn &&
+            g_webkit_user_script_unref_fn) {
+        /* enum values in WPE 2.40.5: ALL_FRAMES=0, TOP_FRAME=1;
+         * USER_STYLE_LEVEL=0; DOCUMENT_START=0. */
+        content = g_webkit_user_style_sheet_new_fn(fast_style, 1, 0, NULL, NULL);
+        if (content) {
+            g_webkit_user_content_manager_add_style_sheet_fn(manager, content);
+            g_webkit_user_style_sheet_unref_fn(content);
+        }
+        content = g_webkit_user_script_new_fn(font_preload_script, 1, 0, NULL, NULL);
+        if (content) {
+            g_webkit_user_content_manager_add_script_fn(manager, content);
+            g_webkit_user_script_unref_fn(content);
+        }
+        app_log("GATE6_DOCUMENT_START_POLICY enabled=1 font=MalgunGothic animation=snap font_preload=remove source=%s",
+                policy_source ? policy_source : "default-on");
+    } else {
+        app_log("GATE6_DOCUMENT_START_POLICY enabled=0 source=%s",
+                policy_source ? policy_source : "config-off");
+    }
+
+    if (preconnect_naver && g_webkit_user_script_new_fn &&
+            g_webkit_user_script_unref_fn) {
+        content = g_webkit_user_script_new_fn(naver_preconnect_script, 1, 0, NULL, NULL);
+        if (content) {
+            g_webkit_user_content_manager_add_script_fn(manager, content);
+            g_webkit_user_script_unref_fn(content);
+        }
+        app_log("GATE5_PRECONNECT profile=naver hosts=2 installed=%d source=%s",
+                content ? 1 : 0,
+                preconnect_source ? preconnect_source : "default");
+    } else {
+        app_log("GATE5_PRECONNECT profile=off hosts=0 source=%s",
+                preconnect_source ? preconnect_source : "default-off");
+    }
 }
 
 /* b85: product-page lightening policy. This deliberately runs in the page
@@ -4737,6 +4877,27 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_get_settings_fn,
             WebKitWebViewGetSettingsFn,
             "webkit_web_view_get_settings");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_get_user_content_manager_fn,
+            WebKitWebViewGetUserContentManagerFn,
+            "webkit_web_view_get_user_content_manager");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_user_style_sheet_new_fn,
+            WebKitUserStyleSheetNewFn,
+            "webkit_user_style_sheet_new");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_user_style_sheet_unref_fn,
+            WebKitUserStyleSheetUnrefFn,
+            "webkit_user_style_sheet_unref");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_user_content_manager_add_style_sheet_fn,
+            WebKitUserContentManagerAddStyleSheetFn,
+            "webkit_user_content_manager_add_style_sheet");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_user_script_new_fn,
+            WebKitUserScriptNewFn,
+            "webkit_user_script_new");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_user_script_unref_fn,
+            WebKitUserScriptUnrefFn,
+            "webkit_user_script_unref");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_user_content_manager_add_script_fn,
+            WebKitUserContentManagerAddScriptFn,
+            "webkit_user_content_manager_add_script");
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_settings_set_user_agent_fn,
             WebKitSettingsSetUserAgentFn,
             "webkit_settings_set_user_agent");
@@ -4982,6 +5143,7 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
         return false;
     }
     app_log("wpe html view=%p", g_webkit_view);
+    browser_install_document_start_policy();
     browser_apply_mobile_user_agent();
     connect_webkit_load_diagnostics(g_webkit_view);
 
