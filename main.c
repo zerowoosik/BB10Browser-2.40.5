@@ -4149,7 +4149,7 @@ static void browser_install_document_start_policy(void)
     input_bridge_script = read_text_file_allocated(INPUT_BRIDGE_SCRIPT_FILE,
             INPUT_BRIDGE_SCRIPT_MAX_BYTES, &input_bridge_length);
     if (!input_bridge_script) {
-        const char *package_name = current_package_name();
+        const char *package_name = package_name_from_home(getenv("HOME"));
         if (package_name && package_name[0]) {
             snprintf(input_bridge_path, sizeof(input_bridge_path),
                     "/apps/%s/native/%s", package_name, INPUT_BRIDGE_SCRIPT_FILE);
