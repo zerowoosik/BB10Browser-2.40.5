@@ -42,7 +42,7 @@
 #include "hangul.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b102"
+#define APP_VERSION "b103"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -6441,20 +6441,26 @@ static void run_wpe_loader_smoke(app_state_t *state)
     WPERendererBackendEGLTargetInitializeFn wpe_renderer_backend_egl_target_initialize_fn = NULL;
     WPERendererBackendEGLTargetGetNativeWindowFn wpe_renderer_backend_egl_target_get_native_window_fn = NULL;
 
-    app_log("wpe load smoke start");
+    app_log("GATE0_WPE_LOADER stage=smoke-start");
+    flush_runtime_logs_if_due(true);
     set_wpe_status(state, false, "starting");
 
     for (i = 0; i < sizeof(library_candidates) / sizeof(library_candidates[0]); i++) {
-        app_log("wpe dlopen candidate=%s", library_candidates[i]);
+        app_log("GATE0_WPE_LOADER stage=webkit-dlopen-enter candidate=%s",
+                library_candidates[i]);
+        flush_runtime_logs_if_due(true);
         handle = dlopen(library_candidates[i], RTLD_NOW | RTLD_GLOBAL);
         if (handle) {
-            app_log("wpe dlopen ok candidate=%s", library_candidates[i]);
+            app_log("GATE0_WPE_LOADER stage=webkit-dlopen-return candidate=%s handle=%p",
+                    library_candidates[i], handle);
+            flush_runtime_logs_if_due(true);
             break;
         }
 
         last_error = dlerror();
-        app_log("wpe dlopen failed candidate=%s error=%s",
+        app_log("GATE0_WPE_LOADER stage=webkit-dlopen-failed candidate=%s error=%s",
                 library_candidates[i], last_error ? last_error : "unknown");
+        flush_runtime_logs_if_due(true);
     }
 
     if (!handle) {
@@ -6473,18 +6479,26 @@ static void run_wpe_loader_smoke(app_state_t *state)
 
         app_log("wpe symbol ok %s=%p", required_symbols[i], symbol);
     }
+    app_log("GATE0_WPE_LOADER stage=webkit-symbols-ready count=%u",
+            (unsigned)(sizeof(required_symbols) / sizeof(required_symbols[0])));
+    flush_runtime_logs_if_due(true);
 
     for (i = 0; i < sizeof(wpe_core_candidates) / sizeof(wpe_core_candidates[0]); i++) {
-        app_log("libwpe dlopen candidate=%s", wpe_core_candidates[i]);
+        app_log("GATE0_WPE_LOADER stage=libwpe-dlopen-enter candidate=%s",
+                wpe_core_candidates[i]);
+        flush_runtime_logs_if_due(true);
         core_handle = dlopen(wpe_core_candidates[i], RTLD_NOW | RTLD_GLOBAL);
         if (core_handle) {
-            app_log("libwpe dlopen ok candidate=%s", wpe_core_candidates[i]);
+            app_log("GATE0_WPE_LOADER stage=libwpe-dlopen-return candidate=%s handle=%p",
+                    wpe_core_candidates[i], core_handle);
+            flush_runtime_logs_if_due(true);
             break;
         }
 
         last_error = dlerror();
         app_log("libwpe dlopen failed candidate=%s error=%s",
                 wpe_core_candidates[i], last_error ? last_error : "unknown");
+        flush_runtime_logs_if_due(true);
     }
 
     if (!core_handle) {
@@ -6528,6 +6542,10 @@ static void run_wpe_loader_smoke(app_state_t *state)
 
 #undef LOAD_WPE_SYMBOL
 
+    app_log("GATE0_WPE_LOADER stage=libwpe-symbols-ready");
+    flush_runtime_logs_if_due(true);
+    app_log("GATE0_WPE_LOADER stage=backend-loader-enter library=libWPEBackend-bb10.so");
+    flush_runtime_logs_if_due(true);
     if (!wpe_loader_init_fn("libWPEBackend-bb10.so")) {
         set_wpe_status(state, false, "wpe_loader_init(libWPEBackend-bb10.so) failed");
         dlclose(core_handle);
@@ -6536,8 +6554,12 @@ static void run_wpe_loader_smoke(app_state_t *state)
     }
 
     loaded_backend = wpe_loader_get_loaded_fn();
-    app_log("wpe loader initialized backend=%s", loaded_backend ? loaded_backend : "unknown");
+    app_log("GATE0_WPE_LOADER stage=backend-loader-return backend=%s",
+            loaded_backend ? loaded_backend : "unknown");
+    flush_runtime_logs_if_due(true);
 
+    app_log("GATE0_WPE_LOADER stage=renderer-client-enter");
+    flush_runtime_logs_if_due(true);
     renderer_fd = wpe_renderer_host_create_client_fn();
     if (renderer_fd < 0) {
         set_wpe_status(state, false, "wpe_renderer_host_create_client failed");
@@ -6545,8 +6567,11 @@ static void run_wpe_loader_smoke(app_state_t *state)
         dlclose(handle);
         return;
     }
-    app_log("wpe renderer host client fd=%d", renderer_fd);
+    app_log("GATE0_WPE_LOADER stage=renderer-client-return fd=%d", renderer_fd);
+    flush_runtime_logs_if_due(true);
 
+    app_log("GATE0_WPE_LOADER stage=backend-objects-enter fd=%d", renderer_fd);
+    flush_runtime_logs_if_due(true);
     backend = wpe_renderer_backend_egl_create_fn(renderer_fd);
     target = wpe_renderer_backend_egl_target_create_fn(renderer_fd);
     if (!backend || !target) {
@@ -6562,13 +6587,20 @@ static void run_wpe_loader_smoke(app_state_t *state)
         dlclose(handle);
         return;
     }
+    app_log("GATE0_WPE_LOADER stage=backend-objects-return backend=%p target=%p",
+            backend, target);
+    flush_runtime_logs_if_due(true);
 
+    app_log("GATE0_WPE_LOADER stage=target-initialize-enter");
+    flush_runtime_logs_if_due(true);
     wpe_renderer_backend_egl_target_initialize_fn(target, backend,
             (uint32_t)(BROWSER_DEFAULT_VIEW_WIDTH * 100 / g_render_scale_pct),
             (uint32_t)(BROWSER_DEFAULT_VIEW_HEIGHT * 100 / g_render_scale_pct));
     app_log("wpe backend egl display=%p window=%p",
             (void *)wpe_renderer_backend_egl_get_native_display_fn(backend),
             (void *)wpe_renderer_backend_egl_target_get_native_window_fn(target));
+    app_log("GATE0_WPE_LOADER stage=target-initialize-return");
+    flush_runtime_logs_if_due(true);
 
     wpe_renderer_backend_egl_target_destroy_fn(target);
     wpe_renderer_backend_egl_destroy_fn(backend);
