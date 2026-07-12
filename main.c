@@ -43,7 +43,7 @@
 #include "hangul.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b109"
+#define APP_VERSION "b110"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -105,7 +105,7 @@ static char g_wpe_pacing_file[WPE_PACING_PATH_LEN];
 #define BROWSER_DEFAULT_VIEW_HEIGHT 640
 #define BROWSER_LOAD_TIMEOUT_MS 120000
 #define BROWSER_DOM_PROBE_MAX 6
-#define BROWSER_MEM_GUARD_DEFAULT_MB 600
+#define BROWSER_MEM_GUARD_DEFAULT_MB 400
 /* Staged memory governor: keep usage inside a healthy band instead of letting
  * the page run until a hard cap kills it. */
 #define BROWSER_GOV_CACHE_CLEAR_MB 800
@@ -117,7 +117,7 @@ static char g_wpe_pacing_file[WPE_PACING_PATH_LEN];
 #define BROWSER_GOV_CACHE_CLEAR_INTERVAL_MS 30000
 #define BROWSER_RECOVER_WINDOW_MS 60000
 #define BROWSER_RECOVER_MAX_PER_WINDOW 2
-#define BROWSER_MEM_GUARD_MIN_MB 600
+#define BROWSER_MEM_GUARD_MIN_MB 400
 #define DEBUG_LOG_BUFFER_BYTES 32768
 #define TOUCH_LOG_BUFFER_BYTES 8192
 #define RUNTIME_LOG_FLUSH_INTERVAL_MS 5000
@@ -130,7 +130,7 @@ static char g_wpe_pacing_file[WPE_PACING_PATH_LEN];
 #define BROWSER_MEM_GUARD_RETRIP_MS 10000
 #define BROWSER_MEM_GUARD_DEBOUNCE_MS 12000
 #define BROWSER_MEM_GUARD_BUSY_DEBOUNCE_MS 30000
-#define BROWSER_MEM_GUARD_EMERGENCY_MB 500
+#define BROWSER_MEM_GUARD_EMERGENCY_MB 400
 
 #ifndef KEYCODE_RETURN
 #define KEYCODE_RETURN 13
@@ -147,7 +147,10 @@ static char g_wpe_pacing_file[WPE_PACING_PATH_LEN];
 #ifndef KEYCODE_BB_ALT_KEY
 #define KEYCODE_BB_ALT_KEY 0xF0E9
 #endif
+#define BB10_QNX_KEYCODE_RETURN 0xF00D
 #define BB10_QNX_KEYCODE_BACKSPACE 0xF008
+#define WPE_KEYSYM_RETURN 0xFF0D
+#define WPE_KEYSYM_BACKSPACE 0xFF08
 
 typedef void *JSClassRef;
 typedef void *JSGlobalContextRef;
@@ -5141,7 +5144,7 @@ static void browser_run_drain_watchdog(app_state_t *state, long long free_mb, lo
      * as the historical "fatal drains", so rate detection during the load
      * phase only kills healthy loads (b44 crash loop). While loading (and a
      * settle window after), stand down entirely; the governor's absolute
-     * floors (<800 cache clear, <720 suspend, debounced <600 guard) still
+     * floors (<800 cache clear, <720 suspend, <400 hard guard) still
      * protect the phone from a load that truly runs away. Idle drains stay
      * covered. */
     if (state->browser_load_in_progress ||
@@ -5253,8 +5256,7 @@ static void browser_run_drain_watchdog(app_state_t *state, long long free_mb, lo
             state->browser_drain_anchor_free_mb = 0;
             /* b52: escalate to termination only when the operator opted into
              * active policies; observe-only never touches a healthy session.
-             * The debounced 600MB guard plus 500MB emergency floor still
-             * covers real OOM. */
+             * The 400MB hard guard still covers real OOM. */
             if (state->browser_drain_policy_suspend || state->browser_drain_policy_terminate) {
                 state->browser_drain_hold_until_ms = now + 120000;
                 if (g_webkit_view && g_webkit_web_view_terminate_web_process_fn) {
@@ -7477,7 +7479,8 @@ static const char *screen_event_type_name(int type)
 static bool is_enter_key(int sym, int cap)
 {
     return sym == '\r' || sym == '\n' || cap == '\r' || cap == '\n' ||
-        sym == KEYCODE_RETURN || cap == KEYCODE_RETURN;
+        sym == KEYCODE_RETURN || cap == KEYCODE_RETURN ||
+        sym == BB10_QNX_KEYCODE_RETURN || cap == BB10_QNX_KEYCODE_RETURN;
 }
 
 static bool is_backspace_key(int sym, int cap)
@@ -7896,20 +7899,43 @@ static void browser_update_hangul_preedit(const char *reason)
     browser_deliver_composed_text("preedit", preview, count, reason);
 }
 
+static bool browser_dispatch_web_key(uint32_t key_code,
+        uint32_t hardware_key_code)
+{
+    struct wpe_input_keyboard_event event;
+
+    if (!g_wpe_view_backend ||
+            !g_wpe_view_backend_dispatch_keyboard_event_fn) {
+        return false;
+    }
+    memset(&event, 0, sizeof(event));
+    event.time = (uint32_t)(now_ms() & 0xffffffffu);
+    event.key_code = key_code;
+    event.hardware_key_code = hardware_key_code;
+    event.pressed = true;
+    g_wpe_view_backend_dispatch_keyboard_event_fn(g_wpe_view_backend, &event);
+    event.pressed = false;
+    g_wpe_view_backend_dispatch_keyboard_event_fn(g_wpe_view_backend, &event);
+    return true;
+}
+
 static void browser_delete_backward(int sym, int cap)
 {
-    /* b106 could delete twice by combining the native IME signal with a DOM
-     * fallback. b107 changed ordinary controls to one physical WebKit key,
-     * but Naver's controlled Cafe editor ignores that synthetic key event.
-     * The all-frame bridge already owns the exact focused input/contenteditable
-     * range, so use exactly one DOM delete for every committed character.
-     * Active Hangul preedit is consumed earlier by hangul_process_key(). */
-    (void)sym;
-    (void)cap;
-    browser_input_bridge_send("delete", NULL, 0, "backspace-single-dom");
-    app_log("GATE9_BACKSPACE_SINGLE method=all-frame-dom rich=%d native_ime=%d",
-            g_state.browser_editor_rich ? 1 : 0,
-            g_native_input_context_focused ? 1 : 0);
+    /* QNX reports Backspace as 0xF008, while libwpe expects the XKB keysym
+     * 0xFF08. b107 forwarded the QNX value unchanged and b108/b109 then tried
+     * a DOM fallback which cannot own Naver Cafe's cross-origin editor model.
+     * Send one normalized native key so WebKit performs the edit in the
+     * actually focused frame. Active Hangul preedit is consumed earlier. */
+    if (browser_dispatch_web_key(WPE_KEYSYM_BACKSPACE, 0)) {
+        app_log("GATE9_BACKSPACE_SINGLE method=wpe-keysym key=0x%X raw_sym=%d raw_cap=%d rich=%d native_ime=%d",
+                WPE_KEYSYM_BACKSPACE, sym, cap,
+                g_state.browser_editor_rich ? 1 : 0,
+                g_native_input_context_focused ? 1 : 0);
+        return;
+    }
+    browser_input_bridge_send("delete", NULL, 0, "backspace-no-wpe-backend");
+    app_log("GATE9_BACKSPACE_SINGLE method=all-frame-dom-fallback raw_sym=%d raw_cap=%d",
+            sym, cap);
 }
 
 static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int cap,
@@ -8033,6 +8059,23 @@ static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int 
         return;
     }
 
+    if (is_enter_key(sym, cap)) {
+        /* QNX's 0xF00D is not an XKB Return keysym. Normalize it so a
+         * contenteditable inserts a paragraph while a normal form retains
+         * its native submit behavior. */
+        browser_flush_hangul("enter");
+        if (browser_dispatch_web_key(WPE_KEYSYM_RETURN, 0)) {
+            app_log("GATE9_ENTER_SINGLE method=wpe-keysym key=0x%X raw_sym=%d raw_cap=%d rich=%d native_ime=%d",
+                    WPE_KEYSYM_RETURN, sym, cap,
+                    state->browser_editor_rich ? 1 : 0,
+                    g_native_input_context_focused ? 1 : 0);
+        } else {
+            app_log("GATE9_ENTER_SINGLE method=unavailable raw_sym=%d raw_cap=%d",
+                    sym, cap);
+        }
+        return;
+    }
+
     if (state->browser_editor_rich && dom_ch) {
         hangul_char_t text = (hangul_char_t)(unsigned char)dom_ch;
         browser_input_bridge_send("insert", &text, 1, "rich-editor-ascii-fallback");
@@ -8046,17 +8089,7 @@ static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int 
      * mode-toggle, 'b' go-back) reloaded the page mid-session and crashed
      * the driver — that was the search-box-tap phone death. Forward every
      * key to WebKit and drop the destructive shortcuts entirely. */
-    if (g_wpe_view_backend && g_wpe_view_backend_dispatch_keyboard_event_fn) {
-        struct wpe_input_keyboard_event kev;
-        memset(&kev, 0, sizeof(kev));
-        kev.time = (uint32_t)(now_ms() & 0xffffffffu);
-        kev.key_code = (uint32_t)sym;
-        kev.hardware_key_code = (uint32_t)cap;
-        kev.pressed = true;
-        kev.modifiers = 0;
-        g_wpe_view_backend_dispatch_keyboard_event_fn(g_wpe_view_backend, &kev);
-        kev.pressed = false;
-        g_wpe_view_backend_dispatch_keyboard_event_fn(g_wpe_view_backend, &kev);
+    if (browser_dispatch_web_key((uint32_t)sym, (uint32_t)cap)) {
         app_log("GATE9_KEY_TO_WEB sym=%d cap=%d ch=%c", sym, cap, ch ? ch : '.');
     }
 }
@@ -8416,7 +8449,7 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
         }
         /* b95/b96: b94 could resume a low-memory page on touch-down and suspend
          * it again 2ms later, before release dispatched the actual click.
-         * The 600MB guard remains active with its own debounce; the soft pause gets a
+         * The 400MB guard remains active; the soft pause gets a
          * 15-second sliding grace period so navigation and editor focus can
          * complete before an idle low-memory page is hidden. */
         state->browser_governor_interaction_grace_until_ms =
