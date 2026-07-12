@@ -271,6 +271,49 @@ else
     echo "Soup3 runtime tuning compatibility already applied."
 fi
 
+# Soup3 exposes the connection-limit properties as G_PARAM_CONSTRUCT_ONLY.
+# V2 created the session first and then called g_object_set(), which only
+# emitted a warning and left Soup's defaults active. Both Soup2 and Soup3
+# provide soup_session_new_with_options(), so pass the knobs at construction.
+if ! grep -q 'BB10BROWSER_SOUP3_CONSTRUCT_LIMITS_V3' "${network}"; then
+python3 - "${network}" <<'PY'
+import sys
+
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+
+old = '''#if USE(SOUP2)
+    m_soupSession = adoptGRef(soup_session_new_with_options(
+        "max-conns", maxConnections,
+        "max-conns-per-host", maxConnectionsPerHost,
+        "timeout", 0,
+        nullptr));
+#else
+    m_soupSession = adoptGRef(soup_session_new());
+    g_object_set(m_soupSession.get(),
+        "max-conns", maxConnections,
+        "max-conns-per-host", maxConnectionsPerHost,
+        "timeout", 0,
+        nullptr);
+#endif
+'''
+new = '''    m_soupSession = adoptGRef(soup_session_new_with_options(
+        "max-conns", maxConnections,
+        "max-conns-per-host", maxConnectionsPerHost,
+        "timeout", 0,
+        nullptr));
+'''
+if old not in text:
+    raise SystemExit("Soup3 construct-only connection-limit anchor not found")
+text = text.replace(old, new, 1)
+text += "\n// BB10BROWSER_SOUP3_CONSTRUCT_LIMITS_V3\n"
+open(path, "w", encoding="utf-8").write(text)
+print("Moved Soup3 connection limits into SoupSession construction.")
+PY
+else
+    echo "Soup3 construct-only connection limits already fixed."
+fi
+
 # Record the negotiated protocol only when the opt-in native network trace is
 # enabled. This turns HTTP/2 validation into runtime evidence instead of
 # inferring it merely from the libnghttp2 link closure.

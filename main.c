@@ -43,7 +43,7 @@
 #include "hangul.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b107"
+#define APP_VERSION "b108"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -7898,31 +7898,18 @@ static void browser_update_hangul_preedit(const char *reason)
 
 static void browser_delete_backward(int sym, int cap)
 {
-    /* b106 emitted delete-surrounding and, when WebKit returned handled=0,
-     * immediately issued a DOM delete as well. WebKit could still perform
-     * the first deletion, so one physical press removed two Hangul syllables.
-     * Rich editors use the all-frame DOM bridge; ordinary focused controls
-     * receive exactly one native WebKit keyboard event. */
-    if (g_state.browser_editor_rich || !g_native_input_context_focused ||
-            !g_wpe_view_backend || !g_wpe_view_backend_dispatch_keyboard_event_fn) {
-        browser_input_bridge_send("delete", NULL, 0, "backspace-single-dom");
-        app_log("GATE9_BACKSPACE_SINGLE method=all-frame-dom rich=%d native_ime=%d",
-                g_state.browser_editor_rich ? 1 : 0,
-                g_native_input_context_focused ? 1 : 0);
-        return;
-    }
-    {
-        struct wpe_input_keyboard_event kev;
-        memset(&kev, 0, sizeof(kev));
-        kev.time = (uint32_t)(now_ms() & 0xffffffffu);
-        kev.key_code = (uint32_t)sym;
-        kev.hardware_key_code = (uint32_t)cap;
-        kev.pressed = true;
-        g_wpe_view_backend_dispatch_keyboard_event_fn(g_wpe_view_backend, &kev);
-        kev.pressed = false;
-        g_wpe_view_backend_dispatch_keyboard_event_fn(g_wpe_view_backend, &kev);
-        app_log("GATE9_BACKSPACE_SINGLE method=webkit-key sym=%d cap=%d", sym, cap);
-    }
+    /* b106 could delete twice by combining the native IME signal with a DOM
+     * fallback. b107 changed ordinary controls to one physical WebKit key,
+     * but Naver's controlled Cafe editor ignores that synthetic key event.
+     * The all-frame bridge already owns the exact focused input/contenteditable
+     * range, so use exactly one DOM delete for every committed character.
+     * Active Hangul preedit is consumed earlier by hangul_process_key(). */
+    (void)sym;
+    (void)cap;
+    browser_input_bridge_send("delete", NULL, 0, "backspace-single-dom");
+    app_log("GATE9_BACKSPACE_SINGLE method=all-frame-dom rich=%d native_ime=%d",
+            g_state.browser_editor_rich ? 1 : 0,
+            g_native_input_context_focused ? 1 : 0);
 }
 
 static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int cap,
