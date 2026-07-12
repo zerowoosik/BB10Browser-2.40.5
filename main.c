@@ -104,7 +104,7 @@ static char g_wpe_pacing_file[WPE_PACING_PATH_LEN];
 #define BROWSER_DEFAULT_VIEW_HEIGHT 640
 #define BROWSER_LOAD_TIMEOUT_MS 120000
 #define BROWSER_DOM_PROBE_MAX 6
-#define BROWSER_MEM_GUARD_DEFAULT_MB 650
+#define BROWSER_MEM_GUARD_DEFAULT_MB 600
 /* Staged memory governor: keep usage inside a healthy band instead of letting
  * the page run until a hard cap kills it. */
 #define BROWSER_GOV_CACHE_CLEAR_MB 800
@@ -116,7 +116,7 @@ static char g_wpe_pacing_file[WPE_PACING_PATH_LEN];
 #define BROWSER_GOV_CACHE_CLEAR_INTERVAL_MS 30000
 #define BROWSER_RECOVER_WINDOW_MS 60000
 #define BROWSER_RECOVER_MAX_PER_WINDOW 2
-#define BROWSER_MEM_GUARD_MIN_MB 650
+#define BROWSER_MEM_GUARD_MIN_MB 600
 #define DEBUG_LOG_BUFFER_BYTES 32768
 #define TOUCH_LOG_BUFFER_BYTES 8192
 #define RUNTIME_LOG_FLUSH_INTERVAL_MS 5000
@@ -4501,7 +4501,7 @@ static void browser_install_document_start_policy(void)
         "(document.head||document.documentElement).appendChild(s);}css();"
         "document.addEventListener('click',function(e){if(show(e.target))holdForPaint();},true);"
         "document.addEventListener('dragstart',function(){clear(0);},true);})();";
-    char language_script[1200];
+    char language_script[2200];
     char policy_buf[24];
     char preconnect_buf[24];
     char hangul_buf[24];
@@ -4571,7 +4571,12 @@ static void browser_install_document_start_policy(void)
             "function d(o,n,v){try{Object.defineProperty(o,n,{configurable:true,get:function(){return v;}});return true;}catch(e){return false;}}"
             "var p=window.Navigator&&Navigator.prototype;if(!p||!d(p,'language',l))d(navigator,'language',l);"
             "if(!p||!d(p,'languages',ls))d(navigator,'languages',ls);"
-            "window.__bb10BrowserLanguage=l;})();", g_browser_language);
+            "window.__bb10BrowserLanguage=l;"
+            "if(/^ko(?:-|$)/i.test(l)&&location.hostname==='nid.naver.com'&&location.pathname==='/nidlogin.login'){"
+            "try{var u=new URL(location.href),v=u.searchParams.get('locale')||'';"
+            "if(!sessionStorage.getItem('__bb10NaverKo')&&(!v||/^en(?:[-_]?us)?$/i.test(v))){"
+            "sessionStorage.setItem('__bb10NaverKo','1');u.searchParams.set('locale','ko_KR');location.replace(u.href);return;}}catch(e){}}"
+            "})();", g_browser_language);
     if (g_webkit_user_script_new_fn && g_webkit_user_script_unref_fn) {
         content = g_webkit_user_script_new_fn(language_script, 1, 0, NULL, NULL);
         if (content) {
@@ -5055,7 +5060,7 @@ static void browser_run_memory_governor(app_state_t *state, long long free_mb, l
      * at 720MB therefore turned the governor into a one-way black-screen
      * latch: a touch resumed the page briefly, then the same interaction
      * pushed free RAM below 720MB and hid it again. Keep a loading or recently
-     * used page visible; the independent 650MB hard guard still terminates a
+     * used page visible; the independent 600MB hard guard still terminates a
      * real runaway WebProcess. */
     if (!state->browser_page_suspended &&
             !state->browser_load_in_progress &&
@@ -5094,7 +5099,7 @@ static void browser_run_drain_watchdog(app_state_t *state, long long free_mb, lo
      * as the historical "fatal drains", so rate detection during the load
      * phase only kills healthy loads (b44 crash loop). While loading (and a
      * settle window after), stand down entirely; the governor's absolute
-     * floors (<800 cache clear, <720 suspend, <650 guard) still protect the
+     * floors (<800 cache clear, <720 suspend, <600 guard) still protect the
      * phone from a load that truly runs away. Idle drains stay covered. */
     if (state->browser_load_in_progress ||
             (state->browser_last_load_finish_ms > 0 &&
@@ -5205,7 +5210,7 @@ static void browser_run_drain_watchdog(app_state_t *state, long long free_mb, lo
             state->browser_drain_anchor_free_mb = 0;
             /* b52: escalate to termination only when the operator opted into
              * active policies; observe-only never touches a healthy session.
-             * The absolute mem-guard floor (650MB) still covers real OOM. */
+             * The absolute mem-guard floor (600MB) still covers real OOM. */
             if (state->browser_drain_policy_suspend || state->browser_drain_policy_terminate) {
                 state->browser_drain_hold_until_ms = now + 120000;
                 if (g_webkit_view && g_webkit_web_view_terminate_web_process_fn) {
@@ -7073,7 +7078,7 @@ static void render_status(const app_state_t *state)
         glClear(GL_COLOR_BUFFER_BIT);
         draw_line("BB10Browser", 38, state->screen_height - 118,
                 0.08f, 0.12f, 0.17f);
-        draw_line(state->browser_engine_parked ? "Web engine stopped - tap R to reload" :
+        draw_line(state->browser_engine_parked ? "Web engine stopped - press R or tap reload" :
                 (state->browser_ready ? "Loading page..." : "Starting browser..."),
                 38, state->screen_height - 170, 0.24f, 0.31f, 0.39f);
         draw_line(state->browser_status[0] ? state->browser_status : "Please wait",
@@ -7662,6 +7667,17 @@ static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int 
             effective_modifiers, ch ? ch : '.', state->url_editing ? 1 : 0,
             hangul_enabled() ? "han" : "A");
 
+    /* b106: the parked-state status explicitly offered the physical R key,
+     * but the generic parked check below discarded it before browser_reload()
+     * could ever run. Handle the recovery key first; normal page shortcuts
+     * remain disabled so typing an r into web content is unaffected. */
+    if (state->browser_engine_parked && !state->url_editing &&
+            (sym == 'r' || sym == 'R' || cap == 'r' || cap == 'R')) {
+        app_log("GATE9_ENGINE_RESTART_KEY sym=%d cap=%d", sym, cap);
+        browser_reload(state);
+        return;
+    }
+
     if (g_hangul_input_feature_enabled && is_space_key(sym, cap) &&
             (effective_modifiers & KEYMOD_SHIFT)) {
         browser_flush_hangul("ime-toggle");
@@ -8115,7 +8131,7 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
         }
         /* b95/b96: b94 could resume a low-memory page on touch-down and suspend
          * it again 2ms later, before release dispatched the actual click.
-         * The hard 650MB guard remains active; only the soft pause gets a
+         * The hard 600MB guard remains active; only the soft pause gets a
          * 15-second sliding grace period so navigation and editor focus can
          * complete before an idle low-memory page is hidden. */
         state->browser_governor_interaction_grace_until_ms =

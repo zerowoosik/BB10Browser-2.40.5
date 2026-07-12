@@ -706,6 +706,17 @@ NETTLE_BENCHMARK_EXPORT_OK
 
 ## 9. 문서 정책
 
+### b106 — 한국어 로그인 locale·수동 복구·600MB 하드 가드
+
+- `language.txt=ko-KR`일 때 네이버 로그인 첫 문서가 locale을 비우거나 영어로
+  지정하면 top-frame document-start에서 `locale=ko_KR`로 한 번만 교정한다.
+  로그인 폼 제출 뒤에는 session marker로 재작성하지 않는다.
+- WebProcess 주차 상태에서 물리 `R`을 generic key-drop보다 먼저 처리해 실제
+  `webkit_web_view_reload()` 재시작 경로로 보낸다. 상단 reload 터치도 유지한다.
+- 메모리 하드 가드 기본값과 설정 최솟값을 650MB에서 600MB로 낮춘다. 600MB
+  절대 바닥과 burst-drop 감지는 계속 유지해 가드를 제거하지 않는다.
+- 모두 앱-only 변경이며 WPE/JSC 라이브러리 재빌드는 필요 없다.
+
 `docs/`에는 이 canonical handoff 하나만 둔다. 완료된 gate·실패 인계·재개
 프롬프트는 코드와 git history로 충분하므로 삭제한다. 저수준 변경 근거가 다시
 필요하면 관련 커밋과 `tools/jsc`, `tools/wpe` 스크립트를 직접 확인한다.
