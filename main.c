@@ -42,7 +42,7 @@
 #include "hangul.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b103"
+#define APP_VERSION "b104"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -194,7 +194,9 @@ typedef void (*WPEViewBackendDispatchKeyboardEventFn)(void *backend, struct wpe_
 typedef void *(*WebKitWebViewBackendNewFn)(void *wpe_backend, void *notify, void *data);
 typedef void *(*WebKitWebContextNewFn)(void);
 typedef void (*WebKitWebContextSetTLSErrorsPolicyFn)(void *context, int policy);
+typedef void *(*WebKitWebViewNewFn)(void *backend);
 typedef void *(*WebKitWebViewNewWithContextFn)(void *backend, void *context);
+typedef unsigned long (*WebKitWebViewGetTypeFn)(void);
 typedef void (*WebKitWebViewLoadHTMLFn)(void *view, const char *content, const char *base_uri);
 typedef void (*WebKitWebViewLoadURIFn)(void *view, const char *uri);
 typedef const char *(*WebKitWebViewGetTitleFn)(void *view);
@@ -5701,7 +5703,10 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     WebKitWebContextNewFn webkit_web_context_new_fn = NULL;
     WebKitWebContextNewFn webkit_web_context_new_ephemeral_fn = NULL;
     WebKitWebContextSetTLSErrorsPolicyFn webkit_web_context_set_tls_errors_policy_fn = NULL;
+    WebKitWebViewNewFn webkit_web_view_new_fn = NULL;
     WebKitWebViewNewWithContextFn webkit_web_view_new_with_context_fn = NULL;
+    WebKitWebViewGetTypeFn webkit_web_view_get_type_fn = NULL;
+    GObjectNewFn gobject_new_fn = NULL;
     WebKitWebViewLoadHTMLFn webkit_web_view_load_html_fn = NULL;
     WebKitWebViewLoadURIFn webkit_web_view_load_uri_fn = NULL;
     WebKitWebViewGetTitleFn webkit_web_view_get_title_fn = NULL;
@@ -5791,9 +5796,29 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     } else {
         app_log("webkit optional symbol missing %s", error);
     }
-    LOAD_LOCAL_WEBKIT_SYMBOL(webkit_web_view_new_with_context_fn,
-            WebKitWebViewNewWithContextFn,
-            "webkit_web_view_new_with_context");
+    LOAD_LOCAL_WEBKIT_SYMBOL(webkit_web_view_new_fn,
+            WebKitWebViewNewFn,
+            "webkit_web_view_new");
+    if (resolve_jsc_symbol(webkit_handle, "webkit_web_view_new_with_context",
+                (void **)&webkit_web_view_new_with_context_fn, error, sizeof(error))) {
+        app_log("webkit symbol ok webkit_web_view_new_with_context=%p api=legacy",
+                (void *)webkit_web_view_new_with_context_fn);
+    } else {
+        app_log("GATE5_API2_VIEW_CONSTRUCTOR legacy_with_context=0 reason=%s", error);
+        if (!g_gobject_handle) {
+            g_gobject_handle = dlopen("libgobject-2.0.so.0", RTLD_NOW | RTLD_GLOBAL);
+        }
+        if (!resolve_jsc_symbol(webkit_handle, "webkit_web_view_get_type",
+                    (void **)&webkit_web_view_get_type_fn, error, sizeof(error)) ||
+                !g_gobject_handle ||
+                !resolve_jsc_symbol(g_gobject_handle, "g_object_new",
+                    (void **)&gobject_new_fn, error, sizeof(error))) {
+            set_wpe_status(state, false, "WPE_HTML_FAIL API2 constructor unavailable: %s", error);
+            return false;
+        }
+        app_log("GATE5_API2_VIEW_CONSTRUCTOR get_type=%p g_object_new=%p",
+                (void *)webkit_web_view_get_type_fn, (void *)gobject_new_fn);
+    }
     LOAD_LOCAL_WEBKIT_SYMBOL(webkit_web_view_load_html_fn,
             WebKitWebViewLoadHTMLFn,
             "webkit_web_view_load_html");
@@ -6165,10 +6190,24 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     }
     browser_prefetch_configured_dns();
 
-    app_log("wpe html view create call backend=%p context=%p", g_webkit_view_backend, g_webkit_context);
-    g_webkit_view = webkit_web_view_new_with_context_fn(g_webkit_view_backend, g_webkit_context);
+    app_log("wpe html view create call backend=%p context=%p api=%s",
+            g_webkit_view_backend, g_webkit_context,
+            webkit_web_view_new_with_context_fn ? "legacy-with-context" : "api2-gobject");
+    if (webkit_web_view_new_with_context_fn) {
+        g_webkit_view = webkit_web_view_new_with_context_fn(
+                g_webkit_view_backend, g_webkit_context);
+    } else if (webkit_web_view_get_type_fn && gobject_new_fn) {
+        g_webkit_view = gobject_new_fn(webkit_web_view_get_type_fn(),
+                "backend", g_webkit_view_backend,
+                "web-context", g_webkit_context,
+                NULL);
+    } else {
+        /* Kept as a defensive fallback for unusual API2 builds. The normal
+         * API2 path above preserves the configured context. */
+        g_webkit_view = webkit_web_view_new_fn(g_webkit_view_backend);
+    }
     if (!g_webkit_view) {
-        set_wpe_status(state, false, "WPE_HTML_FAIL webkit_web_view_new_with_context returned NULL");
+        set_wpe_status(state, false, "WPE_HTML_FAIL WebView constructor returned NULL");
         return false;
     }
     app_log("wpe html view=%p", g_webkit_view);
@@ -6417,8 +6456,8 @@ static void run_wpe_loader_smoke(app_state_t *state)
     static const char *required_symbols[] = {
         "webkit_web_context_new",
         "webkit_web_view_new",
-        "webkit_web_view_new_with_context",
-        "webkit_form_submission_step_get_type"
+        "webkit_web_view_backend_new",
+        "webkit_web_view_get_type"
     };
 
     void *handle = NULL;
