@@ -438,6 +438,7 @@ ENABLE_C_LOOP=OFF
 
 | 파일 | 값 | 의미/상태 |
 |---|---:|---|
+| `start-url.txt` | `https://www.google.com/` | b117 실제 기기 시작 페이지 |
 | `render-downscale.txt` | `100` | 네이티브 1:1 렌더 |
 | `device-scale-factor.txt` | `1` | CSS/device scale 1 |
 | `nicosia-painting-threads.txt` | `1` | painting worker 1 |
@@ -813,6 +814,8 @@ NETTLE_BENCHMARK_EXPORT_OK
 - Q20 `BLACKBERRY-2DEB`에 설치했으며 PPS에서
   `actual_app_version::1.0.0.117`, `progress::100`, `result::success`를 확인했다.
   설치 후 BootTime은 `Jul 12 22:51:27 KST 2026`으로 유지됐고 앱은 실행하지 않았다.
+- 설치 직후 shared `start-url.txt`에 남아 있던 Naver 값이 코드 기본값을
+  덮는 것을 확인해 `https://www.google.com/`으로 교체하고 다시 읽어 검증했다.
 
 `docs/`에는 이 canonical handoff 하나만 둔다. 완료된 gate·실패 인계·재개
 프롬프트는 코드와 git history로 충분하므로 삭제한다. 저수준 변경 근거가 다시
