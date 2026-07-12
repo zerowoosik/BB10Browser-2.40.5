@@ -1,4 +1,4 @@
-# BB10Browser — 최신 인계 문서 (b113, 2026-07-12)
+# BB10Browser — 최신 인계 문서 (b115, 2026-07-12)
 
 이 문서는 BB10Browser의 유일한 canonical 인계서다. b81 기반의 과거 handoff와
 완료된 JSC/WPE/WebKit 중간 gate 문서는 현재 코드·빌드 스크립트에 반영된 뒤
@@ -15,21 +15,22 @@
 | 항목 | 현재 값 |
 |---|---|
 | 저장소 | `/Users/zerowoo6/blackberry/dev/BB10Browser` |
-| 앱 실행 코드 기준 | `35def73` (b113 Soup3 connection fix package, buildId 113) |
-| WPE runtime 기준 | b113 Soup3+nghttp2 API2, construct-time connection limits |
+| 앱 실행 코드 기준 | `eef6fb5` (b115 GLib QNX posix_spawn fix, buildId 115) |
+| WPE runtime 기준 | b113 Soup3+nghttp2 API2 DSO 보존 + b115 GLib posix_spawn |
 | 설치 확인 기기 | Q20 `BLACKBERRY-2DEB` |
-| 설치 버전 | `1.0.0.113`, `progress::100`, `result::success` |
-| b113 BAR | `1.0.0.113`, SHA-256 `39231eb8bd17558b3af600ac8100b8506b5f771c851d6bcd2c8751ec7c4a5e26` |
+| 현재 설치 버전 | `1.0.0.113`; 첫 WebProcess 생성 전 UI 교착 재현 |
+| b114 보존 BAR | `C:\bb10dev\BB10Browser\archive-b114-rollback.bar`, SHA-256 `076dc26991c07c2bb4d5818db85dbfadaf33dcff23b0bfaa165c003f719cfe80` |
+| b115 BAR | `1.0.0.115`, 42,543,989 bytes, SHA-256 `774a2b0e4cffb7a9ef6fffc5289696f61f53a386727dbfda440deda1f2e93acf` |
 | 패키징 API2 WebKit DSO | 40,127,420 bytes, SHA-256 `dd0db08786b273f49517368d7f87b0e42d5f1f72430b12bfc0a3bebdb5c35a4f` |
 | 엔진 | WPE WebKit 2.40.5, real baseline+DFG JIT 포함 |
 | 물리 패널 | 720x720 |
 | WebKit 표시 영역 | 720x640 (상단 네이티브 툴바 80px 제외) |
 | 최신 관측 BootTime | `Jul 11 20:06:33 KST 2026` |
 | 최신 관측 시각 | `Jul 12 15:06 KST 2026` |
-| 최신 관측 상태 | b113 설치 완료, 앱 미실행, Q20 생존 |
+| 최신 관측 상태 | b113에서 QNX loader mutex 교착 확인; b115 빌드·검증 완료, 설치 대기 |
 
-현재 b113 BAR 빌드·manifest 검증·Q20 설치까지 완료했다. 설치 전 BB10Browser와
-모든 WebProcess/NetworkProcess가 종료된 것을 확인했고, AI는 앱을 실행하지 않았다.
+현재 b115 BAR 빌드와 manifest/ELF 검증까지 완료했다. 사용자가 앱 종료를
+확인하기 전에는 설치하지 않으며, AI는 앱을 강제종료하거나 실행하지 않는다.
 
 2026-07-11 저장소 정리에서 완료된 일회성 인계/체크포인트 문서와 미참조
 카메라 캡처를 제거했고, Mac의 ignored `.bb10-build` 캐시 약 849MB도 삭제했다.
@@ -741,6 +742,38 @@ NETTLE_BENCHMARK_EXPORT_OK
   - Baseline + DFG JIT, FTL off 유지
   - ARMv7 Thumb-2/NEON 유지
   - 단일 physical WebKit DSO, `/workspace` dynamic path 없음
+
+### b114 — 보존용 Soup rollback BAR (`b12edc9`, 미설치)
+
+- b113 첫 실행에서 페이지가 넘어가지 않자 Soup3 connection-limit 생성 인자를
+  원인으로 성급히 되돌린 BAR다. 이후 스레드/ELF 분석에서 이 판단은 철회됐다.
+- 혹시 모를 복귀용으로 Windows에 `archive-b114-rollback.bar`를 보존했다.
+- SHA-256은
+  `076dc26991c07c2bb4d5818db85dbfadaf33dcff23b0bfaa165c003f719cfe80`다.
+- 기기에 설치하지 않았다.
+
+### b115 — QNX GLib posix_spawn 활성화 (`36ed681`, `eef6fb5`)
+
+- b113 교착 시 UI process는 살아 있고 NetworkProcess도 idle 상태였지만
+  WebProcess가 생성되지 않았다. UI thread 1과 9가 서로 소유한 두 QNX loader
+  mutex를 기다리고 있었고, child stdout/stderr 파일만 열린 상태였다.
+- WebKit의 `GSubprocess` 호출 조건은 GLib의 빠른 `posix_spawn()` 경로를 만족했다.
+  그러나 기존 QNX GLib는 `spawn.h`의 오래된 partition extension이 GCC 9에서
+  깨져 Meson probe가 실패했고, 결과적으로 멀티스레드 UI process에서
+  `fork()` fallback을 사용했다. 재링크 타이밍이 이 잠재 lock inversion을
+  드러낸 것으로 판정한다.
+- `gspawn.c`에서 `spawn.h`를 포함할 때만 `__EXT_QNX`를 숨겨 표준 POSIX 선언을
+  사용하고, QNX 빌드의 `HAVE_POSIX_SPAWN=1`을 명시했다.
+- 실제 산출물은 `config.h`, ELF `UND posix_spawn*`, `R_ARM_JUMP_SLOT`을 모두
+  검사한다. 설정만 켜지고 코드가 빠진 산출물은 실패 처리한다.
+- GLib 2.74.7만 `-j4`로 다시 빌드했다. WebKit/JSC는 재빌드하지 않았으며,
+  b113 unstripped WebKit DSO SHA-256
+  `be5bfbcdbbd8d2f79c7fc72006ad5034f39e18a1a4d68a629eae92b23e184280`을
+  그대로 보존했다.
+- 새 `libglib-2.0.so.0` SHA-256은
+  `f718f24527e2813cfed9670e9e4140a0fc09784def775cfc5fd34cd8ac695ca1`다.
+- 2.40.5 named volume만 사용했고, 2.44.4 컨테이너
+  `bb10browser-2444-bootstrap`은 중단하지 않았다.
 
 `docs/`에는 이 canonical handoff 하나만 둔다. 완료된 gate·실패 인계·재개
 프롬프트는 코드와 git history로 충분하므로 삭제한다. 저수준 변경 근거가 다시
