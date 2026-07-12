@@ -77,8 +77,9 @@
 #define INPUT_BRIDGE_SCRIPT_FILE "assets/input-bridge.js"
 #define INPUT_BRIDGE_SCRIPT_MAX_BYTES 32768
 #define CONTENT_FILTER_RULES_FILE "assets/content-blocker.json"
-#define CONTENT_FILTER_STORE_DIR "data/content-filters"
-#define CONTENT_FILTER_IDENTIFIER "bb10browser-general-v1"
+#define CONTENT_FILTER_IDENTIFIER "bb10browser-general-v2"
+#define WEBFONT_FILTER_RULES_FILE "assets/webfont-blocker.json"
+#define WEBFONT_FILTER_IDENTIFIER "bb10browser-webfont-v1"
 /* BB10 exposes the real font repository below /base. The old /usr path made
  * the dedicated Hangul atlas fail and then rendered the DEL fallback glyph. */
 #define BB10_INDICATOR_FONT "/base/usr/fonts/font_repository/monotype/malgun.ttf"
@@ -4046,87 +4047,205 @@ static void browser_log_loading_heartbeat(app_state_t *state)
             device_free_memory_mb());
 }
 
-/* b91: install the fast-page policy before the document parser starts. The
- * older commit-time policy remains as a fallback for nodes inserted later.
- * These are WebKit user-content objects, so no WPE rebuild is required. */
+/* b102: compiled filters are loaded and, on the first run, compiled entirely
+ * asynchronously. The old b100 implementation used a relative store path
+ * (often the read-only native directory) and synchronously pumped the main
+ * loop for up to 10.5 seconds before the first navigation. Keep stores under
+ * HOME and never hold up first paint. */
 typedef struct {
-    bool done;
-    void *filter;
-    GError *error;
-} content_filter_async_result_t;
+    bool active;
+    const char *profile;
+    const char *identifier;
+    const char *rules_file;
+    void *manager;
+    void *store;
+    void *file;
+    long long started_ms;
+    char store_path[768];
+    char rules_path[768];
+} content_filter_install_t;
 
-static void content_filter_load_finished(void *source_object, void *result,
-        void *user_data)
+static content_filter_install_t g_content_filter_installs[2];
+
+static void content_filter_install_cleanup(content_filter_install_t *install)
 {
-    content_filter_async_result_t *async =
-        (content_filter_async_result_t *)user_data;
-    if (!async || !g_webkit_user_content_filter_store_load_finish_fn) {
+    if (!install) {
         return;
     }
-    async->filter = g_webkit_user_content_filter_store_load_finish_fn(
-            source_object, result, &async->error);
-    async->done = true;
+    if (install->file) {
+        g_object_unref(install->file);
+        install->file = NULL;
+    }
+    if (install->store) {
+        g_object_unref(install->store);
+        install->store = NULL;
+    }
+    install->active = false;
+}
+
+static void content_filter_install_complete(content_filter_install_t *install,
+        void *filter, const char *source)
+{
+    if (!install) {
+        return;
+    }
+    if (filter && install->manager) {
+        g_webkit_user_content_manager_add_filter_fn(install->manager, filter);
+        g_webkit_user_content_filter_unref_fn(filter);
+        app_log("GATE6_CONTENT_FILTER enabled=1 profile=%s source=%s id=%s total_ms=%lld",
+                install->profile, source ? source : "unknown",
+                install->identifier, now_ms() - install->started_ms);
+    } else {
+        app_log("GATE6_CONTENT_FILTER enabled=0 profile=%s reason=no-filter total_ms=%lld",
+                install->profile, now_ms() - install->started_ms);
+    }
+    content_filter_install_cleanup(install);
 }
 
 static void content_filter_save_finished(void *source_object, void *result,
         void *user_data)
 {
-    content_filter_async_result_t *async =
-        (content_filter_async_result_t *)user_data;
-    if (!async || !g_webkit_user_content_filter_store_save_from_file_finish_fn) {
+    content_filter_install_t *install =
+        (content_filter_install_t *)user_data;
+    GError *error = NULL;
+    void *filter;
+
+    if (!install || !install->active ||
+            !g_webkit_user_content_filter_store_save_from_file_finish_fn) {
         return;
     }
-    async->filter = g_webkit_user_content_filter_store_save_from_file_finish_fn(
-            source_object, result, &async->error);
-    async->done = true;
+    filter = g_webkit_user_content_filter_store_save_from_file_finish_fn(
+            source_object, result, &error);
+    if (!filter) {
+        app_log("GATE6_CONTENT_FILTER enabled=0 profile=%s reason=compile-failed message=%s path=%s",
+                install->profile,
+                (error && error->message) ? error->message : "unknown",
+                install->rules_path);
+    }
+    if (error) {
+        g_error_free(error);
+    }
+    content_filter_install_complete(install, filter, "json-compiled");
 }
 
-static bool wait_for_content_filter_result(content_filter_async_result_t *async,
-        int timeout_ms)
+static void content_filter_start_save(content_filter_install_t *install)
 {
-    long long started = now_ms();
-    if (!async || !g_main_context_iteration_fn) {
-        return false;
+    if (!install || !install->active) {
+        return;
     }
-    while (!async->done && now_ms() - started < timeout_ms) {
-        int iterations = 0;
-        while (iterations < 8 && g_main_context_iteration_fn(NULL, 0)) {
-            iterations++;
-        }
-        if (!async->done) {
-            usleep(1000);
-        }
+    install->file = g_file_new_for_path_fn(install->rules_path);
+    if (!install->file) {
+        app_log("GATE6_CONTENT_FILTER enabled=0 profile=%s reason=rules-file-object path=%s",
+                install->profile, install->rules_path);
+        content_filter_install_cleanup(install);
+        return;
     }
-    return async->done;
+    g_webkit_user_content_filter_store_save_from_file_fn(install->store,
+            install->identifier, install->file, NULL,
+            content_filter_save_finished, install);
+    app_log("GATE6_CONTENT_FILTER_ASYNC profile=%s stage=compile-start path=%s",
+            install->profile, install->rules_path);
 }
 
-/* b100: WebKit's native content blocker evaluates compiled rules in the
- * network process before a request starts. This is deliberately a small,
- * general cross-site filter rather than a Naver DOM hack. The compiled store
- * is loaded on later starts; JSON compilation and its flash write occur only
- * when the versioned identifier is absent. */
-static void browser_install_general_content_filter(void *manager)
+static void content_filter_load_finished(void *source_object, void *result,
+        void *user_data)
 {
-    char enabled_buf[24];
-    char rules_path[768];
-    const char *enabled_source = NULL;
-    const char *rules_path_used = CONTENT_FILTER_RULES_FILE;
-    bool enabled = true;
-    void *store = NULL;
-    void *file = NULL;
-    void *filter = NULL;
-    static content_filter_async_result_t async;
-    long long started = now_ms();
+    content_filter_install_t *install =
+        (content_filter_install_t *)user_data;
+    GError *error = NULL;
+    void *filter;
+
+    if (!install || !install->active ||
+            !g_webkit_user_content_filter_store_load_finish_fn) {
+        return;
+    }
+    filter = g_webkit_user_content_filter_store_load_finish_fn(
+            source_object, result, &error);
+    if (filter) {
+        if (error) {
+            g_error_free(error);
+        }
+        content_filter_install_complete(install, filter, "compiled-store");
+        return;
+    }
+    app_log("GATE6_CONTENT_FILTER_ASYNC profile=%s stage=store-miss message=%s",
+            install->profile,
+            (error && error->message) ? error->message : "not-found");
+    if (error) {
+        g_error_free(error);
+    }
+    content_filter_start_save(install);
+}
+
+static void browser_start_content_filter(void *manager,
+        content_filter_install_t *install, const char *profile,
+        const char *identifier, const char *rules_file)
+{
+    const char *home = getenv("HOME");
+    const char *package_name = package_name_from_home(home);
+    char data_path[768];
+    char stores_path[768];
+
+    if (!install || !home || !home[0]) {
+        app_log("GATE6_CONTENT_FILTER enabled=0 profile=%s reason=home-unset",
+                profile);
+        return;
+    }
+    memset(install, 0, sizeof(*install));
+    install->active = true;
+    install->profile = profile;
+    install->identifier = identifier;
+    install->rules_file = rules_file;
+    install->manager = manager;
+    install->started_ms = now_ms();
+
+    snprintf(data_path, sizeof(data_path), "%s/data", home);
+    snprintf(stores_path, sizeof(stores_path), "%s/content-filters", data_path);
+    snprintf(install->store_path, sizeof(install->store_path), "%s/%s",
+            stores_path, profile);
+    mkdir_if_needed(data_path);
+    mkdir_if_needed(stores_path);
+    mkdir_if_needed(install->store_path);
+
+    if (package_name && package_name[0]) {
+        snprintf(install->rules_path, sizeof(install->rules_path),
+                "/apps/%s/native/%s", package_name, rules_file);
+    } else {
+        snprintf(install->rules_path, sizeof(install->rules_path), "%s",
+                rules_file);
+    }
+    install->store = g_webkit_user_content_filter_store_new_fn(
+            install->store_path);
+    if (!install->store) {
+        app_log("GATE6_CONTENT_FILTER enabled=0 profile=%s reason=store-create-failed path=%s",
+                profile, install->store_path);
+        content_filter_install_cleanup(install);
+        return;
+    }
+    g_webkit_user_content_filter_store_load_fn(install->store,
+            install->identifier, NULL, content_filter_load_finished, install);
+    app_log("GATE6_CONTENT_FILTER_ASYNC profile=%s stage=load-start store=%s",
+            profile, install->store_path);
+}
+
+static void browser_install_content_filters(void *manager)
+{
+    char content_buf[24];
+    char webfont_buf[24];
+    const char *content_source = NULL;
+    const char *webfont_source = NULL;
+    bool content_enabled = false;
+    bool webfont_enabled = false;
 
     if (read_config_text(LOG_DIR "/content-filter.txt",
-                "data/content-filter.txt", enabled_buf, sizeof(enabled_buf),
-                &enabled_source)) {
-        enabled = strcasecmp(enabled_buf, "off") != 0 && enabled_buf[0] != '0';
+                "data/content-filter.txt", content_buf, sizeof(content_buf),
+                &content_source)) {
+        content_enabled = browser_text_is_true(content_buf);
     }
-    if (!enabled) {
-        app_log("GATE6_CONTENT_FILTER enabled=0 source=%s",
-                enabled_source ? enabled_source : "config-off");
-        return;
+    if (read_config_text(LOG_DIR "/webfont-block.txt",
+                "data/webfont-block.txt", webfont_buf, sizeof(webfont_buf),
+                &webfont_source)) {
+        webfont_enabled = browser_text_is_true(webfont_buf);
     }
     if (!manager || !g_webkit_user_content_filter_store_new_fn ||
             !g_webkit_user_content_filter_store_load_fn ||
@@ -4135,92 +4254,27 @@ static void browser_install_general_content_filter(void *manager)
             !g_webkit_user_content_filter_store_save_from_file_finish_fn ||
             !g_webkit_user_content_manager_add_filter_fn ||
             !g_webkit_user_content_filter_unref_fn ||
-            !g_file_new_for_path_fn || !g_main_context_iteration_fn) {
-        app_log("GATE6_CONTENT_FILTER enabled=0 reason=api-unavailable new=%p load=%p save=%p add=%p file=%p loop=%p",
-                (void *)g_webkit_user_content_filter_store_new_fn,
-                (void *)g_webkit_user_content_filter_store_load_fn,
-                (void *)g_webkit_user_content_filter_store_save_from_file_fn,
-                (void *)g_webkit_user_content_manager_add_filter_fn,
-                (void *)g_file_new_for_path_fn,
-                (void *)g_main_context_iteration_fn);
+            !g_file_new_for_path_fn) {
+        app_log("GATE6_CONTENT_FILTER enabled=0 reason=api-unavailable content=%d webfont=%d",
+                content_enabled ? 1 : 0, webfont_enabled ? 1 : 0);
         return;
     }
 
-    mkdir_if_needed("data");
-    mkdir_if_needed(CONTENT_FILTER_STORE_DIR);
-    store = g_webkit_user_content_filter_store_new_fn(CONTENT_FILTER_STORE_DIR);
-    if (!store) {
-        app_log("GATE6_CONTENT_FILTER enabled=0 reason=store-create-failed path=%s",
-                CONTENT_FILTER_STORE_DIR);
-        return;
+    app_log("GATE6_CONTENT_FILTER_CONFIG content=%d content_source=%s webfont=%d webfont_source=%s mode=async",
+            content_enabled ? 1 : 0,
+            content_source ? content_source : "default-off",
+            webfont_enabled ? 1 : 0,
+            webfont_source ? webfont_source : "default-off");
+    if (content_enabled) {
+        browser_start_content_filter(manager, &g_content_filter_installs[0],
+                "general-third-party", CONTENT_FILTER_IDENTIFIER,
+                CONTENT_FILTER_RULES_FILE);
     }
-
-    memset(&async, 0, sizeof(async));
-    g_webkit_user_content_filter_store_load_fn(store, CONTENT_FILTER_IDENTIFIER,
-            NULL, content_filter_load_finished, &async);
-    if (wait_for_content_filter_result(&async, 2500) && async.filter) {
-        filter = async.filter;
-        app_log("GATE6_CONTENT_FILTER source=compiled-store id=%s load_ms=%lld",
-                CONTENT_FILTER_IDENTIFIER, now_ms() - started);
-    } else {
-        if (async.error) {
-            app_log("GATE6_CONTENT_FILTER store-miss id=%s message=%s",
-                    CONTENT_FILTER_IDENTIFIER,
-                    async.error->message ? async.error->message : "unknown");
-            g_error_free(async.error);
-            async.error = NULL;
-        }
-        if (!async.done) {
-            app_log("GATE6_CONTENT_FILTER enabled=0 reason=store-load-timeout ms=%lld",
-                    now_ms() - started);
-            g_object_unref(store);
-            return;
-        }
-
-        if (access(CONTENT_FILTER_RULES_FILE, R_OK) != 0) {
-            const char *package_name = package_name_from_home(getenv("HOME"));
-            if (package_name && package_name[0]) {
-                snprintf(rules_path, sizeof(rules_path), "/apps/%s/native/%s",
-                        package_name, CONTENT_FILTER_RULES_FILE);
-                rules_path_used = rules_path;
-            }
-        }
-        file = g_file_new_for_path_fn(rules_path_used);
-        if (!file) {
-            app_log("GATE6_CONTENT_FILTER enabled=0 reason=rules-file-object path=%s",
-                    rules_path_used);
-            g_object_unref(store);
-            return;
-        }
-        memset(&async, 0, sizeof(async));
-        started = now_ms();
-        g_webkit_user_content_filter_store_save_from_file_fn(store,
-                CONTENT_FILTER_IDENTIFIER, file, NULL,
-                content_filter_save_finished, &async);
-        if (wait_for_content_filter_result(&async, 8000) && async.filter) {
-            filter = async.filter;
-            app_log("GATE6_CONTENT_FILTER source=json-compiled id=%s compile_ms=%lld path=%s",
-                    CONTENT_FILTER_IDENTIFIER, now_ms() - started, rules_path_used);
-        } else {
-            app_log("GATE6_CONTENT_FILTER enabled=0 reason=compile-failed done=%d message=%s path=%s",
-                    async.done ? 1 : 0,
-                    (async.error && async.error->message) ? async.error->message : "timeout",
-                    rules_path_used);
-        }
-        if (async.error) {
-            g_error_free(async.error);
-            async.error = NULL;
-        }
-        g_object_unref(file);
+    if (webfont_enabled) {
+        browser_start_content_filter(manager, &g_content_filter_installs[1],
+                "webfont", WEBFONT_FILTER_IDENTIFIER,
+                WEBFONT_FILTER_RULES_FILE);
     }
-
-    if (filter) {
-        g_webkit_user_content_manager_add_filter_fn(manager, filter);
-        g_webkit_user_content_filter_unref_fn(filter);
-        app_log("GATE6_CONTENT_FILTER enabled=1 profile=general-third-party id=%s total_ms=%lld",
-                CONTENT_FILTER_IDENTIFIER, now_ms() - started);
-    }
-    g_object_unref(store);
 }
 
 static void browser_install_document_start_policy(void)
@@ -4335,7 +4389,7 @@ static void browser_install_document_start_policy(void)
         return;
     }
 
-    browser_install_general_content_filter(manager);
+    browser_install_content_filters(manager);
 
     snprintf(language_script, sizeof(language_script),
             "(function(){'use strict';var l='%s',ls=[l,l.split('-')[0],'en-US','en'];"

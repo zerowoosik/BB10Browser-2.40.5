@@ -28,6 +28,7 @@
     <id>com.example.BB10Browser</id>
     <asset path="assets/content-blocker.json">assets/content-blocker.json</asset>
     <asset path="assets/input-bridge.js">assets/input-bridge.js</asset>
+    <asset path="assets/webfont-blocker.json">assets/webfont-blocker.json</asset>
     <asset path="package/runtime-lib">lib</asset>
     <asset path="package/runtime-libexec">libexec</asset>
     <asset path="icon.png">icon.png</asset>
