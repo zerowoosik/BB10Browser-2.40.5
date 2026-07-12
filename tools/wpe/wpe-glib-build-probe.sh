@@ -294,7 +294,7 @@ if [[ "${force_rebuild}" == "1" ]]; then
     exit 51
   fi
   if ! "${readelf}" -Ws "${prefix}/lib/libglib-2.0.so.0" 2>/dev/null |
-      grep -q 'UND.*posix_spawn'; then
+      grep 'UND.*posix_spawn' >/dev/null; then
     echo "Patched GLib does not reference posix_spawn" >&2
     exit 52
   fi
