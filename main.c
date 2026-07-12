@@ -20,6 +20,7 @@
 
 #include <glib-object.h>
 
+#include <ctype.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -43,7 +44,7 @@
 #include "hangul.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b110"
+#define APP_VERSION "b111"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -207,6 +208,7 @@ typedef unsigned long (*WebKitWebViewGetTypeFn)(void);
 typedef void (*WebKitWebViewLoadHTMLFn)(void *view, const char *content, const char *base_uri);
 typedef void (*WebKitWebViewLoadURIFn)(void *view, const char *uri);
 typedef const char *(*WebKitWebViewGetTitleFn)(void *view);
+typedef const char *(*WebKitWebViewGetURIFn)(void *view);
 typedef double (*WebKitWebViewGetEstimatedLoadProgressFn)(void *view);
 typedef void (*WebKitWebViewReloadFn)(void *view);
 typedef void (*WebKitWebViewSetZoomLevelFn)(void *view, double zoom_level);
@@ -586,6 +588,7 @@ static WPEViewBackendDispatchKeyboardEventFn g_wpe_view_backend_dispatch_keyboar
 static WebKitWebViewLoadHTMLFn g_webkit_web_view_load_html_fn;
 static WebKitWebViewLoadURIFn g_webkit_web_view_load_uri_fn;
 static WebKitWebViewGetTitleFn g_webkit_web_view_get_title_fn;
+static WebKitWebViewGetURIFn g_webkit_web_view_get_uri_fn;
 static WebKitWebViewGetEstimatedLoadProgressFn
     g_webkit_web_view_get_estimated_load_progress_fn;
 static WebKitWebViewReloadFn g_webkit_web_view_reload_fn;
@@ -1424,9 +1427,7 @@ static int g_browser_zoom_pct = 100;
  * toolbar status. The feature is app-side and can be disabled without touching
  * WPE using hangul-input.txt=off. */
 static bool g_hangul_input_feature_enabled = true;
-static bool g_hangul_shift_held;
 static bool g_keyboard_shift_active;
-static bool g_keyboard_shift_locked;
 static bool g_keyboard_alt_active;
 static char g_browser_language[16] = "ko-KR";
 static char g_browser_language_env[64] = "ko_KR:ko:en_US:en";
@@ -3628,6 +3629,35 @@ static bool browser_refresh_title(app_state_t *state)
     return true;
 }
 
+static bool browser_refresh_uri(app_state_t *state, void *view)
+{
+    const char *uri;
+
+    if (!state || !view || !g_webkit_web_view_get_uri_fn)
+        return false;
+    uri = g_webkit_web_view_get_uri_fn(view);
+    if (!uri || !uri[0] || strcmp(uri, state->browser_committed_url) == 0)
+        return false;
+
+    snprintf(state->browser_committed_url, sizeof(state->browser_committed_url),
+            "%s", uri);
+    if (!state->url_editing) {
+        snprintf(state->browser_url, sizeof(state->browser_url), "%s", uri);
+    }
+    g_native_overlay_dirty = true;
+    app_log("GATE5_URI_CHANGED uri=%s editing=%d",
+            state->browser_committed_url, state->url_editing ? 1 : 0);
+    return true;
+}
+
+static void webkit_uri_changed_cb(void *view, void *parameter, void *user_data)
+{
+    (void)parameter;
+    (void)user_data;
+    if (view == g_webkit_view)
+        browser_refresh_uri(&g_state, view);
+}
+
 /* b94: WebKit's estimated progress is cheap to read but can change for every
  * resource. Quantize it to 5% and poll at 200ms so the native toolbar remains
  * informative without re-swapping the full Screen overlay continuously. */
@@ -4530,12 +4560,15 @@ static void browser_install_document_start_policy(void)
         "function logoutLike(n){if(!n)return false;var h='',x='';try{h=String(n.href||n.action||n.getAttribute('data-href')||'');}catch(e){}"
         "try{x=String(n.innerText||n.value||n.getAttribute('aria-label')||'').replace(/\\s+/g,' ').toLowerCase();}catch(e){}"
         "return /(?:로그아웃|log\\s*out|sign\\s*out)/i.test(x)||/(?:logout|signout)/i.test(h);}"
-        "function safe(u){return /^https?:\\/\\//i.test(String(u||''));}"
+        "function topGo(u){try{window.top.location.href=u;}catch(e){location.href=u;}}"
+        "function naver(){return /(^|\\.)naver\\.com$/i.test(location.hostname);}"
         "document.addEventListener('click',function(e){var n=action(e.target);if(!logoutLike(n))return;"
-        "setTimeout(function(){try{if(!document.documentElement.contains(n)||!logoutLike(n))return;"
-        "var f=String(n.tagName||'').toLowerCase()==='form'?n:n.form;"
-        "var h=String(n.href||n.action||n.getAttribute('data-href')||'');"
-        "if(safe(h)){location.assign(h);return;}if(f&&logoutLike(f)){if(f.requestSubmit)f.requestSubmit();else f.submit();}}catch(x){}},650);},true);})();";
+        "if(naver()){e.preventDefault();e.stopImmediatePropagation();"
+        "var u='https://nid.naver.com/nidlogin.logout?returl='+encodeURIComponent('https://m.naver.com/');"
+        "console.info('BB10_LOGOUT_NAV target=naver');topGo(u);return;}"
+        "var h='';try{h=String(n.href||n.action||n.getAttribute('data-href')||'');}catch(x){}"
+        "if(/(?:logout|signout)/i.test(h)&&/^https?:\\/\\//i.test(h)){"
+        "setTimeout(function(){if(document.documentElement.contains(n))topGo(h);},1500);}},true);})();";
     char language_script[2200];
     char policy_buf[24];
     char preconnect_buf[24];
@@ -4762,6 +4795,7 @@ static void webkit_load_changed_cb(void *web_view, int load_event, void *user_da
     app_log("webkit load-changed view=%p event=%d", web_view, load_event);
 
     if (g_state.browser_ready && web_view == g_webkit_view) {
+        browser_refresh_uri(&g_state, web_view);
         browser_refresh_title(&g_state);
         if (load_event == 0) {
             g_state.browser_engine_parked = false;
@@ -6027,6 +6061,12 @@ static void connect_webkit_load_diagnostics(void *view)
             NULL,
             0);
     g_signal_connect_data_fn(view,
+            "notify::uri",
+            (void *)webkit_uri_changed_cb,
+            NULL,
+            NULL,
+            0);
+    g_signal_connect_data_fn(view,
             "load-failed",
             (void *)webkit_load_failed_cb,
             NULL,
@@ -6345,6 +6385,9 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_get_estimated_load_progress_fn,
             WebKitWebViewGetEstimatedLoadProgressFn,
             "webkit_web_view_get_estimated_load_progress");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_get_uri_fn,
+            WebKitWebViewGetURIFn,
+            "webkit_web_view_get_uri");
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_get_user_content_manager_fn,
             WebKitWebViewGetUserContentManagerFn,
             "webkit_web_view_get_user_content_manager");
@@ -7298,13 +7341,13 @@ static void draw_keyboard_modifier_indicators(const app_state_t *state)
     x = state->screen_width - 30;
 
     if (g_keyboard_shift_active) {
-        if (g_keyboard_shift_locked)
-            draw_solid_rect(x, y, 24, 24, 0.31f, 0.75f, 0.86f, 1.0f);
-        else
-            draw_solid_rect(x, y, 24, 24, 0.12f, 0.84f, 0.31f, 1.0f);
-        draw_solid_rect(x + 11, y + 5, 2, 13, ink, ink, ink, 1.0f);
-        draw_solid_rect(x + 7, y + 14, 10, 2, ink, ink, ink, 1.0f);
-        draw_solid_rect(x + 9, y + 17, 6, 2, ink, ink, ink, 1.0f);
+        draw_solid_rect(x, y, 24, 24, 0.12f, 0.84f, 0.31f, 1.0f);
+        /* A symmetric pixel arrow. The old three bars looked like a crooked
+         * T on the bottom-left OpenGL coordinate system. */
+        draw_solid_rect(x + 10, y + 4, 4, 10, ink, ink, ink, 1.0f);
+        draw_solid_rect(x + 5, y + 13, 14, 3, ink, ink, ink, 1.0f);
+        draw_solid_rect(x + 7, y + 16, 10, 3, ink, ink, ink, 1.0f);
+        draw_solid_rect(x + 9, y + 19, 6, 3, ink, ink, ink, 1.0f);
         x -= 28;
     }
     if (g_keyboard_alt_active) {
@@ -7497,20 +7540,6 @@ static bool is_escape_key(int sym, int cap)
         sym == KEYCODE_MENU_ESCAPE || cap == KEYCODE_MENU_ESCAPE;
 }
 
-static char printable_key_char(int sym, int cap, int alternate_sym)
-{
-    if (cap >= 32 && cap <= 126) {
-        return (char)cap;
-    }
-    if (sym >= 32 && sym <= 126) {
-        return (char)sym;
-    }
-    if (alternate_sym >= 32 && alternate_sym <= 126) {
-        return (char)alternate_sym;
-    }
-    return '\0';
-}
-
 /* SCREEN_PROPERTY_KEY_SYM carries the actual shifted/alternate character,
  * while KEY_CAP is the physical key label. DOM fallback must prefer SYM so
  * Alt+V becomes '?' instead of the cap label 'v'. */
@@ -7526,6 +7555,18 @@ static char printable_dom_key_char(int sym, int cap, int alternate_sym)
         return (char)cap;
     }
     return '\0';
+}
+
+/* Term49's proven QWERTY alternate-symbol map. QNX only puts the alternate
+ * character in KEY_SYM while Alt is physically held, so a one-shot Alt latch
+ * must perform the same cap-to-symbol lookup after Alt has been released. */
+static char browser_sticky_alt_char(int cap)
+{
+    static const char caps[] = "qwertyuiopasdfghjklzxcvbnm0";
+    static const char symbols[] = "#123()_-+@*456/:;'\"789?!,.0";
+    const char *match = strchr(caps, tolower((unsigned char)cap));
+
+    return match ? symbols[match - caps] : '\0';
 }
 
 static bool is_shift_key(int sym, int cap)
@@ -7546,31 +7587,52 @@ static bool is_alt_key(int sym, int cap)
         cap == KEYCODE_LEFT_ALT || cap == KEYCODE_RIGHT_ALT;
 }
 
-static void browser_update_modifier_indicators(int flags, int sym, int cap,
-        int modifiers)
+static void browser_log_modifier_state(const char *reason)
 {
-    bool key_down = (flags & SCREEN_FLAG_KEY_DOWN) != 0;
-    bool shift_locked = (modifiers & (KEYMOD_SHIFT_LOCK | KEYMOD_CAPS_LOCK)) != 0;
-    bool shift_active = shift_locked || (modifiers & KEYMOD_SHIFT) != 0;
-    bool alt_active = (modifiers & KEYMOD_ALT) != 0;
+    g_native_overlay_dirty = true;
+    app_log("GATE9_KEY_MODIFIERS shift=%d alt=%d mode=one-shot reason=%s",
+            g_keyboard_shift_active ? 1 : 0,
+            g_keyboard_alt_active ? 1 : 0,
+            reason ? reason : "unknown");
+}
 
-    if (is_shift_key(sym, cap)) {
-        shift_active = key_down || shift_locked;
+static bool browser_handle_sticky_modifier(int flags, int sym, int cap)
+{
+    bool is_shift = is_shift_key(sym, cap);
+    bool is_alt = is_alt_key(sym, cap);
+
+    if (!is_shift && !is_alt)
+        return false;
+    if ((flags & SCREEN_FLAG_KEY_DOWN) == 0)
+        return true;
+    if ((flags & SCREEN_FLAG_KEY_REPEAT) != 0)
+        return true;
+
+    if (is_shift) {
+        bool next = !g_keyboard_shift_active;
+        g_keyboard_shift_active = next;
+        if (next)
+            g_keyboard_alt_active = false;
+        browser_log_modifier_state(next ? "shift-latched" : "shift-canceled");
+    } else {
+        bool next = !g_keyboard_alt_active;
+        g_keyboard_alt_active = next;
+        if (next)
+            g_keyboard_shift_active = false;
+        browser_log_modifier_state(next ? "alt-latched" : "alt-canceled");
     }
-    if (is_alt_key(sym, cap)) {
-        alt_active = key_down;
-    }
-    if (shift_active != g_keyboard_shift_active ||
-            shift_locked != g_keyboard_shift_locked ||
-            alt_active != g_keyboard_alt_active) {
-        g_keyboard_shift_active = shift_active;
-        g_keyboard_shift_locked = shift_locked;
-        g_keyboard_alt_active = alt_active;
-        g_native_overlay_dirty = true;
-        app_log("GATE9_KEY_MODIFIERS shift=%d shift_lock=%d alt=%d mod=0x%x",
-                shift_active ? 1 : 0, shift_locked ? 1 : 0,
-                alt_active ? 1 : 0, modifiers);
-    }
+    return true;
+}
+
+static void browser_consume_sticky_modifiers(int sym, int cap)
+{
+    if (!g_keyboard_shift_active && !g_keyboard_alt_active)
+        return;
+    g_keyboard_shift_active = false;
+    g_keyboard_alt_active = false;
+    g_native_overlay_dirty = true;
+    app_log("GATE9_KEY_MODIFIERS shift=0 alt=0 mode=one-shot reason=consumed sym=%d cap=%d",
+            sym, cap);
 }
 
 static bb10_native_input_context_data_t *browser_native_input_context_data(void *context)
@@ -7943,13 +8005,15 @@ static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int 
 {
     char ch;
     char dom_ch;
+    char sticky_alt_ch = '\0';
     size_t length;
+    bool sticky_shift;
+    bool sticky_alt;
+    int effective_sym = sym;
     int effective_modifiers = modifiers;
 
-    browser_update_modifier_indicators(flags, sym, cap, modifiers);
-    if (is_shift_key(sym, cap)) {
-        g_hangul_shift_held = (flags & SCREEN_FLAG_KEY_DOWN) != 0;
-    }
+    if (browser_handle_sticky_modifier(flags, sym, cap))
+        return;
 
     if ((flags & SCREEN_FLAG_KEY_DOWN) == 0) {
         return;
@@ -7957,6 +8021,20 @@ static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int 
     if ((flags & SCREEN_FLAG_KEY_REPEAT) != 0 && !is_backspace_key(sym, cap)) {
         return;
     }
+
+    sticky_shift = g_keyboard_shift_active;
+    sticky_alt = g_keyboard_alt_active;
+    if (sticky_shift)
+        effective_modifiers |= KEYMOD_SHIFT;
+    if (sticky_alt) {
+        effective_modifiers |= KEYMOD_ALT;
+        sticky_alt_ch = browser_sticky_alt_char(cap);
+        if (sticky_alt_ch)
+            effective_sym = (unsigned char)sticky_alt_ch;
+    } else if (sticky_shift && effective_sym >= 'a' && effective_sym <= 'z') {
+        effective_sym = effective_sym - 'a' + 'A';
+    }
+    browser_consume_sticky_modifiers(sym, cap);
 
     if (!state->url_editing && !state->browser_engine_parked) {
         long long interaction_now = now_ms();
@@ -7968,14 +8046,13 @@ static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int 
         browser_governor_resume_page(state, "keyboard");
     }
 
-    ch = printable_key_char(sym, cap, alternate_sym);
-    dom_ch = printable_dom_key_char(sym, cap, alternate_sym);
-    if (g_hangul_shift_held) {
-        effective_modifiers |= KEYMOD_SHIFT;
-    }
-    app_log("keyboard event keys=%d flags=0x%x sym=%d cap=%d alt=%d mod=0x%x ch=%c editing=%d ime=%s",
-            state->keys, flags, sym, cap, alternate_sym,
-            effective_modifiers, ch ? ch : '.', state->url_editing ? 1 : 0,
+    ch = printable_dom_key_char(effective_sym, cap, alternate_sym);
+    dom_ch = ch;
+    app_log("keyboard event keys=%d flags=0x%x sym=%d effective_sym=%d cap=%d alt=%d mod=0x%x sticky_shift=%d sticky_alt=%d ch=%c editing=%d ime=%s",
+            state->keys, flags, sym, effective_sym, cap, alternate_sym,
+            effective_modifiers,
+            sticky_shift ? 1 : 0, sticky_alt ? 1 : 0,
+            ch ? ch : '.', state->url_editing ? 1 : 0,
             hangul_enabled() ? "han" : "A");
 
     /* b106: the parked-state status explicitly offered the physical R key,
@@ -8089,8 +8166,9 @@ static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int 
      * mode-toggle, 'b' go-back) reloaded the page mid-session and crashed
      * the driver — that was the search-box-tap phone death. Forward every
      * key to WebKit and drop the destructive shortcuts entirely. */
-    if (browser_dispatch_web_key((uint32_t)sym, (uint32_t)cap)) {
-        app_log("GATE9_KEY_TO_WEB sym=%d cap=%d ch=%c", sym, cap, ch ? ch : '.');
+    if (browser_dispatch_web_key((uint32_t)effective_sym, (uint32_t)cap)) {
+        app_log("GATE9_KEY_TO_WEB sym=%d effective_sym=%d cap=%d ch=%c",
+                sym, effective_sym, cap, ch ? ch : '.');
     }
 }
 
