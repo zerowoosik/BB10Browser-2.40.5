@@ -1,4 +1,4 @@
-# BB10Browser — 최신 인계 문서 (b106, 2026-07-12)
+# BB10Browser — 최신 인계 문서 (b113, 2026-07-12)
 
 이 문서는 BB10Browser의 유일한 canonical 인계서다. b81 기반의 과거 handoff와
 완료된 JSC/WPE/WebKit 중간 gate 문서는 현재 코드·빌드 스크립트에 반영된 뒤
@@ -15,20 +15,20 @@
 | 항목 | 현재 값 |
 |---|---|
 | 저장소 | `/Users/zerowoo6/blackberry/dev/BB10Browser` |
-| 앱 실행 코드 기준 | `cd20f62` (b106 locale/recovery/600MB guard, buildId 106) |
-| WPE runtime 기준 | Soup3+nghttp2 API2 runtime (b104~b106에서 재사용·실기기 검증) |
+| 앱 실행 코드 기준 | `35def73` (b113 Soup3 connection fix package, buildId 113) |
+| WPE runtime 기준 | b113 Soup3+nghttp2 API2, construct-time connection limits |
 | 설치 확인 기기 | Q20 `BLACKBERRY-2DEB` |
-| 설치 버전 | `1.0.0.106`, `progress::100`, `result::success` |
-| b106 BAR | `1.0.0.106`, SHA-256 `5380c9af7400859430fbb852dc20f5385eaadd6b27c6660835e4f74ed368e36f` |
-| API2 WebKit DSO | 64,044,028 bytes, SHA-256 `665df555b5c696d442e1d7821284250ed731a87af3b1c4be1d24795a825fc593` |
+| 설치 버전 | `1.0.0.113`, `progress::100`, `result::success` |
+| b113 BAR | `1.0.0.113`, SHA-256 `39231eb8bd17558b3af600ac8100b8506b5f771c851d6bcd2c8751ec7c4a5e26` |
+| 패키징 API2 WebKit DSO | 40,127,420 bytes, SHA-256 `dd0db08786b273f49517368d7f87b0e42d5f1f72430b12bfc0a3bebdb5c35a4f` |
 | 엔진 | WPE WebKit 2.40.5, real baseline+DFG JIT 포함 |
 | 물리 패널 | 720x720 |
 | WebKit 표시 영역 | 720x640 (상단 네이티브 툴바 80px 제외) |
 | 최신 관측 BootTime | `Jul 11 20:06:33 KST 2026` |
 | 최신 관측 시각 | `Jul 12 15:06 KST 2026` |
-| 최신 관측 상태 | b106 설치 완료, 앱 미실행, Q20 생존 |
+| 최신 관측 상태 | b113 설치 완료, 앱 미실행, Q20 생존 |
 
-현재 b106 BAR 빌드·manifest 검증·Q20 설치까지 완료했다. 설치 전 BB10Browser와
+현재 b113 BAR 빌드·manifest 검증·Q20 설치까지 완료했다. 설치 전 BB10Browser와
 모든 WebProcess/NetworkProcess가 종료된 것을 확인했고, AI는 앱을 실행하지 않았다.
 
 2026-07-11 저장소 정리에서 완료된 일회성 인계/체크포인트 문서와 미참조
