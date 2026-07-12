@@ -1,4 +1,4 @@
-# BB10Browser — 최신 인계 문서 (b115, 2026-07-12)
+# BB10Browser — 최신 인계 문서 (b116, 2026-07-12)
 
 이 문서는 BB10Browser의 유일한 canonical 인계서다. b81 기반의 과거 handoff와
 완료된 JSC/WPE/WebKit 중간 gate 문서는 현재 코드·빌드 스크립트에 반영된 뒤
@@ -15,21 +15,22 @@
 | 항목 | 현재 값 |
 |---|---|
 | 저장소 | `/Users/zerowoo6/blackberry/dev/BB10Browser` |
-| 앱 실행 코드 기준 | `eef6fb5` (b115 GLib QNX posix_spawn fix, buildId 115) |
+| 앱 실행 코드 기준 | `f59e83d` (b116 Screen compositor magnifier, buildId 116) |
 | WPE runtime 기준 | b113 Soup3+nghttp2 API2 DSO 보존 + b115 GLib posix_spawn |
 | 설치 확인 기기 | Q20 `BLACKBERRY-2DEB` |
-| 현재 설치 버전 | `1.0.0.115`, `progress::100`, `result::success` |
+| 현재 설치 버전 | `1.0.0.116`, `progress::100`, `result::success` |
 | b114 보존 BAR | `C:\bb10dev\BB10Browser\archive-b114-rollback.bar`, SHA-256 `076dc26991c07c2bb4d5818db85dbfadaf33dcff23b0bfaa165c003f719cfe80` |
 | b115 BAR | `1.0.0.115`, 42,543,989 bytes, SHA-256 `774a2b0e4cffb7a9ef6fffc5289696f61f53a386727dbfda440deda1f2e93acf` |
+| b116 BAR | `1.0.0.116`, 42,548,307 bytes, SHA-256 `9e37e43a240263fcc946a1febd972a629fe1491179e1b6d228fdad64b732721e` |
 | 패키징 API2 WebKit DSO | 40,127,420 bytes, SHA-256 `dd0db08786b273f49517368d7f87b0e42d5f1f72430b12bfc0a3bebdb5c35a4f` |
 | 엔진 | WPE WebKit 2.40.5, real baseline+DFG JIT 포함 |
 | 물리 패널 | 720x720 |
 | WebKit 표시 영역 | 720x640 (상단 네이티브 툴바 80px 제외) |
 | 최신 관측 BootTime | `Jul 12 22:51:27 KST 2026` |
-| 최신 관측 시각 | `Jul 12 23:06 KST 2026` |
-| 최신 관측 상태 | b115 Q20 설치 완료, 앱 미실행 |
+| 최신 관측 시각 | `Jul 12 23:35 KST 2026` |
+| 최신 관측 상태 | b116 Q20 설치 완료, 앱 미실행 |
 
-현재 b115 BAR 빌드, manifest/ELF 검증과 Q20 설치까지 완료했다. 설치 전에
+현재 b116 BAR 빌드, manifest/ELF 검증과 Q20 설치까지 완료했다. 설치 전에
 BB10Browser/WebProcess/NetworkProcess가 모두 없는 것을 확인했고, AI는 앱을
 강제종료하거나 실행하지 않았다.
 
@@ -777,7 +778,24 @@ NETTLE_BENCHMARK_EXPORT_OK
   `bb10browser-2444-bootstrap`은 중단하지 않았다.
 - Q20 `BLACKBERRY-2DEB`에 설치했으며 PPS에서
   `actual_app_version::1.0.0.115`, `progress::100`, `result::success`를 확인했다.
-  설치 후 앱은 실행하지 않았다.
+  첫 실행은 WebProcess/NetworkProcess 생성, 네이버 load-finished와 약 5.82초
+  FCP까지 통과했다. 사용자가 앱을 닫자 메인/자식 프로세스가 모두 사라졌고
+  `NAVIGATOR_EXIT_RECEIVED → GATE9_EXIT_QUIESCE → shutdown start`가 확인됐다.
+
+### b116 — QNX Screen compositor 화면 확대경 (`f59e83d`)
+
+- b98 핀치는 손가락 이동 중 33ms마다 `webkit_web_view_set_zoom_level()`을
+  호출했다. 실기기에서 150→127→50%로 급변하며 전체 레이아웃·페인트·타일
+  업로드를 반복해 멈춘 것처럼 느려졌다.
+- WebKit 페이지 줌은 기기 설정값 150%로 고정하고, 핀치는 이미 그려진 720x640
+  버퍼의 `SCREEN_PROPERTY_SOURCE_POSITION/SOURCE_SIZE`만 변경한다.
+- 화면 확대 범위는 100~300%다. 두 손가락 중심을 anchor로 유지하며 확대 후
+  클릭·스크롤 좌표를 source rectangle로 역변환한다.
+- foreign WPE window의 size/buffer geometry를 확인해 최대 4개를 추적하고,
+  페이지/renderer 창이 새로 생기면 현재 crop을 다시 적용한다.
+- 앱-only 빌드이며 b115 WebKit/GLib 해시는 그대로다. Q20에 설치했으며 PPS에서
+  `actual_app_version::1.0.0.116`, `progress::100`, `result::success`를 확인했다.
+  실기기 핀치 동작 검증은 사용자 실행 후 진행한다.
 
 `docs/`에는 이 canonical handoff 하나만 둔다. 완료된 gate·실패 인계·재개
 프롬프트는 코드와 git history로 충분하므로 삭제한다. 저수준 변경 근거가 다시
