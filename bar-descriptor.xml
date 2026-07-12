@@ -26,7 +26,8 @@
     <!-- A universally unique application identifier. Must be unique across all BlackBerry applications.
          Using a reverse DNS-style name as the id is recommended. (Eg. com.example.ExampleApplication.) Required. -->
     <id>com.example.BB10Browser</id>
-    <asset path="assets">assets</asset>
+    <asset path="assets/content-blocker.json">assets/content-blocker.json</asset>
+    <asset path="assets/input-bridge.js">assets/input-bridge.js</asset>
     <asset path="package/runtime-lib">lib</asset>
     <asset path="package/runtime-libexec">libexec</asset>
     <asset path="icon.png">icon.png</asset>
