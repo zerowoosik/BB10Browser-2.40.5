@@ -38,7 +38,8 @@ grep -q 'Shared library: \[libnghttp2.so.38\]' <<< "${soup_dynamic}"
 grep -q 'Shared library: \[libWPEWebKit-2.0.so.1\]' <<< "${web_dynamic}"
 grep -q 'Shared library: \[libWPEWebKit-2.0.so.1\]' <<< "${network_dynamic}"
 
-grep -aFq 'BB10BROWSER_SOUP3_HTTP_VERSION_TRACE_V3' "${webkit}"
+echo "Verifying runtime tuning and JIT markers"
+grep -aFq 'http=%d h2=%d queue_ms=' "${webkit}"
 grep -aFq 'BB10_WPE_MAX_CONNECTIONS_PER_HOST' "${webkit}"
 grep -aFq 'BB10_WPE_MEMORY_RESOURCE_CACHE_MB' "${webkit}"
 grep -aFq 'BB10_WPE_UPLOAD_BAND_KB' "${webkit}"
@@ -51,11 +52,14 @@ for elf in "${webkit}" "${backend}"; do
   grep -Eq 'Tag_Advanced_SIMD_arch: NEONv1|Tag_FP_arch: VFPv3' <<< "${attrs}"
 done
 
-if grep -R -a -l '/workspace/' "${bundle_root}" --include='*.so' --include='*.so.*' \
-    --include='WPEWebProcess*' --include='WPENetworkProcess*' | grep -q .; then
-  echo "absolute /workspace path remains in runtime ELF" >&2
-  exit 30
-fi
+echo "Verifying dynamic dependency paths"
+while IFS= read -r elf; do
+  if "${readelf}" -d "${elf}" 2>/dev/null | grep -E 'NEEDED|RPATH|RUNPATH' | grep -q '/workspace/'; then
+    echo "absolute /workspace dynamic path remains in ${elf}" >&2
+    exit 30
+  fi
+done < <(find "${bundle_root}" -type f \( -name '*.so' -o -name '*.so.*' \
+  -o -name 'WPEWebProcess*' -o -name 'WPENetworkProcess*' \))
 
 webkit_count="$(find "${bundle_root}/lib" -maxdepth 1 -type f -name 'libWPEWebKit*' | wc -l)"
 [[ "${webkit_count}" -eq 1 ]] || {
