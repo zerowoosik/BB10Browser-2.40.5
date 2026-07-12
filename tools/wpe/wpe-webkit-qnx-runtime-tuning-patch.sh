@@ -271,6 +271,44 @@ else
     echo "Soup3 runtime tuning compatibility already applied."
 fi
 
+# Record the negotiated protocol only when the opt-in native network trace is
+# enabled. This turns HTTP/2 validation into runtime evidence instead of
+# inferring it merely from the libnghttp2 link closure.
+if ! grep -q 'BB10BROWSER_SOUP3_HTTP_VERSION_TRACE_V3' "${network}"; then
+python3 - "${network}" <<'PY'
+import sys
+
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = '''    bool reused = !trace->resolvingUS && !trace->connectingUS && !trace->tlsHandshakingUS;
+    g_printerr("[WEBKIT] bb10Net method=%s host=%s status=%u queue_ms=%lld dns_ms=%lld tcp_ms=%lld tls_ms=%lld total_ms=%lld reused=%d\\n",
+        soup_message_get_method(message) ? soup_message_get_method(message) : "", host ? host : "", soup_message_get_status(message),
+        bb10SoupElapsedMS(trace->queuedUS, trace->startedUS),
+'''
+new = '''    bool reused = !trace->resolvingUS && !trace->connectingUS && !trace->tlsHandshakingUS;
+#if USE(SOUP2)
+    int httpVersion = -1;
+    bool negotiatedH2 = false;
+#else
+    int httpVersion = static_cast<int>(soup_message_get_http_version(message));
+    bool negotiatedH2 = httpVersion == static_cast<int>(SOUP_HTTP_2_0);
+#endif
+    g_printerr("[WEBKIT] bb10Net method=%s host=%s status=%u http=%d h2=%d queue_ms=%lld dns_ms=%lld tcp_ms=%lld tls_ms=%lld total_ms=%lld reused=%d\\n",
+        soup_message_get_method(message) ? soup_message_get_method(message) : "", host ? host : "", soup_message_get_status(message),
+        httpVersion, negotiatedH2 ? 1 : 0,
+        bb10SoupElapsedMS(trace->queuedUS, trace->startedUS),
+'''
+if old not in text:
+    raise SystemExit("Soup3 HTTP version trace anchor not found")
+text = text.replace(old, new, 1)
+text += "\n// BB10BROWSER_SOUP3_HTTP_VERSION_TRACE_V3\n"
+open(path, "w", encoding="utf-8").write(text)
+print("Added negotiated HTTP version to opt-in Soup trace.")
+PY
+else
+    echo "Soup3 negotiated HTTP version trace already applied."
+fi
+
 if ! grep -q 'BB10BROWSER_MEMORY_RESOURCE_CACHE_V1' "${webprocess}"; then
 python3 - "${webprocess}" <<'PY'
 import sys
