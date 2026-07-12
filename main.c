@@ -44,7 +44,7 @@
 #include "hangul.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b116"
+#define APP_VERSION "b117"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -95,7 +95,7 @@ static char g_child_log_dir[128] = "/dev/shmem";
 static char g_wpe_pacing_file[WPE_PACING_PATH_LEN];
 #define CWD_LOG_DIR "logs"
 #define CWD_DEBUG_LOG_FILE CWD_LOG_DIR "/debug.log"
-#define BROWSER_DEFAULT_URL "https://m.naver.com/"
+#define BROWSER_DEFAULT_URL "https://www.google.com/"
 #define BROWSER_REMOTE_TEST_URL "https://m.naver.com/"
 #define BROWSER_NAVER_FALLBACK_URL "https://www.naver.com/"
 #define BROWSER_MOBILE_UA "Mozilla/5.0 (Linux; Android 10; K; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
