@@ -722,6 +722,26 @@ NETTLE_BENCHMARK_EXPORT_OK
   요구하는 것을 확인하고 exit 31로 중단했으며 수정 소스를 원복했다. 따라서
   b112 BAR는 기존 WPE runtime을 재사용하고, connection fix는 아직 미적용이다.
 
+### b113 — Soup3 connection limits WPE 재링크
+
+- 실행 중인 WPE 2.44.4 `bb10browser-2444-bootstrap`은 전용 `2444-*` volume을
+  사용하므로 그대로 유지했다. 2.40.5는 별도 container
+  `bb10browser-wpe-2405-soup3-maxconns`와 `bb10browser-workspace`,
+  `bb10-gcc9-work` named volume만 사용했다. bind mount는 사용하지 않았다.
+- 사용자 지시에 따라 동시 빌드 경합을 줄이기 위해 `-j4`로 실행했다.
+- dry-run의 초기 443개 표시는 binding 생성 뒤 실제 7개 작업으로 축소됐다.
+  `SoupNetworkSession.cpp`가 들어 있는 unified WebCore 객체 하나, WebKit resource
+  객체, `libWPEWebKit-2.0`, injected bundle, Web/Network process만 재링크됐다.
+- Soup3 construct-only `max-conns`/`max-conns-per-host`를
+  `soup_session_new_with_options()` 생성 인자로 전달한다. b112의 생성 후
+  `g_object_set()` 경고 경로는 새 DSO에서 제거됐다.
+- runtime 검증:
+  - SHA-256 `be5bfbcdbbd8d2f79c7fc72006ad5034f39e18a1a4d68a629eae92b23e184280`
+  - Soup3 + nghttp2 HTTP/2 유지
+  - Baseline + DFG JIT, FTL off 유지
+  - ARMv7 Thumb-2/NEON 유지
+  - 단일 physical WebKit DSO, `/workspace` dynamic path 없음
+
 `docs/`에는 이 canonical handoff 하나만 둔다. 완료된 gate·실패 인계·재개
 프롬프트는 코드와 git history로 충분하므로 삭제한다. 저수준 변경 근거가 다시
 필요하면 관련 커밋과 `tools/jsc`, `tools/wpe` 스크립트를 직접 확인한다.
