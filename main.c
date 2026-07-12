@@ -10,6 +10,7 @@
 #include <bps/bps.h>
 #include <bps/event.h>
 #include <bps/navigator.h>
+#include <bps/navigator_invoke.h>
 #include <bps/virtualkeyboard.h>
 #include <bps/screen.h>
 #include <screen/screen.h>
@@ -42,7 +43,7 @@
 #include "hangul.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b105"
+#define APP_VERSION "b107"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -127,6 +128,9 @@ static char g_wpe_pacing_file[WPE_PACING_PATH_LEN];
  * (readings 70-140MB), so the engine self-regulates again. */
 #define BROWSER_WEBPROC_MEM_LIMIT_MB 256
 #define BROWSER_MEM_GUARD_RETRIP_MS 10000
+#define BROWSER_MEM_GUARD_DEBOUNCE_MS 12000
+#define BROWSER_MEM_GUARD_BUSY_DEBOUNCE_MS 30000
+#define BROWSER_MEM_GUARD_EMERGENCY_MB 500
 
 #ifndef KEYCODE_RETURN
 #define KEYCODE_RETURN 13
@@ -271,6 +275,11 @@ typedef const char *(*WebKitConsoleMessageGetTextFn)(void *message);
 typedef const char *(*WebKitConsoleMessageGetSourceIdFn)(void *message);
 typedef unsigned int (*WebKitConsoleMessageGetLineFn)(void *message);
 typedef int (*WebKitConsoleMessageGetLevelFn)(void *message);
+typedef const char * const *(*WebKitFileChooserRequestGetMimeTypesFn)(void *request);
+typedef int (*WebKitFileChooserRequestGetSelectMultipleFn)(void *request);
+typedef void (*WebKitFileChooserRequestSelectFilesFn)(void *request,
+        const char * const *files);
+typedef void (*WebKitFileChooserRequestCancelFn)(void *request);
 typedef int (*GMainContextIterationFn)(void *context, int may_block);
 typedef unsigned long (*GSignalConnectDataFn)(void *instance, const char *detailed_signal,
         void *c_handler, void *data, void *destroy_data, int connect_flags);
@@ -495,6 +504,8 @@ typedef struct {
     long long browser_last_memcheck_ms;
     long long browser_last_memlog_ms;
     long long browser_last_mem_guard_trip_ms;
+    long long browser_mem_guard_low_since_ms;
+    long long browser_mem_guard_lowest_mb;
     long long browser_prev_free_mb;
     int browser_mem_guard_mb;
     browser_mode_t browser_mode;
@@ -631,6 +642,14 @@ static WebKitConsoleMessageGetTextFn g_webkit_console_message_get_text_fn;
 static WebKitConsoleMessageGetSourceIdFn g_webkit_console_message_get_source_id_fn;
 static WebKitConsoleMessageGetLineFn g_webkit_console_message_get_line_fn;
 static WebKitConsoleMessageGetLevelFn g_webkit_console_message_get_level_fn;
+static WebKitFileChooserRequestGetMimeTypesFn
+    g_webkit_file_chooser_request_get_mime_types_fn;
+static WebKitFileChooserRequestGetSelectMultipleFn
+    g_webkit_file_chooser_request_get_select_multiple_fn;
+static WebKitFileChooserRequestSelectFilesFn
+    g_webkit_file_chooser_request_select_files_fn;
+static WebKitFileChooserRequestCancelFn g_webkit_file_chooser_request_cancel_fn;
+static void *g_webkit_file_chooser_request;
 static void *g_native_input_context;
 static bool g_native_input_context_focused;
 static GQuark g_native_input_context_data_quark;
@@ -4501,6 +4520,19 @@ static void browser_install_document_start_policy(void)
         "(document.head||document.documentElement).appendChild(s);}css();"
         "document.addEventListener('click',function(e){if(show(e.target))holdForPaint();},true);"
         "document.addEventListener('dragstart',function(){clear(0);},true);})();";
+    static const char *logout_fallback_script =
+        "(function(){'use strict';if(window.__bb10LogoutFallback)return;window.__bb10LogoutFallback=1;"
+        "function action(n){while(n&&n!==document){var t=String(n.tagName||'').toLowerCase();"
+        "if(t==='a'||t==='button'||t==='input'||t==='form'||n.getAttribute&&n.getAttribute('role')==='button')return n;n=n.parentNode;}return null;}"
+        "function logoutLike(n){if(!n)return false;var h='',x='';try{h=String(n.href||n.action||n.getAttribute('data-href')||'');}catch(e){}"
+        "try{x=String(n.innerText||n.value||n.getAttribute('aria-label')||'').replace(/\\s+/g,' ').toLowerCase();}catch(e){}"
+        "return /(?:로그아웃|log\\s*out|sign\\s*out)/i.test(x)||/(?:logout|signout)/i.test(h);}"
+        "function safe(u){return /^https?:\\/\\//i.test(String(u||''));}"
+        "document.addEventListener('click',function(e){var n=action(e.target);if(!logoutLike(n))return;"
+        "setTimeout(function(){try{if(!document.documentElement.contains(n)||!logoutLike(n))return;"
+        "var f=String(n.tagName||'').toLowerCase()==='form'?n:n.form;"
+        "var h=String(n.href||n.action||n.getAttribute('data-href')||'');"
+        "if(safe(h)){location.assign(h);return;}if(f&&logoutLike(f)){if(f.requestSubmit)f.requestSubmit();else f.submit();}}catch(x){}},650);},true);})();";
     char language_script[2200];
     char policy_buf[24];
     char preconnect_buf[24];
@@ -4617,6 +4649,16 @@ static void browser_install_document_start_policy(void)
                 errno, input_bridge_path_used);
     }
     free(input_bridge_script);
+
+    if (g_webkit_user_script_new_fn && g_webkit_user_script_unref_fn) {
+        content = NULL;
+        content = g_webkit_user_script_new_fn(logout_fallback_script, 0, 0, NULL, NULL);
+        if (content) {
+            g_webkit_user_content_manager_add_script_fn(manager, content);
+            g_webkit_user_script_unref_fn(content);
+        }
+        app_log("GATE9_LOGOUT_FALLBACK installed=%d frames=all", content ? 1 : 0);
+    }
 
     if (policy_enabled && g_webkit_user_style_sheet_new_fn &&
             g_webkit_user_style_sheet_unref_fn && g_webkit_user_script_new_fn &&
@@ -5060,8 +5102,8 @@ static void browser_run_memory_governor(app_state_t *state, long long free_mb, l
      * at 720MB therefore turned the governor into a one-way black-screen
      * latch: a touch resumed the page briefly, then the same interaction
      * pushed free RAM below 720MB and hid it again. Keep a loading or recently
-     * used page visible; the independent 600MB hard guard still terminates a
-     * real runaway WebProcess. */
+     * used page visible; the independent memory guard still terminates a
+     * sustained runaway or an emergency below 500MB. */
     if (!state->browser_page_suspended &&
             !state->browser_load_in_progress &&
             !post_load_grace &&
@@ -5099,8 +5141,9 @@ static void browser_run_drain_watchdog(app_state_t *state, long long free_mb, lo
      * as the historical "fatal drains", so rate detection during the load
      * phase only kills healthy loads (b44 crash loop). While loading (and a
      * settle window after), stand down entirely; the governor's absolute
-     * floors (<800 cache clear, <720 suspend, <600 guard) still protect the
-     * phone from a load that truly runs away. Idle drains stay covered. */
+     * floors (<800 cache clear, <720 suspend, debounced <600 guard) still
+     * protect the phone from a load that truly runs away. Idle drains stay
+     * covered. */
     if (state->browser_load_in_progress ||
             (state->browser_last_load_finish_ms > 0 &&
              now - state->browser_last_load_finish_ms < 45000)) {
@@ -5210,7 +5253,8 @@ static void browser_run_drain_watchdog(app_state_t *state, long long free_mb, lo
             state->browser_drain_anchor_free_mb = 0;
             /* b52: escalate to termination only when the operator opted into
              * active policies; observe-only never touches a healthy session.
-             * The absolute mem-guard floor (600MB) still covers real OOM. */
+             * The debounced 600MB guard plus 500MB emergency floor still
+             * covers real OOM. */
             if (state->browser_drain_policy_suspend || state->browser_drain_policy_terminate) {
                 state->browser_drain_hold_until_ms = now + 120000;
                 if (g_webkit_view && g_webkit_web_view_terminate_web_process_fn) {
@@ -5561,7 +5605,9 @@ static void browser_check_memory_guard(app_state_t *state)
     long long prev_free_mb;
     long long drop_mb = 0;
     long long log_interval_ms;
+    long long guard_delay_ms;
     const char *trip_reason = NULL;
+    bool busy_grace;
     bool prev_set;
 
     if (!state || !state->browser_ready || state->browser_engine_parked ||
@@ -5621,12 +5667,46 @@ static void browser_check_memory_guard(app_state_t *state)
     browser_run_memory_governor(state, free_mb, now);
     browser_run_drain_watchdog(state, free_mb, now);
 
-    if (free_mb < state->browser_mem_guard_mb) {
-        trip_reason = "configured-guard";
-    } else if (free_mb < 600) {
-        trip_reason = "absolute-floor";
-    } else if (prev_set && drop_mb >= 100) {
-        trip_reason = "burst-drop";
+    busy_grace = state->browser_load_in_progress || state->browser_editor_active ||
+        (state->browser_last_load_finish_ms > 0 &&
+         now - state->browser_last_load_finish_ms < BROWSER_GOV_POST_LOAD_GRACE_MS);
+    guard_delay_ms = busy_grace ? BROWSER_MEM_GUARD_BUSY_DEBOUNCE_MS :
+        BROWSER_MEM_GUARD_DEBOUNCE_MS;
+
+    if (free_mb < BROWSER_MEM_GUARD_EMERGENCY_MB) {
+        trip_reason = "emergency-floor";
+    } else if (free_mb < state->browser_mem_guard_mb) {
+        if (state->browser_mem_guard_low_since_ms <= 0) {
+            state->browser_mem_guard_low_since_ms = now;
+            state->browser_mem_guard_lowest_mb = free_mb;
+            app_log("GATE7_MEM_GUARD_PENDING freemem_mb=%lld guard_mb=%d delay_ms=%lld busy=%d loading=%d editor=%d",
+                    free_mb, state->browser_mem_guard_mb, guard_delay_ms,
+                    busy_grace ? 1 : 0,
+                    state->browser_load_in_progress ? 1 : 0,
+                    state->browser_editor_active ? 1 : 0);
+        } else if (free_mb < state->browser_mem_guard_lowest_mb) {
+            state->browser_mem_guard_lowest_mb = free_mb;
+        }
+        if (now - state->browser_mem_guard_low_since_ms >= guard_delay_ms) {
+            trip_reason = "configured-sustained";
+        }
+    } else {
+        if (state->browser_mem_guard_low_since_ms > 0) {
+            app_log("GATE7_MEM_GUARD_RECOVERED freemem_mb=%lld guard_mb=%d low_ms=%lld lowest_mb=%lld",
+                    free_mb, state->browser_mem_guard_mb,
+                    now - state->browser_mem_guard_low_since_ms,
+                    state->browser_mem_guard_lowest_mb);
+        }
+        state->browser_mem_guard_low_since_ms = 0;
+        state->browser_mem_guard_lowest_mb = 0;
+    }
+
+    /* A large one-sample drop during modern page hydration is not itself a
+     * reason to kill the renderer. Keep it diagnostic unless it also crosses
+     * the emergency floor above. */
+    if (!trip_reason && prev_set && drop_mb >= 100) {
+        app_log("GATE7_MEM_BURST_OBSERVED drop_mb=%lld freemem_mb=%lld action=debounce",
+                drop_mb, free_mb);
     }
 
     if (!trip_reason) {
@@ -5641,6 +5721,8 @@ static void browser_check_memory_guard(app_state_t *state)
     }
     state->browser_last_mem_guard_trip_ms = now;
     state->browser_prev_free_mb = free_mb;
+    state->browser_mem_guard_low_since_ms = 0;
+    state->browser_mem_guard_lowest_mb = 0;
 
     app_log("GATE7_MEM_GUARD_TRIP reason=%s freemem_mb=%lld guard_mb=%d mode=%s url=%s",
             trip_reason,
@@ -5734,6 +5816,183 @@ static int webkit_console_message_cb(void *web_view, void *message, void *user_d
     return 1;
 }
 
+#define BROWSER_FILE_CHOOSER_MAX_FILES 8
+#define BROWSER_FILE_CHOOSER_PATH_MAX 1024
+
+static int browser_file_chooser_collect_paths(const char *data,
+        char paths[BROWSER_FILE_CHOOSER_MAX_FILES][BROWSER_FILE_CHOOSER_PATH_MAX],
+        int capacity)
+{
+    const char *cursor;
+    int count = 0;
+
+    if (!data || !data[0] || capacity <= 0) {
+        return 0;
+    }
+    cursor = data;
+    while (count < capacity) {
+        const char *uri = strstr(cursor, "file://");
+        const char *plain = strstr(cursor, "/accounts/");
+        const char *start;
+        const char *end;
+
+        if (uri && (!plain || uri <= plain)) {
+            char encoded[BROWSER_FILE_CHOOSER_PATH_MAX];
+            char *decoded;
+            size_t length;
+
+            start = uri;
+            end = start;
+            while (*end && *end != '"' && *end != '\'' && *end != ',' &&
+                    *end != ']' && *end != '\r' && *end != '\n' && *end != ' ') {
+                ++end;
+            }
+            length = (size_t)(end - start);
+            if (length >= sizeof(encoded)) {
+                length = sizeof(encoded) - 1;
+            }
+            memcpy(encoded, start, length);
+            encoded[length] = '\0';
+            decoded = navigator_invoke_uri_to_local_path(encoded);
+            if (decoded && decoded[0]) {
+                snprintf(paths[count], BROWSER_FILE_CHOOSER_PATH_MAX, "%s", decoded);
+                ++count;
+            }
+            if (decoded) {
+                bps_free(decoded);
+            }
+            cursor = *end ? end + 1 : end;
+        } else if (plain) {
+            size_t length;
+            start = plain;
+            end = start;
+            while (*end && *end != '"' && *end != '\'' && *end != ',' &&
+                    *end != ']' && *end != '\r' && *end != '\n') {
+                ++end;
+            }
+            length = (size_t)(end - start);
+            if (length >= BROWSER_FILE_CHOOSER_PATH_MAX) {
+                length = BROWSER_FILE_CHOOSER_PATH_MAX - 1;
+            }
+            memcpy(paths[count], start, length);
+            paths[count][length] = '\0';
+            ++count;
+            cursor = *end ? end + 1 : end;
+        } else {
+            break;
+        }
+        if (!*cursor) {
+            break;
+        }
+    }
+    return count;
+}
+
+static int webkit_run_file_chooser_cb(void *web_view, void *request, void *user_data)
+{
+    navigator_invoke_invocation_t *invocation = NULL;
+    const char * const *mime_types = NULL;
+    const char *first_mime = "(any)";
+    int multiple = 0;
+    int rc;
+
+    (void)web_view;
+    (void)user_data;
+    if (!request || !g_webkit_file_chooser_request_select_files_fn ||
+            !g_webkit_file_chooser_request_cancel_fn) {
+        app_log("GATE9_FILE_CHOOSER unavailable request=%p select=%p cancel=%p",
+                request,
+                (void *)g_webkit_file_chooser_request_select_files_fn,
+                (void *)g_webkit_file_chooser_request_cancel_fn);
+        return 0;
+    }
+    if (g_webkit_file_chooser_request) {
+        g_webkit_file_chooser_request_cancel_fn(g_webkit_file_chooser_request);
+        g_object_unref(g_webkit_file_chooser_request);
+        g_webkit_file_chooser_request = NULL;
+    }
+    if (g_webkit_file_chooser_request_get_mime_types_fn) {
+        mime_types = g_webkit_file_chooser_request_get_mime_types_fn(request);
+        if (mime_types && mime_types[0]) {
+            first_mime = mime_types[0];
+        }
+    }
+    if (g_webkit_file_chooser_request_get_select_multiple_fn) {
+        multiple = g_webkit_file_chooser_request_get_select_multiple_fn(request);
+    }
+    g_webkit_file_chooser_request = g_object_ref(request);
+
+    rc = navigator_invoke_invocation_create(&invocation);
+    if (rc == BPS_SUCCESS && invocation) {
+        navigator_invoke_invocation_set_target(invocation, "sys.filepicker.target");
+        navigator_invoke_invocation_set_action(invocation, "bb.action.OPEN");
+        navigator_invoke_invocation_set_type(invocation,
+                "application/vnd.blackberry.file_picker");
+        rc = navigator_invoke_invocation_send(invocation);
+        navigator_invoke_invocation_destroy(invocation);
+    }
+    app_log("GATE9_FILE_CHOOSER_OPEN rc=%d errno=%d multiple=%d mime=%s",
+            rc, errno, multiple ? 1 : 0, first_mime);
+    if (rc != BPS_SUCCESS) {
+        g_webkit_file_chooser_request_cancel_fn(g_webkit_file_chooser_request);
+        g_object_unref(g_webkit_file_chooser_request);
+        g_webkit_file_chooser_request = NULL;
+        set_browser_status(&g_state, "File picker unavailable");
+        return 1;
+    }
+    set_browser_status(&g_state, "Choose a file...");
+    browser_governor_suspend_page(&g_state, device_free_memory_mb());
+    return 1;
+}
+
+static bool browser_handle_file_picker_event(bps_event_t *event)
+{
+    const char *reason;
+    const char *data_type;
+    const char *data;
+    char paths[BROWSER_FILE_CHOOSER_MAX_FILES][BROWSER_FILE_CHOOSER_PATH_MAX];
+    const char *selected[BROWSER_FILE_CHOOSER_MAX_FILES + 1];
+    int count;
+    int i;
+    int allow_multiple = 0;
+
+    if (!g_webkit_file_chooser_request || !event) {
+        return false;
+    }
+    reason = navigator_event_get_card_closed_reason(event);
+    data_type = navigator_event_get_card_closed_data_type(event);
+    data = navigator_event_get_card_closed_data(event);
+    memset(paths, 0, sizeof(paths));
+    count = browser_file_chooser_collect_paths(data, paths,
+            BROWSER_FILE_CHOOSER_MAX_FILES);
+    if (g_webkit_file_chooser_request_get_select_multiple_fn) {
+        allow_multiple = g_webkit_file_chooser_request_get_select_multiple_fn(
+                g_webkit_file_chooser_request);
+    }
+    if (!allow_multiple && count > 1) {
+        count = 1;
+    }
+    if (count > 0) {
+        for (i = 0; i < count; ++i) {
+            selected[i] = paths[i];
+        }
+        selected[count] = NULL;
+        g_webkit_file_chooser_request_select_files_fn(
+                g_webkit_file_chooser_request, selected);
+        set_browser_status(&g_state, "File selected");
+    } else {
+        g_webkit_file_chooser_request_cancel_fn(g_webkit_file_chooser_request);
+        set_browser_status(&g_state, "File selection canceled");
+    }
+    app_log("GATE9_FILE_CHOOSER_CLOSE reason=%s type=%s selected=%d data=%.*s",
+            reason ? reason : "(null)", data_type ? data_type : "(null)",
+            count, 300, data ? data : "(null)");
+    g_object_unref(g_webkit_file_chooser_request);
+    g_webkit_file_chooser_request = NULL;
+    browser_governor_resume_page(&g_state, "file-picker-closed");
+    return true;
+}
+
 static void connect_webkit_load_diagnostics(void *view)
 {
     char error[256];
@@ -5783,6 +6042,19 @@ static void connect_webkit_load_diagnostics(void *view)
             NULL,
             NULL,
             0);
+    if (g_webkit_file_chooser_request_select_files_fn &&
+            g_webkit_file_chooser_request_cancel_fn) {
+        unsigned long chooser_signal_id = g_signal_connect_data_fn(view,
+                "run-file-chooser",
+                (void *)webkit_run_file_chooser_cb,
+                NULL,
+                NULL,
+                0);
+        app_log("GATE9_FILE_CHOOSER connected=%d signal_id=%lu target=sys.filepicker.target",
+                chooser_signal_id ? 1 : 0, chooser_signal_id);
+    } else {
+        app_log("GATE9_FILE_CHOOSER connected=0 reason=api-missing");
+    }
     if (g_webkit_console_message_get_text_fn) {
         console_signal_id = g_signal_connect_data_fn(view,
                 "console-message",
@@ -6224,6 +6496,18 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_console_message_get_level_fn,
             WebKitConsoleMessageGetLevelFn,
             "webkit_console_message_get_level");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_file_chooser_request_get_mime_types_fn,
+            WebKitFileChooserRequestGetMimeTypesFn,
+            "webkit_file_chooser_request_get_mime_types");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_file_chooser_request_get_select_multiple_fn,
+            WebKitFileChooserRequestGetSelectMultipleFn,
+            "webkit_file_chooser_request_get_select_multiple");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_file_chooser_request_select_files_fn,
+            WebKitFileChooserRequestSelectFilesFn,
+            "webkit_file_chooser_request_select_files");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_file_chooser_request_cancel_fn,
+            WebKitFileChooserRequestCancelFn,
+            "webkit_file_chooser_request_cancel");
 
 #undef LOAD_OPTIONAL_WEBKIT_SYMBOL
 
@@ -7612,19 +7896,33 @@ static void browser_update_hangul_preedit(const char *reason)
     browser_deliver_composed_text("preedit", preview, count, reason);
 }
 
-static void browser_delete_backward(void)
+static void browser_delete_backward(int sym, int cap)
 {
-    gboolean handled = FALSE;
-
-    if (g_native_input_context && g_native_input_context_focused) {
-        g_signal_emit_by_name(g_native_input_context, "delete-surrounding",
-                -1, 1u, &handled);
-        app_log("GATE9_BACKSPACE_NATIVE_IME handled=%d", handled ? 1 : 0);
-        if (handled) {
-            return;
-        }
+    /* b106 emitted delete-surrounding and, when WebKit returned handled=0,
+     * immediately issued a DOM delete as well. WebKit could still perform
+     * the first deletion, so one physical press removed two Hangul syllables.
+     * Rich editors use the all-frame DOM bridge; ordinary focused controls
+     * receive exactly one native WebKit keyboard event. */
+    if (g_state.browser_editor_rich || !g_native_input_context_focused ||
+            !g_wpe_view_backend || !g_wpe_view_backend_dispatch_keyboard_event_fn) {
+        browser_input_bridge_send("delete", NULL, 0, "backspace-single-dom");
+        app_log("GATE9_BACKSPACE_SINGLE method=all-frame-dom rich=%d native_ime=%d",
+                g_state.browser_editor_rich ? 1 : 0,
+                g_native_input_context_focused ? 1 : 0);
+        return;
     }
-    browser_input_bridge_send("delete", NULL, 0, "backspace");
+    {
+        struct wpe_input_keyboard_event kev;
+        memset(&kev, 0, sizeof(kev));
+        kev.time = (uint32_t)(now_ms() & 0xffffffffu);
+        kev.key_code = (uint32_t)sym;
+        kev.hardware_key_code = (uint32_t)cap;
+        kev.pressed = true;
+        g_wpe_view_backend_dispatch_keyboard_event_fn(g_wpe_view_backend, &kev);
+        kev.pressed = false;
+        g_wpe_view_backend_dispatch_keyboard_event_fn(g_wpe_view_backend, &kev);
+        app_log("GATE9_BACKSPACE_SINGLE method=webkit-key sym=%d cap=%d", sym, cap);
+    }
 }
 
 static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int cap,
@@ -7744,7 +8042,7 @@ static void browser_handle_keyboard(app_state_t *state, int flags, int sym, int 
     }
 
     if (is_backspace_key(sym, cap)) {
-        browser_delete_backward();
+        browser_delete_backward(sym, cap);
         return;
     }
 
@@ -8131,7 +8429,7 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
         }
         /* b95/b96: b94 could resume a low-memory page on touch-down and suspend
          * it again 2ms later, before release dispatched the actual click.
-         * The hard 600MB guard remains active; only the soft pause gets a
+         * The 600MB guard remains active with its own debounce; the soft pause gets a
          * 15-second sliding grace period so navigation and editor focus can
          * complete before an idle low-memory page is hidden. */
         state->browser_governor_interaction_grace_until_ms =
@@ -8794,7 +9092,10 @@ int main(int argc, char *argv[])
                 g_native_overlay_dirty = true;
                 g_native_surface_check_pending = true;
                 app_log("NAVIGATOR_EVENT code=%d", code);
-                if (code == NAVIGATOR_EXIT) {
+                if (code == NAVIGATOR_CHILD_CARD_CLOSED &&
+                        browser_handle_file_picker_event(event)) {
+                    app_log("GATE9_FILE_CHOOSER_EVENT handled=1");
+                } else if (code == NAVIGATOR_EXIT) {
                     app_log("NAVIGATOR_EXIT_RECEIVED");
                     g_state.exit_requested = true;
                 }
@@ -8853,6 +9154,13 @@ int main(int argc, char *argv[])
             }
         }
         app_log("GATE9_EXIT_QUIESCE done");
+    }
+    if (g_webkit_file_chooser_request) {
+        if (g_webkit_file_chooser_request_cancel_fn) {
+            g_webkit_file_chooser_request_cancel_fn(g_webkit_file_chooser_request);
+        }
+        g_object_unref(g_webkit_file_chooser_request);
+        g_webkit_file_chooser_request = NULL;
     }
     shutdown_native_shell();
     close_app_logs();
