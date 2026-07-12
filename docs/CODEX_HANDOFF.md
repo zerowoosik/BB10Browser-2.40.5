@@ -18,19 +18,20 @@
 | 앱 실행 코드 기준 | `eef6fb5` (b115 GLib QNX posix_spawn fix, buildId 115) |
 | WPE runtime 기준 | b113 Soup3+nghttp2 API2 DSO 보존 + b115 GLib posix_spawn |
 | 설치 확인 기기 | Q20 `BLACKBERRY-2DEB` |
-| 현재 설치 버전 | `1.0.0.113`; 첫 WebProcess 생성 전 UI 교착 재현 |
+| 현재 설치 버전 | `1.0.0.115`, `progress::100`, `result::success` |
 | b114 보존 BAR | `C:\bb10dev\BB10Browser\archive-b114-rollback.bar`, SHA-256 `076dc26991c07c2bb4d5818db85dbfadaf33dcff23b0bfaa165c003f719cfe80` |
 | b115 BAR | `1.0.0.115`, 42,543,989 bytes, SHA-256 `774a2b0e4cffb7a9ef6fffc5289696f61f53a386727dbfda440deda1f2e93acf` |
 | 패키징 API2 WebKit DSO | 40,127,420 bytes, SHA-256 `dd0db08786b273f49517368d7f87b0e42d5f1f72430b12bfc0a3bebdb5c35a4f` |
 | 엔진 | WPE WebKit 2.40.5, real baseline+DFG JIT 포함 |
 | 물리 패널 | 720x720 |
 | WebKit 표시 영역 | 720x640 (상단 네이티브 툴바 80px 제외) |
-| 최신 관측 BootTime | `Jul 11 20:06:33 KST 2026` |
-| 최신 관측 시각 | `Jul 12 15:06 KST 2026` |
-| 최신 관측 상태 | b113에서 QNX loader mutex 교착 확인; b115 빌드·검증 완료, 설치 대기 |
+| 최신 관측 BootTime | `Jul 12 22:51:27 KST 2026` |
+| 최신 관측 시각 | `Jul 12 23:06 KST 2026` |
+| 최신 관측 상태 | b115 Q20 설치 완료, 앱 미실행 |
 
-현재 b115 BAR 빌드와 manifest/ELF 검증까지 완료했다. 사용자가 앱 종료를
-확인하기 전에는 설치하지 않으며, AI는 앱을 강제종료하거나 실행하지 않는다.
+현재 b115 BAR 빌드, manifest/ELF 검증과 Q20 설치까지 완료했다. 설치 전에
+BB10Browser/WebProcess/NetworkProcess가 모두 없는 것을 확인했고, AI는 앱을
+강제종료하거나 실행하지 않았다.
 
 2026-07-11 저장소 정리에서 완료된 일회성 인계/체크포인트 문서와 미참조
 카메라 캡처를 제거했고, Mac의 ignored `.bb10-build` 캐시 약 849MB도 삭제했다.
@@ -774,6 +775,9 @@ NETTLE_BENCHMARK_EXPORT_OK
   `f718f24527e2813cfed9670e9e4140a0fc09784def775cfc5fd34cd8ac695ca1`다.
 - 2.40.5 named volume만 사용했고, 2.44.4 컨테이너
   `bb10browser-2444-bootstrap`은 중단하지 않았다.
+- Q20 `BLACKBERRY-2DEB`에 설치했으며 PPS에서
+  `actual_app_version::1.0.0.115`, `progress::100`, `result::success`를 확인했다.
+  설치 후 앱은 실행하지 않았다.
 
 `docs/`에는 이 canonical handoff 하나만 둔다. 완료된 gate·실패 인계·재개
 프롬프트는 코드와 git history로 충분하므로 삭제한다. 저수준 변경 근거가 다시
