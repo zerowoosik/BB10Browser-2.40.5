@@ -1,9 +1,10 @@
 [
-  {
-    "trigger": {
-      "url-filter": ".*",
-      "resource-type": ["font"]
-    },
-    "action": { "type": "block" }
-  }
+  { "trigger": { "url-filter": "pretendard", "resource-type": ["font"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "nanum", "resource-type": ["font"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "noto[-_.]?sans", "resource-type": ["font"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "spoqa", "resource-type": ["font"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "roboto", "resource-type": ["font"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "open[-_.]?sans", "resource-type": ["font"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "apple[-_.]?sd[-_.]?gothic", "resource-type": ["font"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "ssl\\.pstatic\\.net/.*/webfont", "resource-type": ["font"] }, "action": { "type": "block" } }
 ]

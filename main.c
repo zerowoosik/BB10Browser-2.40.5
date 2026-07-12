@@ -44,7 +44,7 @@
 #include "hangul.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b111"
+#define APP_VERSION "b112"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -81,7 +81,7 @@
 #define CONTENT_FILTER_RULES_FILE "assets/content-blocker.json"
 #define CONTENT_FILTER_IDENTIFIER "bb10browser-general-v2"
 #define WEBFONT_FILTER_RULES_FILE "assets/webfont-blocker.json"
-#define WEBFONT_FILTER_IDENTIFIER "bb10browser-webfont-v1"
+#define WEBFONT_FILTER_IDENTIFIER "bb10browser-webfont-v2"
 /* BB10 exposes the real font repository below /base. The old /usr path made
  * the dedicated Hangul atlas fail and then rendered the DEL fallback glyph. */
 #define BB10_INDICATOR_FONT "/base/usr/fonts/font_repository/monotype/malgun.ttf"
@@ -4461,8 +4461,11 @@ static void browser_install_content_filters(void *manager)
     char webfont_buf[24];
     const char *content_source = NULL;
     const char *webfont_source = NULL;
-    bool content_enabled = false;
-    bool webfont_enabled = false;
+    /* b112 fast profile: native request blocking is the only remaining
+     * first-load lever large enough to matter on this CPU.  Both filters
+     * remain independently reversible through shared-storage knobs. */
+    bool content_enabled = true;
+    bool webfont_enabled = true;
 
     if (read_config_text(LOG_DIR "/content-filter.txt",
                 "data/content-filter.txt", content_buf, sizeof(content_buf),

@@ -453,21 +453,22 @@ ENABLE_C_LOOP=OFF
 | `all-frame-ms.txt` | `off` | 유휴까지 60fps로 강제하지 않음 |
 | `min-frame-ms.txt` | `33` | startup frame 하한 33ms |
 | `cache-model.txt` | `0` | remote resource cache off |
-| `page-cache.txt` | `off` | back/forward page cache off |
+| `page-cache.txt` | `on` | b112 back/forward page cache 활성 |
 | `ua.txt` | 파일 없음 | 코드 기본 Android 10 / Chrome 120 범용 UA |
 | `document-start-fast-policy.txt` | `on` | b91 조기 Malgun/animation/font-preload 정책 |
 | `loading-cover-poll-ms.txt` | `500` | FCP probe IPC를 초당 2회로 제한 |
 | `preconnect.txt` | `off` | 사이트 전용 preconnect 비활성 |
 | `dns-prefetch.txt` | `off` | 사이트 전용 DNS 목록 비활성 |
 | `content-filter.txt` | `on` | b100 범용 요청 전 광고·분석 차단 |
+| `webfont-block.txt` | `on` | b112 알려진 텍스트 웹폰트만 요청 전 차단 |
 | `jsc-regexp-jit.txt` | `off` | b92 첫 실행은 RegExp JIT 비활성 |
 | `jsc-concurrent-jit.txt` | `on` | 단일 A/B에서 채택한 concurrent compile |
 | `jsc-baseline-threshold.txt` | `default` | b92 첫 실행은 upstream threshold 유지 |
 | `jsc-dfg-threshold.txt` | `default` | b92 첫 실행은 upstream threshold 유지 |
 | `jsc-jit-scale.txt` | `100` | upstream JIT threshold; 75 A/B 이득 없음 |
-| `max-connections-per-host.txt` | `8` | b98 첫 Soup2 호스트별 연결 A/B |
-| `max-connections-total.txt` | `32` | b98 첫 Soup2 전체 연결 A/B |
-| `memory-resource-cache-mb.txt` | `32` | 디스크 0 유지, WebCore RAM 캐시 정확히 32MB |
+| `max-connections-per-host.txt` | `8` | b112 Soup3 생성 시점에 적용하는 호스트별 상한 |
+| `max-connections-total.txt` | `32` | b112 Soup3 생성 시점에 적용하는 전체 상한 |
+| `memory-resource-cache-mb.txt` | `64` | 디스크 0 유지, WebCore RAM 캐시 정확히 64MB |
 | `network-trace.txt` | `off` | 평상시 native request timing 로그 비활성 |
 | `webkit-ipc-trace.txt` | `off` | 시작 IPC trace 비활성; on도 RAM stderr만 사용 |
 | `pinch-zoom.txt` | `on` | 두 손가락 WebKit page zoom 활성 |
@@ -596,16 +597,11 @@ WPE child wrapper가 생성하는 Fontconfig 설정은 `/base/usr/fonts`를 검�
 `ssl.pstatic.net/static/www/m-new/uit/webfont` 요청 두 개가 각각 약 2.5초
 걸렸다. commit 시점의 preload 태그 삭제는 이미 시작된 요청을 취소하지 못한다.
 
-다음 font A/B를 구현한다면:
-
-1. UA를 먼저 기본값으로 되돌려 변수를 분리한다.
-2. document-start user style/script 또는 resource 단계 filter로 system font를
-   적용하고 font preload/request를 조기에 막는다.
-3. icon font까지 막아 아이콘이 사라지지 않도록 text font와 구분한다.
-4. Chrome 120 기준과 FCP/waterfall을 비교한다.
-
-현재 소스에는 document-start user-content API 배선이 없다. font 조기 차단은
-아직 구현되지 않았다.
+b112는 document-start Malgun 정책과 별도로 WebKit native resource filter를
+사용한다. 모든 font를 막던 v1 규칙은 폐기했고 Pretendard, Nanum, Noto Sans,
+Spoqa, Roboto, Open Sans, Apple SD Gothic 및 Naver `/webfont` 텍스트 경로만
+차단한다. icon/fontawesome/material/glyph font는 이름이 일치하지 않으므로
+기본적으로 통과한다. `webfont-block.txt=off`가 즉시 rollback이다.
 
 ## 7. 현재 남은 작업 큐
 
@@ -628,12 +624,6 @@ WPE child wrapper가 생성하는 Fontconfig 설정은 `/base/usr/fonts`를 검�
 - WebKit `load_event == 0`에서 navigation별 start/timeout 측정값을 리셋한다.
 - 초기 자동 load와 content-initiated link navigation을 같은 방식으로 기록한다.
 - 기능 자체는 동작하므로 수정 후 링크 탭 3회로 회귀검증한다.
-
-### 우선순위 3 — system font / webfont 조기차단 A/B
-
-- 내장 Malgun Gothic을 사용한다. 폰트 다운로드·BAR 포함은 하지 않는다.
-- 먼저 optional knob로 구현하고 기본 off에서 비교한다.
-- 아이콘 손실 여부를 반드시 육안 확인한다.
 
 ### 보류
 
@@ -716,6 +706,20 @@ NETTLE_BENCHMARK_EXPORT_OK
 - 메모리 하드 가드 기본값과 설정 최솟값을 650MB에서 600MB로 낮춘다. 600MB
   절대 바닥과 burst-drop 감지는 계속 유지해 가드를 제거하지 않는다.
 - 모두 앱-only 변경이며 WPE/JSC 라이브러리 재빌드는 필요 없다.
+
+### b112 — native fast profile·Soup3 construct-time connection limits
+
+- 코드 기본값을 `content-filter=on`, `webfont-block=on`으로 바꿨다. shared
+  knob가 있으면 계속 우선하므로 두 기능은 독립적으로 즉시 되돌릴 수 있다.
+- webfont filter identifier를 `bb10browser-webfont-v2`로 올려 과거 all-font
+  compiled store를 재사용하지 않는다. v2는 알려진 텍스트 폰트 URL만 막고
+  icon font는 보존한다.
+- 실기기 설정 기준은 `network-trace=off`, `memory-resource-cache=64MB`,
+  `page-cache=on`, `max-connections=8/32`, disk cache off다.
+- Soup3의 `max-conns`/`max-conns-per-host`는 construct-only property다. b108이
+  패치 스크립트만 수정하고 WPE DSO를 재링크하지 않아 런타임 경고가 남았으며,
+  b112는 기존 named-volume Ninja 그래프에서 관련 unified WebCore 객체 하나와
+  `libWPEWebKit-2.0`만 증분 재링크한다. dry-run이 이 범위를 넘으면 빌드하지 않는다.
 
 `docs/`에는 이 canonical handoff 하나만 둔다. 완료된 gate·실패 인계·재개
 프롬프트는 코드와 git history로 충분하므로 삭제한다. 저수준 변경 근거가 다시
