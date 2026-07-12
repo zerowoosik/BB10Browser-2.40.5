@@ -323,6 +323,11 @@ bbutil_screen_window(void) {
     return screen_win;
 }
 
+screen_context_t
+bbutil_screen_context(void) {
+    return screen_ctx;
+}
+
 /* Finds the next power of 2 */
 static inline int
 nextp2(int x)

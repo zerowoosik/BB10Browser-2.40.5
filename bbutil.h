@@ -55,6 +55,9 @@ void bbutil_swap();
  */
 screen_window_t bbutil_screen_window(void);
 
+/** Returns the Screen context used by the default bbutil window. */
+screen_context_t bbutil_screen_context(void);
+
 /**
  * Loads the font from the specified font file.
  * NOTE: should be called after a successful return from bbutil_init() or bbutil_init_egl() call

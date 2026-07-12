@@ -44,7 +44,7 @@
 #include "hangul.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b115"
+#define APP_VERSION "b116"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -104,6 +104,7 @@ static char g_wpe_pacing_file[WPE_PACING_PATH_LEN];
 #define BROWSER_TOOLBAR_HEIGHT 80
 #define BROWSER_DEFAULT_VIEW_WIDTH 720
 #define BROWSER_DEFAULT_VIEW_HEIGHT 640
+#define BROWSER_WEB_WINDOW_MAX 4
 #define BROWSER_LOAD_TIMEOUT_MS 120000
 #define BROWSER_DOM_PROBE_MAX 6
 #define BROWSER_MEM_GUARD_DEFAULT_MB 400
@@ -460,8 +461,17 @@ typedef struct {
     bool browser_pinch_active;
     bool browser_pinch_block_until_release;
     double browser_pinch_start_distance;
-    int browser_pinch_start_zoom_pct;
+    int browser_pinch_start_magnify_pct;
+    double browser_pinch_anchor_buffer_x;
+    double browser_pinch_anchor_buffer_y;
     long long browser_pinch_last_apply_ms;
+    int browser_screen_magnify_pct;
+    int browser_screen_source_x;
+    int browser_screen_source_y;
+    int browser_screen_source_width;
+    int browser_screen_source_height;
+    screen_window_t browser_web_windows[BROWSER_WEB_WINDOW_MAX];
+    int browser_web_window_count;
     bool browser_page_suspended;
     bool browser_engine_parked;
     bool browser_editor_active;
@@ -1434,8 +1444,9 @@ static char g_browser_language_env[64] = "ko_KR:ko:en_US:en";
 /* b93: document-start touch feedback is on by default and can be disabled for
  * compatibility tests with touch-highlight.txt=off. */
 static bool g_touch_highlight_enabled = true;
-/* b98: app-side pinch zoom changes WebKit page zoom without lowering the
- * native 720x640 render surface. pinch-zoom.txt=off is the rollback. */
+/* b116: pinch zoom crops/scales the already-rendered Screen buffer. It never
+ * changes WebKit page zoom while the fingers move. pinch-zoom.txt=off is the
+ * rollback. */
 static bool g_pinch_zoom_enabled = true;
 /* b82: keep the persistent website data manager (cookies/localStorage), but
  * default the remote-resource cache to DOCUMENT_VIEWER. This prevents the
@@ -1447,6 +1458,7 @@ static const char *g_browser_cache_model_source = "default";
 static bool g_browser_dns_prefetch_done = false;
 static bool browser_text_is_true(const char *text);
 static void browser_force_repaint(const char *reason);
+static void browser_reset_screen_magnifier(app_state_t *state, const char *reason);
 
 #define NETTLE_BENCHMARK_BLOCK_BYTES (1024u * 1024u)
 #define NETTLE_BENCHMARK_ROUNDS 64u
@@ -2842,6 +2854,9 @@ static void browser_apply_profile(app_state_t *state, int profile)
     int width = browser_profile_size(profile);
     int height = browser_profile_height(profile);
 
+    if (state->browser_screen_magnify_pct > 100)
+        browser_reset_screen_magnifier(state, "profile-change");
+
     if (profile < 0 || profile > 2) {
         profile = 0;
         width = browser_profile_size(profile);
@@ -2851,6 +2866,11 @@ static void browser_apply_profile(app_state_t *state, int profile)
     state->browser_profile = profile;
     state->browser_view_width = width;
     state->browser_view_height = height;
+    state->browser_screen_magnify_pct = 100;
+    state->browser_screen_source_x = 0;
+    state->browser_screen_source_y = 0;
+    state->browser_screen_source_width = width;
+    state->browser_screen_source_height = height;
 
     if (g_wpe_view_backend && g_wpe_view_backend_dispatch_set_size_fn) {
         g_wpe_view_backend_dispatch_set_size_fn(g_wpe_view_backend,
@@ -4751,7 +4771,7 @@ static void browser_install_document_start_policy(void)
         app_log("GATE9_TOUCH_HIGHLIGHT enabled=0 source=%s",
                 touch_source ? touch_source : "config-off");
     }
-    app_log("GATE9_PINCH_ZOOM enabled=%d min_pct=50 max_pct=300 source=%s",
+    app_log("GATE9_PINCH_ZOOM enabled=%d mode=screen-compositor min_pct=100 max_pct=300 source=%s",
             g_pinch_zoom_enabled ? 1 : 0,
             pinch_source ? pinch_source : "default-on");
 }
@@ -8190,6 +8210,12 @@ static bool browser_screen_to_web_point(app_state_t *state, int screen_x, int sc
 {
     int local_x;
     int local_y;
+    int source_x;
+    int source_y;
+    int source_width;
+    int source_height;
+    int mapped_x;
+    int mapped_y;
 
     if (!state || !state->browser_ready || !g_wpe_view_backend) {
         return false;
@@ -8203,11 +8229,24 @@ static bool browser_screen_to_web_point(app_state_t *state, int screen_x, int sc
         return false;
     }
 
+    source_x = state->browser_screen_source_x;
+    source_y = state->browser_screen_source_y;
+    source_width = state->browser_screen_source_width > 0 ?
+        state->browser_screen_source_width : state->browser_view_width;
+    source_height = state->browser_screen_source_height > 0 ?
+        state->browser_screen_source_height : state->browser_view_height;
+    mapped_x = source_x + (int)((long long)local_x * source_width /
+            state->browser_view_width);
+    mapped_y = source_y + (int)((long long)local_y * source_height /
+            state->browser_view_height);
+    mapped_x = clamp_int(mapped_x, 0, state->browser_view_width - 1);
+    mapped_y = clamp_int(mapped_y, 0, state->browser_view_height - 1);
+
     if (web_x) {
-        *web_x = local_x;
+        *web_x = mapped_x;
     }
     if (web_y) {
-        *web_y = local_y;
+        *web_y = mapped_y;
     }
     return true;
 }
@@ -8216,7 +8255,7 @@ static bool browser_screen_to_web_point(app_state_t *state, int screen_x, int sc
  * becomes a scroll drag. */
 #define BROWSER_TOUCH_TAP_SLOP_PX 20
 #define BROWSER_TOUCH_TAP_MAX_MS 350
-#define BROWSER_PINCH_ZOOM_MIN_PCT 50
+#define BROWSER_PINCH_ZOOM_MIN_PCT 100
 #define BROWSER_PINCH_ZOOM_MAX_PCT 300
 #define BROWSER_PINCH_ZOOM_APPLY_MS 33
 
@@ -8340,13 +8379,159 @@ static double browser_pinch_distance(app_state_t *state)
     return sqrt(dx * dx + dy * dy);
 }
 
+static void browser_pinch_midpoint(app_state_t *state, int *screen_x, int *screen_y)
+{
+    if (screen_x)
+        *screen_x = (state->browser_touch_slot_x[0] +
+                state->browser_touch_slot_x[1]) / 2;
+    if (screen_y)
+        *screen_y = (state->browser_touch_slot_y[0] +
+                state->browser_touch_slot_y[1]) / 2;
+}
+
+static bool browser_apply_screen_magnifier(app_state_t *state, int magnify_pct,
+        int source_x, int source_y, const char *reason)
+{
+    int source_size[2];
+    int source_position[2];
+    int old_width;
+    int applied = 0;
+    int i;
+
+    if (!state || state->browser_view_width <= 0 || state->browser_view_height <= 0)
+        return false;
+
+    magnify_pct = clamp_int(magnify_pct, BROWSER_PINCH_ZOOM_MIN_PCT,
+            BROWSER_PINCH_ZOOM_MAX_PCT);
+    source_size[0] = clamp_int((state->browser_view_width * 100 + magnify_pct / 2) /
+            magnify_pct, 1, state->browser_view_width);
+    source_size[1] = clamp_int((state->browser_view_height * 100 + magnify_pct / 2) /
+            magnify_pct, 1, state->browser_view_height);
+    source_position[0] = clamp_int(source_x, 0,
+            state->browser_view_width - source_size[0]);
+    source_position[1] = clamp_int(source_y, 0,
+            state->browser_view_height - source_size[1]);
+    old_width = state->browser_screen_source_width > 0 ?
+        state->browser_screen_source_width : state->browser_view_width;
+
+    for (i = 0; i < state->browser_web_window_count; ++i) {
+        screen_window_t window = state->browser_web_windows[i];
+        int first_rc;
+        int second_rc;
+
+        if (!window)
+            continue;
+        errno = 0;
+        if (source_size[0] < old_width) {
+            first_rc = screen_set_window_property_iv(window,
+                    SCREEN_PROPERTY_SOURCE_SIZE, source_size);
+            second_rc = first_rc == 0 ? screen_set_window_property_iv(window,
+                    SCREEN_PROPERTY_SOURCE_POSITION, source_position) : -1;
+        } else {
+            first_rc = screen_set_window_property_iv(window,
+                    SCREEN_PROPERTY_SOURCE_POSITION, source_position);
+            second_rc = first_rc == 0 ? screen_set_window_property_iv(window,
+                    SCREEN_PROPERTY_SOURCE_SIZE, source_size) : -1;
+        }
+        if (first_rc == 0 && second_rc == 0) {
+            applied++;
+        } else {
+            int saved_errno = errno;
+            app_log("GATE9_SCREEN_MAGNIFIER_WINDOW_FAIL window=%p rc=%d/%d errno=%d reason=%s",
+                    (void *)window, first_rc, second_rc, saved_errno,
+                    reason ? reason : "unknown");
+            state->browser_web_windows[i] = NULL;
+        }
+    }
+
+    if (applied <= 0)
+        return false;
+    if (bbutil_screen_context() && screen_flush_context(bbutil_screen_context(), 0) != 0) {
+        app_log("GATE9_SCREEN_MAGNIFIER_FLUSH_FAIL errno=%d reason=%s",
+                errno, reason ? reason : "unknown");
+    }
+    state->browser_screen_magnify_pct = magnify_pct;
+    state->browser_screen_source_x = source_position[0];
+    state->browser_screen_source_y = source_position[1];
+    state->browser_screen_source_width = source_size[0];
+    state->browser_screen_source_height = source_size[1];
+    return true;
+}
+
+static void browser_reset_screen_magnifier(app_state_t *state, const char *reason)
+{
+    if (!state)
+        return;
+    if (!browser_apply_screen_magnifier(state, 100, 0, 0, reason)) {
+        state->browser_screen_magnify_pct = 100;
+        state->browser_screen_source_x = 0;
+        state->browser_screen_source_y = 0;
+        state->browser_screen_source_width = state->browser_view_width;
+        state->browser_screen_source_height = state->browser_view_height;
+    }
+}
+
+static void browser_register_web_window(app_state_t *state, screen_window_t window)
+{
+    int size[2] = { 0, 0 };
+    int buffer_size[2] = { 0, 0 };
+    int source_size[2] = { 0, 0 };
+    int position[2] = { 0, 0 };
+    int size_rc;
+    int buffer_rc;
+    int source_rc;
+    int position_rc;
+    bool matches;
+    int i;
+
+    if (!state || !window)
+        return;
+    size_rc = screen_get_window_property_iv(window, SCREEN_PROPERTY_SIZE, size);
+    buffer_rc = screen_get_window_property_iv(window, SCREEN_PROPERTY_BUFFER_SIZE,
+            buffer_size);
+    source_rc = screen_get_window_property_iv(window, SCREEN_PROPERTY_SOURCE_SIZE,
+            source_size);
+    position_rc = screen_get_window_property_iv(window, SCREEN_PROPERTY_POSITION,
+            position);
+    matches = (size_rc == 0 && size[0] == state->browser_view_width &&
+            size[1] == state->browser_view_height) ||
+        (buffer_rc == 0 && buffer_size[0] == state->browser_view_width &&
+         buffer_size[1] == state->browser_view_height);
+    app_log("GATE9_FOREIGN_WINDOW_GEOMETRY window=%p match=%d pos=%d,%d size=%d,%d buffer=%d,%d source=%d,%d rc=%d/%d/%d/%d",
+            (void *)window, matches ? 1 : 0,
+            position[0], position[1], size[0], size[1],
+            buffer_size[0], buffer_size[1], source_size[0], source_size[1],
+            position_rc, size_rc, buffer_rc, source_rc);
+    if (!matches)
+        return;
+    for (i = 0; i < state->browser_web_window_count; ++i) {
+        if (state->browser_web_windows[i] == window)
+            return;
+    }
+    if (state->browser_web_window_count >= BROWSER_WEB_WINDOW_MAX) {
+        memmove(&state->browser_web_windows[0], &state->browser_web_windows[1],
+                sizeof(state->browser_web_windows[0]) * (BROWSER_WEB_WINDOW_MAX - 1));
+        state->browser_web_window_count = BROWSER_WEB_WINDOW_MAX - 1;
+    }
+    state->browser_web_windows[state->browser_web_window_count++] = window;
+    if (state->browser_screen_magnify_pct <= 0) {
+        state->browser_screen_magnify_pct = 100;
+        state->browser_screen_source_width = state->browser_view_width;
+        state->browser_screen_source_height = state->browser_view_height;
+    } else if (state->browser_screen_magnify_pct > 100) {
+        browser_apply_screen_magnifier(state, state->browser_screen_magnify_pct,
+                state->browser_screen_source_x, state->browser_screen_source_y,
+                "window-create");
+    }
+}
+
 static bool browser_handle_pinch(app_state_t *state, int screen_event_type,
         int screen_x, int screen_y, int touch_id)
 {
     int slot;
 
     if (!state || !g_pinch_zoom_enabled || !g_webkit_view ||
-            !g_webkit_web_view_set_zoom_level_fn)
+            state->browser_web_window_count <= 0)
         return false;
 
     if (screen_event_type == SCREEN_EVENT_MTOUCH_TOUCH) {
@@ -8361,16 +8546,29 @@ static bool browser_handle_pinch(app_state_t *state, int screen_event_type,
         if (browser_touch_slot_count(state) == 2 && !state->browser_pinch_active) {
             double distance = browser_pinch_distance(state);
             if (distance >= 20.0) {
+                int midpoint_x;
+                int midpoint_y;
+                int anchor_x;
+                int anchor_y;
+                browser_pinch_midpoint(state, &midpoint_x, &midpoint_y);
+                if (!browser_screen_to_web_point(state, midpoint_x, midpoint_y,
+                            &anchor_x, &anchor_y))
+                    return false;
                 state->browser_pinch_active = true;
                 state->browser_pinch_block_until_release = true;
                 state->browser_pinch_start_distance = distance;
-                state->browser_pinch_start_zoom_pct = g_browser_zoom_pct;
+                state->browser_pinch_start_magnify_pct =
+                    state->browser_screen_magnify_pct > 0 ?
+                    state->browser_screen_magnify_pct : 100;
+                state->browser_pinch_anchor_buffer_x = anchor_x;
+                state->browser_pinch_anchor_buffer_y = anchor_y;
                 state->browser_pinch_last_apply_ms = 0;
                 state->browser_touch_active = false;
                 state->browser_touch_moved = true;
                 browser_touch_highlight_clear(0);
-                app_log("GATE9_PINCH_START distance=%.1f zoom_pct=%d ids=%d,%d",
+                app_log("GATE9_PINCH_START mode=screen-compositor distance=%.1f page_zoom_pct=%d magnify_pct=%d anchor=%d,%d ids=%d,%d",
                         distance, g_browser_zoom_pct,
+                        state->browser_pinch_start_magnify_pct, anchor_x, anchor_y,
                         state->browser_touch_slot_id[0], state->browser_touch_slot_id[1]);
                 return true;
             }
@@ -8389,20 +8587,40 @@ static bool browser_handle_pinch(app_state_t *state, int screen_event_type,
                 browser_touch_slot_count(state) == 2) {
             double distance = browser_pinch_distance(state);
             long long now = now_ms();
-            int zoom_pct;
+            int magnify_pct;
 
             if (distance > 0.0 && state->browser_pinch_start_distance > 0.0 &&
                     (state->browser_pinch_last_apply_ms <= 0 ||
                      now - state->browser_pinch_last_apply_ms >= BROWSER_PINCH_ZOOM_APPLY_MS)) {
-                zoom_pct = (int)((double)state->browser_pinch_start_zoom_pct *
+                int midpoint_x;
+                int midpoint_y;
+                int local_x;
+                int local_y;
+                int source_width;
+                int source_height;
+                int source_x;
+                int source_y;
+                magnify_pct = (int)((double)state->browser_pinch_start_magnify_pct *
                         distance / state->browser_pinch_start_distance + 0.5);
-                zoom_pct = clamp_int(zoom_pct, BROWSER_PINCH_ZOOM_MIN_PCT,
+                magnify_pct = clamp_int(magnify_pct, BROWSER_PINCH_ZOOM_MIN_PCT,
                         BROWSER_PINCH_ZOOM_MAX_PCT);
-                if (zoom_pct != g_browser_zoom_pct) {
-                    g_webkit_web_view_set_zoom_level_fn(g_webkit_view,
-                            (double)zoom_pct / 100.0);
-                    g_browser_zoom_pct = zoom_pct;
-                }
+                browser_pinch_midpoint(state, &midpoint_x, &midpoint_y);
+                local_x = clamp_int(midpoint_x * 100 / g_render_scale_pct,
+                        0, state->browser_view_width - 1);
+                local_y = clamp_int((midpoint_y - BROWSER_TOOLBAR_HEIGHT) * 100 /
+                        g_render_scale_pct, 0, state->browser_view_height - 1);
+                source_width = clamp_int((state->browser_view_width * 100 +
+                            magnify_pct / 2) / magnify_pct,
+                        1, state->browser_view_width);
+                source_height = clamp_int((state->browser_view_height * 100 +
+                            magnify_pct / 2) / magnify_pct,
+                        1, state->browser_view_height);
+                source_x = (int)(state->browser_pinch_anchor_buffer_x -
+                        (double)local_x * source_width / state->browser_view_width + 0.5);
+                source_y = (int)(state->browser_pinch_anchor_buffer_y -
+                        (double)local_y * source_height / state->browser_view_height + 0.5);
+                browser_apply_screen_magnifier(state, magnify_pct,
+                        source_x, source_y, "pinch");
                 state->browser_pinch_last_apply_ms = now;
                 state->browser_last_touch_ms = now;
                 state->browser_governor_interaction_grace_until_ms =
@@ -8417,8 +8635,12 @@ static bool browser_handle_pinch(app_state_t *state, int screen_event_type,
             state->browser_touch_moved = false;
             if (browser_touch_slot_count(state) == 0)
                 state->browser_pinch_block_until_release = false;
-            app_log("GATE9_PINCH_END zoom_pct=%d remaining=%d",
-                    g_browser_zoom_pct, browser_touch_slot_count(state));
+            app_log("GATE9_PINCH_END mode=screen-compositor page_zoom_pct=%d magnify_pct=%d source=%d,%d/%dx%d remaining=%d",
+                    g_browser_zoom_pct, state->browser_screen_magnify_pct,
+                    state->browser_screen_source_x, state->browser_screen_source_y,
+                    state->browser_screen_source_width,
+                    state->browser_screen_source_height,
+                    browser_touch_slot_count(state));
             return true;
         }
         return true;
@@ -8552,8 +8774,8 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
         if (!state->browser_touch_active) {
             return false;
         }
-        web_x = clamp_int(screen_x * 100 / g_render_scale_pct, 0, state->browser_view_width - 1);
-        web_y = clamp_int((screen_y - BROWSER_TOOLBAR_HEIGHT) * 100 / g_render_scale_pct, 0, state->browser_view_height - 1);
+        if (!browser_screen_to_web_point(state, screen_x, screen_y, &web_x, &web_y))
+            return false;
         delta_x = web_x - state->browser_touch_last_x;
         delta_y = web_y - state->browser_touch_last_y;
 
@@ -8578,8 +8800,8 @@ static bool browser_dispatch_content_touch(app_state_t *state, int screen_event_
         if (!state->browser_touch_active) {
             return false;
         }
-        web_x = clamp_int(screen_x * 100 / g_render_scale_pct, 0, state->browser_view_width - 1);
-        web_y = clamp_int((screen_y - BROWSER_TOOLBAR_HEIGHT) * 100 / g_render_scale_pct, 0, state->browser_view_height - 1);
+        if (!browser_screen_to_web_point(state, screen_x, screen_y, &web_x, &web_y))
+            return false;
         if (!state->browser_touch_moved &&
                 now_ms() - state->browser_touch_start_ms <= BROWSER_TOUCH_TAP_MAX_MS) {
             browser_dispatch_click(state->browser_touch_start_x,
@@ -8746,6 +8968,7 @@ static void handle_screen_event(bps_event_t *event, app_state_t *state)
         app_log("GATE9_FOREIGN_WINDOW_CREATE window=%p zorder=%d sens_before=%d set_rc=%d errno=%d sens_after=%d",
                 (void *)child_window, child_zorder, sens_before, set_rc,
                 set_rc != 0 ? errno : 0, sens_after);
+        browser_register_web_window(state, child_window);
         break;
     }
     default:
