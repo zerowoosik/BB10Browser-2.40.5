@@ -314,52 +314,6 @@ else
     echo "Soup3 construct-only connection limits already fixed."
 fi
 
-# BB10/QNX device validation of V3 found a startup deadlock before the first
-# WebProcess was created: the UI process main thread and an internal WebKit
-# thread waited on each other's mutex immediately after browser_start_gate5().
-# The only runtime delta from the working build was passing Soup3's connection
-# limits through soup_session_new_with_options(). Keep Soup2's proven knobs,
-# but use Soup3's default constructor and its tested 17/6 defaults on QNX.
-# Do not reintroduce Soup3 connection properties without a separate process-
-# creation smoke test on both Q5 and Q20.
-if ! grep -q 'BB10BROWSER_SOUP3_LIMITS_DISABLED_V4' "${network}"; then
-python3 - "${network}" <<'PY'
-import sys
-
-path = sys.argv[1]
-text = open(path, encoding="utf-8").read()
-
-old = '''    m_soupSession = adoptGRef(soup_session_new_with_options(
-        "max-conns", maxConnections,
-        "max-conns-per-host", maxConnectionsPerHost,
-        "timeout", 0,
-        nullptr));
-'''
-new = '''#if USE(SOUP2)
-    m_soupSession = adoptGRef(soup_session_new_with_options(
-        "max-conns", maxConnections,
-        "max-conns-per-host", maxConnectionsPerHost,
-        "timeout", 0,
-        nullptr));
-#else
-    // Soup3 connection-limit construction deadlocks this QNX port during
-    // WebProcess startup. Preserve the last device-tested constructor.
-    maxConnections = 17;
-    maxConnectionsPerHost = 6;
-    m_soupSession = adoptGRef(soup_session_new());
-#endif
-'''
-if old not in text:
-    raise SystemExit("Soup3 V3 connection-limit anchor not found")
-text = text.replace(old, new, 1)
-text += "\n// BB10BROWSER_SOUP3_LIMITS_DISABLED_V4\n"
-open(path, "w", encoding="utf-8").write(text)
-print("Disabled deadlocking Soup3 connection-limit construction on QNX.")
-PY
-else
-    echo "Soup3 QNX connection-limit rollback already applied."
-fi
-
 # Record the negotiated protocol only when the opt-in native network trace is
 # enabled. This turns HTTP/2 validation into runtime evidence instead of
 # inferring it merely from the libnghttp2 link closure.

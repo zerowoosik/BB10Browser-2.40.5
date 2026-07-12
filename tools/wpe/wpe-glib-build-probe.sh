@@ -5,6 +5,7 @@ toolchain_root="${BB10_GCC9_ROOT:-/work/tgxbb10-gcc9/root/qnx800}"
 deps_root="${WPE_DEPS_ROOT:-/workspace/.bb10-build/wpe-deps}"
 prefix="${WPE_DEPS_PREFIX:-${deps_root}/qnx-arm}"
 jobs="${WPE_DEPS_JOBS:-4}"
+force_rebuild="${WPE_GLIB_FORCE_REBUILD:-0}"
 libffi_version="${LIBFFI_VERSION:-3.4.6}"
 glib_version="${GLIB_VERSION:-2.74.7}"
 
@@ -125,31 +126,78 @@ PY
 
   gspawn_file="${glib_src}/glib/gspawn.c"
   if [[ -f "${gspawn_file}" ]] &&
-      ! grep -q 'BB10Browser QNX avoids spawn.h sys/part.h enum constants' "${gspawn_file}"; then
-    echo "  disabling spawn.h include for QNX in glib/gspawn.c"
+      ! grep -q 'BB10BROWSER_QNX_POSIX_SPAWN_V1' "${gspawn_file}"; then
+    echo "  enabling the standard posix_spawn declarations on QNX"
     python3 - "${gspawn_file}" <<'PY'
 from pathlib import Path
 import sys
 
 path = Path(sys.argv[1])
 text = path.read_text()
-old = """#ifdef HAVE_SPAWN_H
+upstream = """#ifdef HAVE_SPAWN_H
 #include <spawn.h>
 #endif /* HAVE_SPAWN_H */
 """
-new = """#if defined(HAVE_SPAWN_H) && !defined(__QNXNTO__)
+old_qnx_disable = """#if defined(HAVE_SPAWN_H) && !defined(__QNXNTO__)
 #include <spawn.h>
 #endif /* HAVE_SPAWN_H && !__QNXNTO__ */
 /* BB10Browser QNX avoids spawn.h sys/part.h enum constants. */
 """
-if old not in text:
+new = """#ifdef HAVE_SPAWN_H
+#if defined(__QNXNTO__) && defined(__EXT_QNX)
+#define BB10BROWSER_RESTORE_EXT_QNX 1
+#undef __EXT_QNX
+#endif
+#include <spawn.h>
+#ifdef BB10BROWSER_RESTORE_EXT_QNX
+#define __EXT_QNX 1
+#undef BB10BROWSER_RESTORE_EXT_QNX
+#endif
+#endif /* HAVE_SPAWN_H */
+/* BB10BROWSER_QNX_POSIX_SPAWN_V1: hide only the obsolete QNX partition
+ * extension while including the standard POSIX spawn declarations. */
+"""
+if old_qnx_disable in text:
+    text = text.replace(old_qnx_disable, new, 1)
+elif upstream in text:
+    text = text.replace(upstream, new, 1)
+else:
     raise SystemExit(f"expected spawn.h include block not found in {path}")
-path.write_text(text.replace(old, new))
+path.write_text(text)
+PY
+  fi
+
+  if ! grep -q 'BB10BROWSER_QNX_FORCE_POSIX_SPAWN_V1' "${glib_src}/meson.build"; then
+    echo "  overriding the broken QNX posix_spawn feature probe"
+    python3 - "${glib_src}/meson.build" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = """# Check that posix_spawn() is usable; must use header
+if cc.has_function('posix_spawn', prefix : '#include <spawn.h>')
+  glib_conf.set('HAVE_POSIX_SPAWN', 1)
+endif
+"""
+new = """# Check that posix_spawn() is usable; must use header.
+# BB10BROWSER_QNX_FORCE_POSIX_SPAWN_V1: QNX's standard API is present, but
+# its optional sys/part.h extension fails this Meson probe with GCC 9. The
+# gspawn.c's patched include block hides only that unused extension.
+if host_system == 'qnx'
+  glib_conf.set('HAVE_POSIX_SPAWN', 1)
+elif cc.has_function('posix_spawn', prefix : '#include <spawn.h>')
+  glib_conf.set('HAVE_POSIX_SPAWN', 1)
+endif
+"""
+if old not in text:
+    raise SystemExit(f"expected posix_spawn Meson probe not found in {path}")
+path.write_text(text.replace(old, new, 1))
 PY
   fi
 fi
 
-if [[ -f "${prefix}/include/glib-2.0/glib.h" && -f "${prefix}/lib/libglib-2.0.so" ]]; then
+if [[ "${force_rebuild}" != "1" && -f "${prefix}/include/glib-2.0/glib.h" && -f "${prefix}/lib/libglib-2.0.so" ]]; then
   echo "GLib already installed: ${prefix}"
 else
   cat > "${cross_file}" <<EOF
@@ -180,9 +228,13 @@ EOF
   export PKG_CONFIG_SYSROOT_DIR=
   export PKG_CONFIG_LIBDIR="${prefix}/lib/pkgconfig:${QNX_TARGET}/usr/lib/pkgconfig:${QNX_TARGET}/usr/share/pkgconfig"
 
-  echo "Building GLib ${glib_version} for QNX ARM..."
-  rm -rf "${glib_build}"
-  meson setup "${glib_build}" "${glib_src}" \
+  echo "Building GLib ${glib_version} for QNX ARM (force_rebuild=${force_rebuild})..."
+  if [[ "${force_rebuild}" == "1" && -f "${glib_build}/build.ninja" ]]; then
+    meson compile -C "${glib_build}" -j "${jobs}"
+    meson install -C "${glib_build}"
+  else
+    rm -rf "${glib_build}"
+    meson setup "${glib_build}" "${glib_src}" \
     --cross-file "${cross_file}" \
     --prefix "${prefix}" \
     --libdir lib \
@@ -204,9 +256,10 @@ EOF
     -Dlibmount=disabled \
     -Dselinux=disabled \
     -Dxattr=false \
-    -Dbsymbolic_functions=false
-  meson compile -C "${glib_build}" -j "${jobs}"
-  meson install -C "${glib_build}"
+      -Dbsymbolic_functions=false
+    meson compile -C "${glib_build}" -j "${jobs}"
+    meson install -C "${glib_build}"
+  fi
 fi
 
 export PKG_CONFIG_SYSROOT_DIR=
@@ -234,5 +287,23 @@ for lib in libffi.so libglib-2.0.so libgobject-2.0.so libgio-2.0.so; do
   file "${prefix}/lib/${lib}" || true
   "${readelf}" -d "${prefix}/lib/${lib}" | grep -E 'NEEDED|SONAME' || true
 done
+
+if [[ "${force_rebuild}" == "1" ]]; then
+  if ! grep -Eq '^#define HAVE_POSIX_SPAWN 1$' "${glib_build}/config.h"; then
+    echo "Patched GLib configuration did not enable HAVE_POSIX_SPAWN" >&2
+    exit 51
+  fi
+  if ! "${readelf}" -Ws "${prefix}/lib/libglib-2.0.so.0" 2>/dev/null |
+      grep -q 'UND.*posix_spawn'; then
+    echo "Patched GLib does not reference posix_spawn" >&2
+    exit 52
+  fi
+  runtime_root="${WPE_RUNTIME_ROOT:-/workspace/.bb10-build/wpe-runtime/qnx-arm-wpe-soup3-opt}"
+  [[ -d "${runtime_root}/lib" ]] || { echo "Missing runtime root: ${runtime_root}" >&2; exit 53; }
+  for lib in libglib-2.0.so.0 libgobject-2.0.so.0 libgio-2.0.so.0 libgmodule-2.0.so.0; do
+    cp -L "${prefix}/lib/${lib}" "${runtime_root}/lib/${lib}"
+  done
+  echo "GLIB_QNX_POSIX_SPAWN_BUILD_OK runtime=${runtime_root}"
+fi
 
 echo "WPE GLib dependency probe OK: ${prefix}"
