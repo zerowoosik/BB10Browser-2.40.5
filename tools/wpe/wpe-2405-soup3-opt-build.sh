@@ -135,6 +135,10 @@ echo "Building WPE 2.40.5 Soup3/API 2.0 with -j${jobs}"
 cd "${build_dir}"
 ninja -j "${jobs}" WTF
 ninja -j "${jobs}" WebKit
+ninja -j "${jobs}" \
+  bin/WPEWebProcess \
+  bin/WPENetworkProcess \
+  lib/libWPEInjectedBundle.so
 
 lib="$(find "${build_dir}/lib" -maxdepth 1 -type f -name 'libWPEWebKit-2.0.so.*' -print | sort -V | tail -n 1)"
 [[ -n "${lib}" && -f "${lib}" ]] || { echo "WPE API 2.0 DSO not found" >&2; exit 30; }
