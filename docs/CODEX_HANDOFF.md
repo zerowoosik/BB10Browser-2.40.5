@@ -717,9 +717,10 @@ NETTLE_BENCHMARK_EXPORT_OK
 - 실기기 설정 기준은 `network-trace=off`, `memory-resource-cache=64MB`,
   `page-cache=on`, `max-connections=8/32`, disk cache off다.
 - Soup3의 `max-conns`/`max-conns-per-host`는 construct-only property다. b108이
-  패치 스크립트만 수정하고 WPE DSO를 재링크하지 않아 런타임 경고가 남았으며,
-  b112는 기존 named-volume Ninja 그래프에서 관련 unified WebCore 객체 하나와
-  `libWPEWebKit-2.0`만 증분 재링크한다. dry-run이 이 범위를 넘으면 빌드하지 않는다.
+  패치 스크립트만 수정하고 WPE DSO를 재링크하지 않아 런타임 경고가 남았다.
+  b112 preflight는 기존 named-volume에서 `ninja -n WebKit`이 443개 작업을
+  요구하는 것을 확인하고 exit 31로 중단했으며 수정 소스를 원복했다. 따라서
+  b112 BAR는 기존 WPE runtime을 재사용하고, connection fix는 아직 미적용이다.
 
 `docs/`에는 이 canonical handoff 하나만 둔다. 완료된 gate·실패 인계·재개
 프롬프트는 코드와 git history로 충분하므로 삭제한다. 저수준 변경 근거가 다시
