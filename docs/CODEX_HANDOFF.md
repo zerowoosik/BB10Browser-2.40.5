@@ -1,4 +1,4 @@
-# BB10Browser — 최신 인계 문서 (b116, 2026-07-12)
+# BB10Browser — 최신 인계 문서 (b117, 2026-07-13)
 
 이 문서는 BB10Browser의 유일한 canonical 인계서다. b81 기반의 과거 handoff와
 완료된 JSC/WPE/WebKit 중간 gate 문서는 현재 코드·빌드 스크립트에 반영된 뒤
@@ -15,24 +15,24 @@
 | 항목 | 현재 값 |
 |---|---|
 | 저장소 | `/Users/zerowoo6/blackberry/dev/BB10Browser` |
-| 앱 실행 코드 기준 | `f59e83d` (b116 Screen compositor magnifier, buildId 116) |
+| 앱 실행 코드 기준 | `5a8e5fd` (b117 Google 기본 시작 페이지, buildId 117) |
 | WPE runtime 기준 | b113 Soup3+nghttp2 API2 DSO 보존 + b115 GLib posix_spawn |
 | 설치 확인 기기 | Q20 `BLACKBERRY-2DEB` |
 | 현재 설치 버전 | `1.0.0.116`, `progress::100`, `result::success` |
 | b114 보존 BAR | `C:\bb10dev\BB10Browser\archive-b114-rollback.bar`, SHA-256 `076dc26991c07c2bb4d5818db85dbfadaf33dcff23b0bfaa165c003f719cfe80` |
 | b115 BAR | `1.0.0.115`, 42,543,989 bytes, SHA-256 `774a2b0e4cffb7a9ef6fffc5289696f61f53a386727dbfda440deda1f2e93acf` |
 | b116 BAR | `1.0.0.116`, 42,548,307 bytes, SHA-256 `9e37e43a240263fcc946a1febd972a629fe1491179e1b6d228fdad64b732721e` |
+| b117 BAR | `1.0.0.117`, 42,548,304 bytes, SHA-256 `b0535174bc6c866da2d777279dc04fcebb90502c58eb32362df3aa99574c7d2e` |
 | 패키징 API2 WebKit DSO | 40,127,420 bytes, SHA-256 `dd0db08786b273f49517368d7f87b0e42d5f1f72430b12bfc0a3bebdb5c35a4f` |
 | 엔진 | WPE WebKit 2.40.5, real baseline+DFG JIT 포함 |
 | 물리 패널 | 720x720 |
 | WebKit 표시 영역 | 720x640 (상단 네이티브 툴바 80px 제외) |
 | 최신 관측 BootTime | `Jul 12 22:51:27 KST 2026` |
 | 최신 관측 시각 | `Jul 12 23:35 KST 2026` |
-| 최신 관측 상태 | b116 Q20 설치 완료, 앱 미실행 |
+| 최신 관측 상태 | b117 BAR 빌드·manifest/ELF 검증 완료, 미설치 |
 
-현재 b116 BAR 빌드, manifest/ELF 검증과 Q20 설치까지 완료했다. 설치 전에
-BB10Browser/WebProcess/NetworkProcess가 모두 없는 것을 확인했고, AI는 앱을
-강제종료하거나 실행하지 않았다.
+현재 기기에는 b116이 설치돼 있다. b117 BAR는 빌드와 manifest/ELF 검증까지만
+완료했으며 기기에는 설치하지 않았다. AI는 앱을 강제종료하거나 실행하지 않았다.
 
 2026-07-11 저장소 정리에서 완료된 일회성 인계/체크포인트 문서와 미참조
 카메라 캡처를 제거했고, Mac의 ignored `.bb10-build` 캐시 약 849MB도 삭제했다.
@@ -796,6 +796,20 @@ NETTLE_BENCHMARK_EXPORT_OK
 - 앱-only 빌드이며 b115 WebKit/GLib 해시는 그대로다. Q20에 설치했으며 PPS에서
   `actual_app_version::1.0.0.116`, `progress::100`, `result::success`를 확인했다.
   실기기 핀치 동작 검증은 사용자 실행 후 진행한다.
+
+### b117 — Google 기본 시작 페이지 (`5a8e5fd`)
+
+- 코드 기본 시작 URL을 `https://m.naver.com/`에서
+  `https://www.google.com/`으로 변경했다.
+- shared 또는 sandbox의 `start-url.txt`가 있으면 기존처럼 그 명시적 설정이
+  기본값보다 우선한다. Naver 로그인·호환 경로는 변경하지 않았다.
+- 앱-only 빌드이며 b115 WebKit/GLib 및 b116 backend를 그대로 재사용했다.
+- Windows에서 `package-debug`에 성공했고 manifest의
+  `Package-Version/Application-Version=1.0.0.117`, 실행 ELF의 `BB10 b117`과
+  Google URL 문자열을 확인했다.
+- BAR 크기는 42,548,304 bytes, SHA-256은
+  `b0535174bc6c866da2d777279dc04fcebb90502c58eb32362df3aa99574c7d2e`다.
+  사용자 요청 범위가 빌드까지였으므로 기기에는 설치하지 않았다.
 
 `docs/`에는 이 canonical handoff 하나만 둔다. 완료된 gate·실패 인계·재개
 프롬프트는 코드와 git history로 충분하므로 삭제한다. 저수준 변경 근거가 다시
