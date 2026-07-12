@@ -6,6 +6,11 @@ bundle_root="${WPE_BUNDLE_ROOT:-/workspace/.bb10-build/wpe-runtime/qnx-arm-wpe-s
 backend="${WPE_BACKEND_LIB:-/workspace/.bb10-build/wpe-backend-bb10-soup3-opt/libWPEBackend-bb10.so}"
 readelf="${toolchain_root}/bin/arm-blackberry-qnx8eabi-readelf"
 
+export QNX_HOST="${toolchain_root}/x86_64-linux"
+export QNX_TARGET="${toolchain_root}/arm-blackberry-qnx8eabi"
+export LD_LIBRARY_PATH="${QNX_HOST}/arm-blackberry-qnx8eabi/lib64:${LD_LIBRARY_PATH:-}"
+export PATH="${toolchain_root}/bin:${PATH}"
+
 webkit="${bundle_root}/lib/libWPEWebKit-2.0.so.1"
 soup="${bundle_root}/lib/libsoup-3.0.so.0"
 nghttp2="${bundle_root}/lib/libnghttp2.so.38"
