@@ -42,7 +42,7 @@
 #include "hangul.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b104"
+#define APP_VERSION "b105"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -237,8 +237,15 @@ typedef void *(*GFileNewForPathFn)(const char *path);
 typedef void (*WebKitSettingsSetUserAgentFn)(void *settings, const char *user_agent);
 typedef void (*WebKitSettingsSetBoolFn)(void *settings, int enabled);
 typedef void (*WebKitWebContextSetCacheModelFn)(void *context, int cache_model);
+typedef void (*WebKitWebContextSetPreferredLanguagesFn)(void *context,
+        const char *const *languages);
 typedef void (*WebKitWebContextClearCacheFn)(void *context);
 typedef void (*WebKitWebContextPrefetchDNSFn)(void *context, const char *hostname);
+typedef void *(*WebKitNetworkSessionGetDefaultFn)(void);
+typedef void *(*WebKitNetworkSessionGetCookieManagerFn)(void *session);
+typedef void (*WebKitNetworkSessionPrefetchDNSFn)(void *session, const char *hostname);
+typedef void (*WebKitCookieManagerSetPersistentStorageFn)(void *manager,
+        const char *filename, int storage_type);
 typedef void (*WebKitWebViewTerminateWebProcessFn)(void *view);
 typedef GType (*WebKitInputMethodContextGetTypeFn)(void);
 typedef void (*WebKitWebViewSetInputMethodContextFn)(void *view, void *context);
@@ -252,6 +259,11 @@ typedef void *(*GObjectNewFn)(unsigned long object_type, const char *first_prope
 typedef void (*WebKitWebViewRunJavascriptFn)(void *view, const char *script, void *cancellable,
         GAsyncReadyCallbackCompatFn callback, void *user_data);
 typedef void *(*WebKitWebViewRunJavascriptFinishFn)(void *view, void *result, void **error);
+typedef void (*WebKitWebViewEvaluateJavascriptFn)(void *view, const char *script,
+        long length, const char *world_name, const char *source_uri,
+        void *cancellable, GAsyncReadyCallbackCompatFn callback, void *user_data);
+typedef void *(*WebKitWebViewEvaluateJavascriptFinishFn)(void *view,
+        void *result, void **error);
 typedef void *(*WebKitJavascriptResultGetJSValueFn)(void *javascript_result);
 typedef void (*WebKitJavascriptResultUnrefFn)(void *javascript_result);
 typedef char *(*JSCValueToStringFn)(void *value);
@@ -539,6 +551,15 @@ static void *g_webkit_view;
 static GMainContextIterationFn g_main_context_iteration_fn;
 static WebKitWebContextClearCacheFn g_webkit_web_context_clear_cache_fn;
 static WebKitWebContextPrefetchDNSFn g_webkit_web_context_prefetch_dns_fn;
+static WebKitWebContextSetPreferredLanguagesFn
+    g_webkit_web_context_set_preferred_languages_fn;
+static WebKitNetworkSessionGetDefaultFn g_webkit_network_session_get_default_fn;
+static WebKitNetworkSessionGetCookieManagerFn
+    g_webkit_network_session_get_cookie_manager_fn;
+static WebKitNetworkSessionPrefetchDNSFn g_webkit_network_session_prefetch_dns_fn;
+static WebKitCookieManagerSetPersistentStorageFn
+    g_webkit_cookie_manager_set_persistent_storage_fn;
+static void *g_webkit_network_session;
 static WPEViewBackendAddActivityStateFn g_wpe_view_backend_add_activity_state_fn;
 static WPEViewBackendAddActivityStateFn g_wpe_view_backend_remove_activity_state_fn;
 static WPEViewBackendDispatchSetSizeFn g_wpe_view_backend_dispatch_set_size_fn;
@@ -600,6 +621,9 @@ static WebKitWebViewSetInputMethodContextFn g_webkit_web_view_set_input_method_c
 static WebKitInputMethodUnderlineNewFn g_webkit_input_method_underline_new_fn;
 static WebKitWebViewRunJavascriptFn g_webkit_web_view_run_javascript_fn;
 static WebKitWebViewRunJavascriptFinishFn g_webkit_web_view_run_javascript_finish_fn;
+static WebKitWebViewEvaluateJavascriptFn g_webkit_web_view_evaluate_javascript_fn;
+static WebKitWebViewEvaluateJavascriptFinishFn
+    g_webkit_web_view_evaluate_javascript_finish_fn;
 static WebKitJavascriptResultGetJSValueFn g_webkit_javascript_result_get_js_value_fn;
 static WebKitJavascriptResultUnrefFn g_webkit_javascript_result_unref_fn;
 static JSCValueToStringFn g_jsc_value_to_string_fn;
@@ -617,6 +641,7 @@ static GFreeFn g_g_free_fn;
 static long long g_console_last_log_ms;
 static unsigned int g_console_suppressed;
 static bool g_browser_dom_probe_pending;
+static bool g_browser_use_webkit_default_ua;
 static char g_browser_dom_probe_reason[64];
 static WPERendererHostCreateClientFn g_wpe_renderer_host_create_client_fn;
 static WPERendererBackendEGLCreateFn g_wpe_renderer_backend_egl_create_fn;
@@ -1579,18 +1604,71 @@ static void browser_prefetch_configured_dns(void)
                 mode, source ? source : "?");
         return;
     }
-    if (!g_webkit_context || !g_webkit_web_context_prefetch_dns_fn) {
-        app_log("GATE5_DNS_PREFETCH_UNAVAILABLE context=%p symbol=%p",
-                g_webkit_context,
-                (void *)g_webkit_web_context_prefetch_dns_fn);
+    if (!g_webkit_web_context_prefetch_dns_fn &&
+            (!g_webkit_network_session || !g_webkit_network_session_prefetch_dns_fn)) {
+        app_log("GATE5_DNS_PREFETCH_UNAVAILABLE context=%p context_symbol=%p session=%p session_symbol=%p",
+                g_webkit_context, (void *)g_webkit_web_context_prefetch_dns_fn,
+                g_webkit_network_session,
+                (void *)g_webkit_network_session_prefetch_dns_fn);
         return;
     }
 
-    for (i = 0; i < sizeof(naver_hosts) / sizeof(naver_hosts[0]); ++i)
-        g_webkit_web_context_prefetch_dns_fn(g_webkit_context, naver_hosts[i]);
-    app_log("GATE5_DNS_PREFETCH enabled=1 profile=naver hosts=%u source=%s",
+    for (i = 0; i < sizeof(naver_hosts) / sizeof(naver_hosts[0]); ++i) {
+        if (g_webkit_network_session && g_webkit_network_session_prefetch_dns_fn)
+            g_webkit_network_session_prefetch_dns_fn(
+                    g_webkit_network_session, naver_hosts[i]);
+        else
+            g_webkit_web_context_prefetch_dns_fn(g_webkit_context, naver_hosts[i]);
+    }
+    app_log("GATE5_DNS_PREFETCH enabled=1 api=%s profile=naver hosts=%u source=%s",
+            g_webkit_network_session && g_webkit_network_session_prefetch_dns_fn ?
+            "network-session" : "web-context",
             (unsigned)(sizeof(naver_hosts) / sizeof(naver_hosts[0])),
             source ? source : "default");
+}
+
+static void browser_configure_language_and_cookies(void)
+{
+    const char *ko_languages[] = { "ko-KR", "ko", "en-US", "en", NULL };
+    const char *en_languages[] = { "en-US", "en", NULL };
+    const char *const *languages = strcasecmp(g_browser_language, "en-US") == 0 ?
+        en_languages : ko_languages;
+    const char *home = getenv("HOME");
+    char cookie_path[768];
+    void *cookie_manager = NULL;
+
+    if (g_webkit_context && g_webkit_web_context_set_preferred_languages_fn) {
+        g_webkit_web_context_set_preferred_languages_fn(g_webkit_context, languages);
+        app_log("GATE5_PREFERRED_LANGUAGES api=web-context primary=%s accept=%s",
+                g_browser_language,
+                strcasecmp(g_browser_language, "en-US") == 0 ?
+                "en-US,en" : "ko-KR,ko,en-US,en");
+    } else {
+        app_log("GATE5_PREFERRED_LANGUAGES unavailable context=%p symbol=%p",
+                g_webkit_context,
+                (void *)g_webkit_web_context_set_preferred_languages_fn);
+    }
+
+    if (g_webkit_network_session_get_default_fn)
+        g_webkit_network_session = g_webkit_network_session_get_default_fn();
+    if (g_webkit_network_session && g_webkit_network_session_get_cookie_manager_fn)
+        cookie_manager = g_webkit_network_session_get_cookie_manager_fn(
+                g_webkit_network_session);
+
+    if (cookie_manager && g_webkit_cookie_manager_set_persistent_storage_fn &&
+            home && home[0]) {
+        snprintf(cookie_path, sizeof(cookie_path), "%s/data/cookies.sqlite", home);
+        /* WebKitCookiePersistentStorage: TEXT=0, SQLITE=1. */
+        g_webkit_cookie_manager_set_persistent_storage_fn(
+                cookie_manager, cookie_path, 1);
+        app_log("GATE5_COOKIE_STORAGE api=network-session type=sqlite path=%s session=%p manager=%p",
+                cookie_path, g_webkit_network_session, cookie_manager);
+    } else {
+        app_log("GATE5_COOKIE_STORAGE unavailable session=%p manager=%p setter=%p home=%s",
+                g_webkit_network_session, cookie_manager,
+                (void *)g_webkit_cookie_manager_set_persistent_storage_fn,
+                home ? home : "(null)");
+    }
 }
 
 static const char *browser_cache_model_name(int model)
@@ -2636,6 +2714,7 @@ static void browser_load_config(app_state_t *state)
     state->browser_mode = BROWSER_MODE_COMPAT_JS;
     state->browser_mode_configured = false;
     state->browser_ua_configured = false;
+    g_browser_use_webkit_default_ua = false;
     snprintf(state->browser_ua, sizeof(state->browser_ua), "%s", BROWSER_MOBILE_UA);
 
     if (read_config_text(MODE_FILE, SANDBOX_MODE_FILE, buffer, sizeof(buffer), &source_path)) {
@@ -2651,7 +2730,11 @@ static void browser_load_config(app_state_t *state)
     }
 
     if (read_config_text(UA_FILE, SANDBOX_UA_FILE, buffer, sizeof(buffer), &source_path)) {
-        if (strcasecmp(buffer, "bb10") == 0 || strcasecmp(buffer, "legacy-bb10") == 0) {
+        if (strcasecmp(buffer, "webkit") == 0 ||
+                strcasecmp(buffer, "engine-default") == 0) {
+            g_browser_use_webkit_default_ua = true;
+            state->browser_ua[0] = '\0';
+        } else if (strcasecmp(buffer, "bb10") == 0 || strcasecmp(buffer, "legacy-bb10") == 0) {
             snprintf(state->browser_ua, sizeof(state->browser_ua), "%s", BROWSER_LEGACY_BB10_UA);
         } else if (strcasecmp(buffer, "android") == 0 || strcasecmp(buffer, "default") == 0) {
             snprintf(state->browser_ua, sizeof(state->browser_ua), "%s", BROWSER_MOBILE_UA);
@@ -2662,7 +2745,7 @@ static void browser_load_config(app_state_t *state)
         app_log("GATE5_UA_CONFIG source=%s raw=%s effective=%s",
                 source_path ? source_path : "(unknown)",
                 buffer,
-                state->browser_ua);
+                g_browser_use_webkit_default_ua ? "webkit-default" : state->browser_ua);
     } else {
         app_log("GATE5_UA_CONFIG source=default effective=%s missing=%s,%s errno=%d",
                 state->browser_ua, UA_FILE, SANDBOX_UA_FILE, errno);
@@ -2784,7 +2867,10 @@ static void browser_apply_mobile_user_agent(void)
         return;
     }
 
-    if (g_webkit_settings_set_user_agent_fn) {
+    if (g_browser_use_webkit_default_ua) {
+        app_log("GATE5_UA_OK mode=%s user_agent=webkit-default override=0",
+                browser_mode_name(g_state.browser_mode));
+    } else if (g_webkit_settings_set_user_agent_fn) {
         g_webkit_settings_set_user_agent_fn(settings, user_agent);
         app_log("GATE5_UA_OK mode=%s user_agent=%s",
                 browser_mode_name(g_state.browser_mode), user_agent);
@@ -2846,7 +2932,7 @@ static void browser_apply_mobile_user_agent(void)
             browser_mode_name(g_state.browser_mode),
             javascript_enabled,
             trim_heavy_features ? "trimmed" : "full",
-            user_agent);
+            g_browser_use_webkit_default_ua ? "webkit-default" : user_agent);
 }
 
 static bool ascii_contains_case_insensitive(const char *text, const char *needle)
@@ -3281,6 +3367,38 @@ static bool resolve_jsc_symbol(void *handle, const char *name, void **out, char 
     return true;
 }
 
+/* WPE API 2.0 removed the deprecated run_javascript/JavaScriptResult wrapper
+ * but kept the same asynchronous GLib shape under evaluate_javascript, which
+ * returns a JSCValue directly. Adapt that API to the existing app callbacks so
+ * FCP, language, input and lightweight diagnostics work on both API lines. */
+static void browser_evaluate_javascript_adapter(void *view, const char *script,
+        void *cancellable, GAsyncReadyCallbackCompatFn callback, void *user_data)
+{
+    if (!g_webkit_web_view_evaluate_javascript_fn)
+        return;
+    g_webkit_web_view_evaluate_javascript_fn(view, script, -1,
+            NULL, NULL, cancellable, callback, user_data);
+}
+
+static void *browser_evaluate_javascript_finish_adapter(void *view,
+        void *result, void **error)
+{
+    if (!g_webkit_web_view_evaluate_javascript_finish_fn)
+        return NULL;
+    return g_webkit_web_view_evaluate_javascript_finish_fn(view, result, error);
+}
+
+static void *browser_evaluate_javascript_value_adapter(void *result)
+{
+    return result;
+}
+
+static void browser_evaluate_javascript_unref_adapter(void *result)
+{
+    if (result)
+        g_object_unref(result);
+}
+
 static bool load_jsc_api(void *handle, jsc_api_t *api, char *error, size_t error_size)
 {
     void *symbol = NULL;
@@ -3625,6 +3743,61 @@ static void browser_probe_language(void)
     }
     g_webkit_web_view_run_javascript_fn(g_webkit_view, language_js, NULL,
             browser_language_probe_finished_cb, NULL);
+}
+
+static void browser_login_probe_finished_cb(void *source_object, void *result,
+        void *user_data)
+{
+    g_error_compat_t *error = NULL;
+    void *javascript_result = NULL;
+    void *value = NULL;
+    char *text = NULL;
+
+    (void)user_data;
+    if (!g_webkit_web_view_run_javascript_finish_fn ||
+            !g_webkit_javascript_result_get_js_value_fn ||
+            !g_jsc_value_to_string_fn)
+        return;
+    javascript_result = g_webkit_web_view_run_javascript_finish_fn(
+            source_object, result, (void **)&error);
+    if (!javascript_result) {
+        app_log("GATE5_LOGIN_DIAG_FAIL message=%s",
+                (error && error->message) ? error->message : "(null)");
+        return;
+    }
+    value = g_webkit_javascript_result_get_js_value_fn(javascript_result);
+    if (value)
+        text = g_jsc_value_to_string_fn(value);
+    if (text && strncmp(text, "SKIP:", 5) != 0)
+        app_log("GATE5_LOGIN_DIAG %s", text);
+    if (text && g_g_free_fn)
+        g_g_free_fn(text);
+    if (g_webkit_javascript_result_unref_fn)
+        g_webkit_javascript_result_unref_fn(javascript_result);
+}
+
+/* Authentication diagnostics deliberately never read or log credentials.
+ * They report only the current host, whether a password field is present,
+ * its character count, cookie capability and a short visible error message
+ * with email/token-like strings removed. */
+static void browser_probe_login_state(void)
+{
+    static const char *login_js =
+        "(function(){try{var h=String(location.hostname||'');"
+        "if(!/(^|\\.)nid\\.naver\\.com$/i.test(h))return 'SKIP:'+h;"
+        "var p=document.querySelector(\"input[type='password']\"),n=p?String(p.value||'').length:-1;"
+        "var q=document.querySelectorAll(\"[role='alert'],.error_message,.login_error,#error_message,#err_common\");"
+        "var e='';for(var i=0;i<q.length;i++){var s=String(q[i].innerText||q[i].textContent||'').trim();"
+        "if(s&&q[i].offsetParent!==null){e=s;break;}}"
+        "e=e.slice(0,180).replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+/ig,'[redacted]')"
+        ".replace(/[A-Za-z0-9_-]{12,}/g,'[redacted]');"
+        "return JSON.stringify({host:h,passwordField:!!p,passwordLength:n,cookieEnabled:!!navigator.cookieEnabled,error:e});"
+        "}catch(x){return 'ERR:'+String(x&&x.message||x);}})()";
+
+    if (!g_webkit_view || !g_webkit_web_view_run_javascript_fn)
+        return;
+    g_webkit_web_view_run_javascript_fn(g_webkit_view, login_js, NULL,
+            browser_login_probe_finished_cb, NULL);
 }
 
 /* b76: log the page's own network waterfall. gapMs = time with NO request
@@ -4608,6 +4781,7 @@ static void webkit_load_changed_cb(void *web_view, int load_event, void *user_da
                     g_state.browser_mem_guard_mb);
             browser_apply_fast_page_policy("load-finished");
             browser_probe_language();
+            browser_probe_login_state();
             browser_probe_waterfall("load-finished");
             browser_probe_dom("load-finished");
             if (g_loading_cover_visible) {
@@ -5979,12 +6153,27 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_context_set_cache_model_fn,
             WebKitWebContextSetCacheModelFn,
             "webkit_web_context_set_cache_model");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_context_set_preferred_languages_fn,
+            WebKitWebContextSetPreferredLanguagesFn,
+            "webkit_web_context_set_preferred_languages");
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_context_clear_cache_fn,
             WebKitWebContextClearCacheFn,
             "webkit_web_context_clear_cache");
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_context_prefetch_dns_fn,
             WebKitWebContextPrefetchDNSFn,
             "webkit_web_context_prefetch_dns");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_network_session_get_default_fn,
+            WebKitNetworkSessionGetDefaultFn,
+            "webkit_network_session_get_default");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_network_session_get_cookie_manager_fn,
+            WebKitNetworkSessionGetCookieManagerFn,
+            "webkit_network_session_get_cookie_manager");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_network_session_prefetch_dns_fn,
+            WebKitNetworkSessionPrefetchDNSFn,
+            "webkit_network_session_prefetch_dns");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_cookie_manager_set_persistent_storage_fn,
+            WebKitCookieManagerSetPersistentStorageFn,
+            "webkit_cookie_manager_set_persistent_storage");
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_terminate_web_process_fn,
             WebKitWebViewTerminateWebProcessFn,
             "webkit_web_view_terminate_web_process");
@@ -6009,6 +6198,12 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_javascript_result_unref_fn,
             WebKitJavascriptResultUnrefFn,
             "webkit_javascript_result_unref");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_evaluate_javascript_fn,
+            WebKitWebViewEvaluateJavascriptFn,
+            "webkit_web_view_evaluate_javascript");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_evaluate_javascript_finish_fn,
+            WebKitWebViewEvaluateJavascriptFinishFn,
+            "webkit_web_view_evaluate_javascript_finish");
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_jsc_value_to_string_fn,
             JSCValueToStringFn,
             "jsc_value_to_string");
@@ -6026,6 +6221,29 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
             "webkit_console_message_get_level");
 
 #undef LOAD_OPTIONAL_WEBKIT_SYMBOL
+
+    if ((!g_webkit_web_view_run_javascript_fn ||
+                !g_webkit_web_view_run_javascript_finish_fn ||
+                !g_webkit_javascript_result_get_js_value_fn) &&
+            g_webkit_web_view_evaluate_javascript_fn &&
+            g_webkit_web_view_evaluate_javascript_finish_fn) {
+        g_webkit_web_view_run_javascript_fn = browser_evaluate_javascript_adapter;
+        g_webkit_web_view_run_javascript_finish_fn =
+            browser_evaluate_javascript_finish_adapter;
+        g_webkit_javascript_result_get_js_value_fn =
+            browser_evaluate_javascript_value_adapter;
+        g_webkit_javascript_result_unref_fn =
+            browser_evaluate_javascript_unref_adapter;
+        app_log("GATE5_API2_JAVASCRIPT_ADAPTER enabled=1 evaluate=%p finish=%p",
+                (void *)g_webkit_web_view_evaluate_javascript_fn,
+                (void *)g_webkit_web_view_evaluate_javascript_finish_fn);
+    } else {
+        app_log("GATE5_API2_JAVASCRIPT_ADAPTER enabled=0 legacy=%d evaluate=%p finish=%p",
+                g_webkit_web_view_run_javascript_fn &&
+                g_webkit_web_view_run_javascript_finish_fn ? 1 : 0,
+                (void *)g_webkit_web_view_evaluate_javascript_fn,
+                (void *)g_webkit_web_view_evaluate_javascript_finish_fn);
+    }
 
     if (resolve_jsc_symbol(RTLD_DEFAULT, "g_file_new_for_path",
                 (void **)&g_file_new_for_path_fn, error, sizeof(error))) {
@@ -6171,6 +6389,7 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
         return false;
     }
     app_log("wpe html context=%p", g_webkit_context);
+    browser_configure_language_and_cookies();
     g_browser_cache_model = browser_configured_cache_model();
     if (g_webkit_web_context_set_cache_model_fn) {
         g_webkit_web_context_set_cache_model_fn(g_webkit_context, g_browser_cache_model);
@@ -6728,15 +6947,12 @@ static void draw_line(const char *text, int x, int y, float r, float g, float b)
     }
 }
 
-static void draw_indicator_text(const char *text, int x, int y,
+static void draw_indicator_text(font_t *font, const char *text, int x, int y,
         float r, float g, float b)
 {
-    if (g_indicator_font) {
-        bbutil_render_text(g_indicator_font, text, (float)x, (float)y,
-                r, g, b, 1.0f);
-    } else {
-        draw_line(text, x, y, r, g, b);
-    }
+    if (font)
+        bbutil_render_text_centered(font, text, (float)x, (float)y,
+                24.0f, 24.0f, r, g, b, 1.0f);
 }
 
 static void draw_solid_rect(int x, int y, int width, int height,
@@ -6770,10 +6986,12 @@ static void draw_hangul_input_indicator(const app_state_t *state)
     draw_solid_rect(x, y, 24, 24, 0.31f, 0.75f, 0.86f, 1.0f);
 
     if (!hangul_enabled()) {
-        draw_indicator_text("A", x + 6, y + 3, ink, ink, ink);
+        /* The BB10 malgun.ttf is a Hangul-only linked-font component and has
+         * no U+0041. Render Latin status text with the normal Arial atlas. */
+        draw_indicator_text(g_font, "A", x, y, ink, ink, ink);
         return;
     }
-    draw_indicator_text("\x7f", x + 3, y + 3, ink, ink, ink);
+    draw_indicator_text(g_indicator_font, "\x7f", x, y, ink, ink, ink);
 }
 
 static void draw_keyboard_modifier_indicators(const app_state_t *state)
@@ -6800,7 +7018,7 @@ static void draw_keyboard_modifier_indicators(const app_state_t *state)
     }
     if (g_keyboard_alt_active) {
         draw_solid_rect(x, y, 24, 24, 0.12f, 0.84f, 0.31f, 1.0f);
-        draw_indicator_text("a", x + 7, y + 3, ink, ink, ink);
+        draw_indicator_text(g_font, "a", x, y, ink, ink, ink);
     }
 }
 

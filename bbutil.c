@@ -364,6 +364,14 @@ static font_t* bbutil_load_font_internal(const char* path, int point_size, int d
         return NULL;
     }
 
+    if (extra_codepoint && FT_Get_Char_Index(face, extra_codepoint) == 0) {
+        fprintf(stderr, "Font %s is missing requested glyph U+%04lx\n",
+                path, extra_codepoint);
+        FT_Done_Face(face);
+        FT_Done_FreeType(library);
+        return NULL;
+    }
+
     font = (font_t*) malloc(sizeof(font_t));
 
     if (!font) {
@@ -515,7 +523,7 @@ void bbutil_render_text(font_t* font, const char* msg, float x, float y, float r
     indices = (GLushort*) malloc(sizeof(GLushort) * 6 * msg_len);
 
     for(i = 0; i < msg_len; ++i) {
-        c = msg[i];
+        c = (unsigned char)msg[i];
 
         vertices[8 * i + 0] = x + pen_x + font->offset_x[c];
         vertices[8 * i + 1] = y + font->offset_y[c];
@@ -736,6 +744,40 @@ void bbutil_destroy_font(font_t* font) {
     free(font);
 }
 
+void bbutil_render_text_centered(font_t* font, const char* msg,
+        float x, float y, float width, float height,
+        float r, float g, float b, float a) {
+    float pen_x = 0.0f;
+    float min_x = 0.0f;
+    float min_y = 0.0f;
+    float max_x = 0.0f;
+    float max_y = 0.0f;
+    int first = 1;
+    int i;
+
+    if (!font || !msg || !msg[0]) {
+        return;
+    }
+    for (i = 0; msg[i]; ++i) {
+        int c = (unsigned char)msg[i];
+        float left = pen_x + font->offset_x[c];
+        float bottom = font->offset_y[c];
+        float right = left + font->width[c];
+        float top = bottom + font->height[c];
+
+        if (first || left < min_x) min_x = left;
+        if (first || bottom < min_y) min_y = bottom;
+        if (first || right > max_x) max_x = right;
+        if (first || top > max_y) max_y = top;
+        first = 0;
+        pen_x += font->advance[c];
+    }
+    bbutil_render_text(font, msg,
+            x + (width - (max_x - min_x)) * 0.5f - min_x,
+            y + (height - (max_y - min_y)) * 0.5f - min_y,
+            r, g, b, a);
+}
+
 void bbutil_measure_text(font_t* font, const char* msg, float* width, float* height) {
     int i, c;
 
@@ -750,7 +792,7 @@ void bbutil_measure_text(font_t* font, const char* msg, float* width, float* hei
         *width = 0.0f;
 
         for(i = 0; i < msg_len; ++i) {
-            c = msg[i];
+            c = (unsigned char)msg[i];
             *width += font->advance[c];
         }
     }
@@ -760,7 +802,7 @@ void bbutil_measure_text(font_t* font, const char* msg, float* width, float* hei
         *height = 0.0f;
 
         for(i = 0; i < msg_len; ++i) {
-            c = msg[i];
+            c = (unsigned char)msg[i];
 
             if (*height < font->height[c]) {
                 *height = font->height[c];

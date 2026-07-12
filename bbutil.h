@@ -79,6 +79,11 @@ font_t* bbutil_load_font_with_extra_glyph(const char* font_file, int point_size,
  */
 void bbutil_destroy_font(font_t* font);
 
+/** Renders byte-oriented atlas text centered in the supplied rectangle. */
+void bbutil_render_text_centered(font_t* font, const char* msg,
+        float x, float y, float width, float height,
+        float r, float g, float b, float a);
+
 /**
  * Renders the specified message using current font starting from the specified
  * bottom left coordinates.
