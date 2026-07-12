@@ -18,7 +18,7 @@
 | 앱 실행 코드 기준 | `5a8e5fd` (b117 Google 기본 시작 페이지, buildId 117) |
 | WPE runtime 기준 | b113 Soup3+nghttp2 API2 DSO 보존 + b115 GLib posix_spawn |
 | 설치 확인 기기 | Q20 `BLACKBERRY-2DEB` |
-| 현재 설치 버전 | `1.0.0.116`, `progress::100`, `result::success` |
+| 현재 설치 버전 | `1.0.0.117`, `progress::100`, `result::success` |
 | b114 보존 BAR | `C:\bb10dev\BB10Browser\archive-b114-rollback.bar`, SHA-256 `076dc26991c07c2bb4d5818db85dbfadaf33dcff23b0bfaa165c003f719cfe80` |
 | b115 BAR | `1.0.0.115`, 42,543,989 bytes, SHA-256 `774a2b0e4cffb7a9ef6fffc5289696f61f53a386727dbfda440deda1f2e93acf` |
 | b116 BAR | `1.0.0.116`, 42,548,307 bytes, SHA-256 `9e37e43a240263fcc946a1febd972a629fe1491179e1b6d228fdad64b732721e` |
@@ -28,11 +28,12 @@
 | 물리 패널 | 720x720 |
 | WebKit 표시 영역 | 720x640 (상단 네이티브 툴바 80px 제외) |
 | 최신 관측 BootTime | `Jul 12 22:51:27 KST 2026` |
-| 최신 관측 시각 | `Jul 12 23:35 KST 2026` |
-| 최신 관측 상태 | b117 BAR 빌드·manifest/ELF 검증 완료, 미설치 |
+| 최신 관측 시각 | `Jul 13 00:17 KST 2026` |
+| 최신 관측 상태 | b117 Q20 설치 완료, 앱 미실행 |
 
-현재 기기에는 b116이 설치돼 있다. b117 BAR는 빌드와 manifest/ELF 검증까지만
-완료했으며 기기에는 설치하지 않았다. AI는 앱을 강제종료하거나 실행하지 않았다.
+현재 기기에는 b117이 설치돼 있다. PPS에서 `actual_app_version::1.0.0.117`,
+`progress::100`, `result::success`를 확인했다. AI는 앱을 강제종료하거나 실행하지
+않았다.
 
 2026-07-11 저장소 정리에서 완료된 일회성 인계/체크포인트 문서와 미참조
 카메라 캡처를 제거했고, Mac의 ignored `.bb10-build` 캐시 약 849MB도 삭제했다.
@@ -809,7 +810,9 @@ NETTLE_BENCHMARK_EXPORT_OK
   Google URL 문자열을 확인했다.
 - BAR 크기는 42,548,304 bytes, SHA-256은
   `b0535174bc6c866da2d777279dc04fcebb90502c58eb32362df3aa99574c7d2e`다.
-  사용자 요청 범위가 빌드까지였으므로 기기에는 설치하지 않았다.
+- Q20 `BLACKBERRY-2DEB`에 설치했으며 PPS에서
+  `actual_app_version::1.0.0.117`, `progress::100`, `result::success`를 확인했다.
+  설치 후 BootTime은 `Jul 12 22:51:27 KST 2026`으로 유지됐고 앱은 실행하지 않았다.
 
 `docs/`에는 이 canonical handoff 하나만 둔다. 완료된 gate·실패 인계·재개
 프롬프트는 코드와 git history로 충분하므로 삭제한다. 저수준 변경 근거가 다시
