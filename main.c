@@ -8393,21 +8393,29 @@ int main(int argc, char *argv[])
     reset_wpe_child_logs();
     install_crash_signal_handlers();
     app_log("main start argc=%d", argc);
+    flush_runtime_logs_if_due(true);
     if (initialize_native_shell(&g_state) != EXIT_SUCCESS) {
         shutdown_native_shell();
         close_app_logs();
         return EXIT_FAILURE;
     }
+    app_log("GATE0_STARTUP_CHECKPOINT stage=native-shell-ready");
+    flush_runtime_logs_if_due(true);
 
     query_surface_size(&g_state);
     g_native_surface_check_pending = false;
     set_browser_status(&g_state, "Loading browser runtime...");
     present_native_overlay(&g_state, true);
     app_log("GATE0_NATIVE_LOADING_FRAME before_prefault=1");
+    flush_runtime_logs_if_due(true);
 
     browser_prefault_runtime();
+    app_log("GATE0_STARTUP_CHECKPOINT stage=prefault-ready");
+    flush_runtime_logs_if_due(true);
     configure_wpe_child_environment();
     run_nettle_benchmark_if_requested();
+    app_log("GATE0_STARTUP_CHECKPOINT stage=child-env-ready");
+    flush_runtime_logs_if_due(true);
     set_browser_status(&g_state, "Starting WebKit...");
     present_native_overlay(&g_state, true);
     app_log("first frame rendered before jsc smoke");
@@ -8427,9 +8435,16 @@ int main(int argc, char *argv[])
     }
     present_native_overlay(&g_state, true);
     app_log("post-jsc frame rendered");
+    flush_runtime_logs_if_due(true);
 
+    app_log("GATE0_STARTUP_CHECKPOINT stage=wpe-loader-enter");
+    flush_runtime_logs_if_due(true);
     run_wpe_loader_smoke(&g_state);
+    app_log("GATE0_STARTUP_CHECKPOINT stage=wpe-loader-return");
+    flush_runtime_logs_if_due(true);
     browser_start_gate5(&g_state);
+    app_log("GATE0_STARTUP_CHECKPOINT stage=gate5-return");
+    flush_runtime_logs_if_due(true);
     }
     present_native_overlay(&g_state, true);
     app_log("post-wpe frame rendered");
