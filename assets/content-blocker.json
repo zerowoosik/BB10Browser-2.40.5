@@ -1,37 +1,40 @@
 [
-  {
-    "trigger": {
-      "url-filter": "^https?://([^/]+\\.)?(doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|googletagmanager\\.com|googletagservices\\.com|google-analytics\\.com|scorecardresearch\\.com|quantserve\\.com|criteo\\.com|criteo\\.net|taboola\\.com|outbrain\\.com|adnxs\\.com|adsrvr\\.org|rubiconproject\\.com|pubmatic\\.com|openx\\.net|casalemedia\\.com|amazon-adsystem\\.com|demdex\\.net|omtrdc\\.net|branch\\.io|app-measurement\\.com)([/:?]|$)",
-      "resource-type": ["script", "image", "style-sheet", "font", "media", "raw"]
-    },
-    "action": { "type": "block" }
-  },
-  {
-    "trigger": {
-      "url-filter": "^https?://([^/]+\\.)?(adcr\\.naver\\.com|ad\\.naver\\.com|veta\\.naver\\.com|nclick\\.naver\\.com|ad\\.daum\\.net|dable\\.io|mobon\\.net|adpick\\.co\\.kr|tenping\\.kr|igaworks\\.com|wisetracker\\.co\\.kr|logger\\.co\\.kr|acecounter\\.com|widerplanet\\.com|adop\\.cc)([/:?]|$)",
-      "resource-type": ["script", "image", "style-sheet", "font", "media", "raw"]
-    },
-    "action": { "type": "block" }
-  },
-  {
-    "trigger": {
-      "url-filter": "[/._-](ads?|advert|analytics|tracking|telemetry|pixel|beacon|gfp|veta)([/._?&=-]|$)",
-      "load-type": ["third-party"],
-      "resource-type": ["script", "image", "raw"]
-    },
-    "action": { "type": "block" }
-  },
-  {
-    "trigger": { "url-filter": ".*" },
-    "action": {
-      "type": "css-display-none",
-      "selector": ".adsbygoogle,[data-ad-client],[id^='google_ads_'],[class~='ad-banner'],[class~='advertisement'],[aria-label='Advertisement']"
-    }
-  },
-  {
-    "trigger": {
-      "url-filter": "^https?://([^/]+\\.)?(accounts\\.google\\.com|gstatic\\.com|recaptcha\\.net|nid\\.naver\\.com|kauth\\.kakao\\.com|auth0\\.com|okta\\.com|paypal\\.com|stripe\\.com)([/:?]|$)"
-    },
-    "action": { "type": "ignore-previous-rules" }
-  }
+  { "trigger": { "url-filter": "doubleclick\\.net", "resource-type": ["script", "image", "style-sheet", "font", "media", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "googlesyndication\\.com", "resource-type": ["script", "image", "style-sheet", "font", "media", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "googleadservices\\.com", "resource-type": ["script", "image", "style-sheet", "font", "media", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "googletagmanager\\.com", "resource-type": ["script", "image", "style-sheet", "font", "media", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "googletagservices\\.com", "resource-type": ["script", "image", "style-sheet", "font", "media", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "google-analytics\\.com", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "scorecardresearch\\.com", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "quantserve\\.com", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "criteo\\.com", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "criteo\\.net", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "taboola\\.com", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "outbrain\\.com", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "adnxs\\.com", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "adsrvr\\.org", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "rubiconproject\\.com", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "pubmatic\\.com", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "openx\\.net", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "casalemedia\\.com", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "amazon-adsystem\\.com", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "demdex\\.net", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "omtrdc\\.net", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "app-measurement\\.com", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "adcr\\.naver\\.com", "resource-type": ["script", "image", "style-sheet", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "ad\\.naver\\.com", "resource-type": ["script", "image", "style-sheet", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "veta\\.naver\\.com", "resource-type": ["script", "image", "style-sheet", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "nclick\\.naver\\.com", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "ad\\.daum\\.net", "resource-type": ["script", "image", "style-sheet", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "dable\\.io", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "mobon\\.net", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "adpick\\.co\\.kr", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "tenping\\.kr", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "igaworks\\.com", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "wisetracker\\.co\\.kr", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "logger\\.co\\.kr", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "acecounter\\.com", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "widerplanet\\.com", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "adop\\.cc", "resource-type": ["script", "image", "raw"] }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": ".*" }, "action": { "type": "css-display-none", "selector": ".adsbygoogle,[data-ad-client],[id^='google_ads_'],[class~='ad-banner'],[class~='advertisement'],[aria-label='Advertisement']" } }
 ]
