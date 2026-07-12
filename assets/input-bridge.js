@@ -70,7 +70,7 @@
     function dispatch(target, type, inputType, data) {
         var event;
         if (!target)
-            return;
+            return null;
         try {
             if (type.indexOf('composition') === 0 && window.CompositionEvent)
                 event = new CompositionEvent(type, { bubbles: true, data: data || '' });
@@ -89,6 +89,7 @@
             event.initEvent(type, true, type === 'beforeinput');
         }
         target.dispatchEvent(event);
+        return event;
     }
 
     function nativeValueSetter(target, value) {
@@ -289,6 +290,131 @@
         return true;
     }
 
+    function selectionRangeInside(target) {
+        var selection = window.getSelection && window.getSelection();
+        var range;
+        if (!selection || !selection.rangeCount)
+            return null;
+        range = selection.getRangeAt(0);
+        if (!target.contains(range.startContainer) ||
+                !target.contains(range.endContainer))
+            return null;
+        return range;
+    }
+
+    function deletePreviousTextCodePoint(target, range) {
+        var prefix;
+        var prefixLength;
+        var walker;
+        var node;
+        var consumed = 0;
+        var offset;
+        var start;
+        var code;
+        var deletion;
+        var selection = window.getSelection && window.getSelection();
+
+        if (!range || !selection)
+            return false;
+        try {
+            prefix = document.createRange();
+            prefix.selectNodeContents(target);
+            prefix.setEnd(range.startContainer, range.startOffset);
+            prefixLength = prefix.toString().length;
+        } catch (error) {
+            return false;
+        }
+        if (!prefixLength)
+            return true;
+
+        walker = document.createTreeWalker(target,
+            window.NodeFilter ? NodeFilter.SHOW_TEXT : 4, null, false);
+        while ((node = walker.nextNode())) {
+            if (consumed + node.data.length < prefixLength) {
+                consumed += node.data.length;
+                continue;
+            }
+            offset = prefixLength - consumed;
+            if (offset <= 0) {
+                consumed += node.data.length;
+                continue;
+            }
+            start = offset - 1;
+            code = node.data.charCodeAt(start);
+            if (start > 0 && code >= 0xdc00 && code <= 0xdfff &&
+                    node.data.charCodeAt(start - 1) >= 0xd800 &&
+                    node.data.charCodeAt(start - 1) <= 0xdbff)
+                start--;
+            deletion = document.createRange();
+            deletion.setStart(node, start);
+            deletion.setEnd(node, offset);
+            deletion.deleteContents();
+            deletion.collapse(true);
+            selection.removeAllRanges();
+            selection.addRange(deletion);
+            return true;
+        }
+        return false;
+    }
+
+    function deleteRichBackward(target) {
+        var range = selectionRangeInside(target);
+        var selection = window.getSelection && window.getSelection();
+        var before;
+        var extended;
+        var deleted = false;
+
+        if (!range || !selection)
+            return false;
+        before = target.innerHTML;
+
+        /* Keep WebKit's native editing command first because it preserves a
+         * site's editor model when supported. Naver Cafe's body editor can
+         * return without changing the DOM, so verify the result instead of
+         * trusting execCommand's boolean. */
+        try {
+            if (document.execCommand)
+                document.execCommand('delete', false, null);
+        } catch (error) {
+        }
+        if (target.innerHTML !== before)
+            return true;
+
+        range = selectionRangeInside(target);
+        if (!range)
+            return false;
+        dispatch(target, 'beforeinput', 'deleteContentBackward', null);
+
+        if (!range.collapsed) {
+            range.deleteContents();
+            range.collapse(true);
+            selection.removeAllRanges();
+            selection.addRange(range);
+            deleted = true;
+        } else if (selection.modify) {
+            try {
+                selection.modify('extend', 'backward', 'character');
+                extended = selectionRangeInside(target);
+                if (extended && !extended.collapsed) {
+                    extended.deleteContents();
+                    extended.collapse(true);
+                    selection.removeAllRanges();
+                    selection.addRange(extended);
+                    deleted = true;
+                }
+            } catch (error) {
+            }
+        }
+
+        if (!deleted) {
+            range = selectionRangeInside(target);
+            deleted = deletePreviousTextCodePoint(target, range);
+        }
+        if (deleted)
+            dispatch(target, 'input', 'deleteContentBackward', null);
+        return deleted;
+    }
+
     function deleteBackward(target) {
         var tag = tagName(target);
         var value;
@@ -313,12 +439,7 @@
             replaceInputRange(target, start, end, '', 'deleteContentBackward');
             return true;
         }
-        try {
-            if (document.execCommand && document.execCommand('delete', false, null))
-                return true;
-        } catch (error) {
-        }
-        return false;
+        return deleteRichBackward(target);
     }
 
     function handle(command, target) {
