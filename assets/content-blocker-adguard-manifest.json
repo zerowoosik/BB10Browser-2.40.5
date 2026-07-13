@@ -1,0 +1,61 @@
+{
+  "profile": "bb10-adguard-network-mid-20260713",
+  "generated_at": "2026-07-13T12:35:00+09:00",
+  "converter": {
+    "name": "AdguardTeam/SafariConverterLib",
+    "version": "4.3.0",
+    "url": "https://github.com/AdguardTeam/SafariConverterLib",
+    "safari_version": 13,
+    "advanced_blocking": false,
+    "license": "GPL-3.0"
+  },
+  "sources": [
+    {
+      "name": "AdGuard Base filter + EasyList",
+      "url": "https://filters.adtidy.org/extension/ublock/filters/2.txt",
+      "version": "2.4.76.96",
+      "selection": "basic network block and exception rules explicitly carrying $3p/third-party"
+    },
+    {
+      "name": "AdGuard Mobile Ads filter",
+      "url": "https://filters.adtidy.org/extension/ublock/filters/11.txt",
+      "version": "2.0.70.81",
+      "selection": "basic network block and exception rules explicitly carrying $3p/third-party"
+    },
+    {
+      "name": "AdGuard Tracking Protection filter",
+      "url": "https://filters.adtidy.org/extension/ublock/filters/3.txt",
+      "version": "2.1.7.11",
+      "selection": "basic network block and exception rules explicitly carrying $3p/third-party"
+    },
+    {
+      "name": "List-KR Classic filter list",
+      "url": "https://filters.adtidy.org/extension/chromium/filters/227.txt",
+      "version": "2.0.24.71",
+      "selection": "all SafariConverter-compatible basic network block and exception rules; cosmetic and advanced output removed",
+      "license_url": "https://github.com/List-KR/List-KR/blob/master/LICENSE"
+    }
+  ],
+  "licenses": {
+    "adguard_filters": "GPL-3.0",
+    "list_kr": "GPL-3.0"
+  },
+  "raw": {
+    "core_file": "core-base-mobile-tracking-3p.txt",
+    "core_sha256": "5578229e7455c98538dcb67ecbd50e656dce708efe241fda1821ba8fa1331eb4",
+    "list_kr_file": "list-kr-227.txt",
+    "list_kr_sha256": "58a5afd1e3b26268dafea4f35058bdc0dbdbc4ec3a36c60f86509a35d91dbe6d"
+  },
+  "output": {
+    "file": "content-blocker-adguard-bb10.json",
+    "rules": 6768,
+    "block": 6707,
+    "ignore_previous_rules": 61,
+    "bytes": 1063623,
+    "sha256": "83dea6715bc526b1e1e067592da8dfc06c99aad9bd182e5cd91aac1650cd95df",
+    "css_rules": 0,
+    "advanced_rules": 0,
+    "json_valid": true
+  },
+  "note": "Core and List-KR were converted independently, then all block entries were ordered before all ignore-previous-rules entries. This avoids cross-filter domain-exception expansion that inflated one-pass output to more than 6 MB. The legacy hand-written 38-rule filter is not included and should remain fallback-only."
+}

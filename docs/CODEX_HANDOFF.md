@@ -438,7 +438,7 @@ ENABLE_C_LOOP=OFF
 
 | 파일 | 값 | 의미/상태 |
 |---|---:|---|
-| `start-url.txt` | `https://www.google.com/` | b117 실제 기기 시작 페이지 |
+| `start-url.txt` | `https://m.naver.com/` | 현재 기본/기기 시작 페이지 |
 | `render-downscale.txt` | `100` | 네이티브 1:1 렌더 |
 | `device-scale-factor.txt` | `1` | CSS/device scale 1 |
 | `nicosia-painting-threads.txt` | `1` | painting worker 1 |
@@ -479,6 +479,10 @@ ENABLE_C_LOOP=OFF
 | `pinch-zoom.txt` | `on` | 두 손가락 WebKit page zoom 활성 |
 | `touch-highlight.txt` | `on` | all-frame 클릭 피드백 활성 |
 | `language.txt` | `ko-KR` | 선호 언어·navigator language 한국어 |
+
+현재 b118 작업 트리의 코드 기본 시작 URL도 `https://m.naver.com/`이다. shared
+또는 sandbox의 `start-url.txt`가 있으면 계속 코드 기본값보다 우선한다. 아래 b117
+Google 기본 시작 페이지 항목은 당시 빌드·설치 이력으로 보존한다.
 
 b89~b93에서 추가된 노브의 코드 기본값은 다음과 같다.
 

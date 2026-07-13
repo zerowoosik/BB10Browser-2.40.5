@@ -44,7 +44,7 @@
 #include "hangul.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b117"
+#define APP_VERSION "b118"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -79,9 +79,22 @@
 #define INPUT_BRIDGE_SCRIPT_FILE "assets/input-bridge.js"
 #define INPUT_BRIDGE_SCRIPT_MAX_BYTES 32768
 #define CONTENT_FILTER_RULES_FILE "assets/content-blocker.json"
-#define CONTENT_FILTER_IDENTIFIER "bb10browser-general-v2"
+#define CONTENT_FILTER_FALLBACK_RULES_FILE "assets/content-blocker-fallback.json"
+#define CONTENT_FILTER_IDENTIFIER "bb10browser-general-20260713-83dea671"
+#define CONTENT_FILTER_FALLBACK_IDENTIFIER "bb10browser-general-v2"
 #define WEBFONT_FILTER_RULES_FILE "assets/webfont-blocker.json"
 #define WEBFONT_FILTER_IDENTIFIER "bb10browser-webfont-v2"
+#define FILTER_SOURCE_FILE LOG_DIR "/filter-source.txt"
+#define FILTER_UPDATE_FILE LOG_DIR "/filter-update.txt"
+#define FILTER_UPDATE_URL_FILE LOG_DIR "/filter-update-url.txt"
+#define FILTER_UPDATE_MANIFEST_MAX_BYTES (16u * 1024u)
+#define FILTER_UPDATE_RULES_MAX_BYTES (8u * 1024u * 1024u)
+#define FILTER_UPDATE_INTERVAL_SECONDS (7u * 24u * 60u * 60u)
+#define FILTER_UPDATE_BUNDLED_REVISION 2026071301ULL
+#define FILTER_UPDATE_MANIFEST_TMP "/dev/shmem/bb10browser-filter-manifest.ini"
+#define FILTER_UPDATE_RULES_TMP "/dev/shmem/bb10browser-filter-rules.json"
+#define FILTER_UPDATE_MANIFEST_DESTINATION "file:///dev/shmem/bb10browser-filter-manifest.ini"
+#define FILTER_UPDATE_RULES_DESTINATION "file:///dev/shmem/bb10browser-filter-rules.json"
 /* BB10 exposes the real font repository below /base. The old /usr path made
  * the dedicated Hangul atlas fail and then rendered the DEL fallback glyph. */
 #define BB10_INDICATOR_FONT "/base/usr/fonts/font_repository/monotype/malgun.ttf"
@@ -95,7 +108,7 @@ static char g_child_log_dir[128] = "/dev/shmem";
 static char g_wpe_pacing_file[WPE_PACING_PATH_LEN];
 #define CWD_LOG_DIR "logs"
 #define CWD_DEBUG_LOG_FILE CWD_LOG_DIR "/debug.log"
-#define BROWSER_DEFAULT_URL "https://www.google.com/"
+#define BROWSER_DEFAULT_URL "https://m.naver.com/"
 #define BROWSER_REMOTE_TEST_URL "https://m.naver.com/"
 #define BROWSER_NAVER_FALLBACK_URL "https://www.naver.com/"
 #define BROWSER_MOBILE_UA "Mozilla/5.0 (Linux; Android 10; K; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
@@ -208,6 +221,15 @@ typedef void *(*WebKitWebViewNewWithContextFn)(void *backend, void *context);
 typedef unsigned long (*WebKitWebViewGetTypeFn)(void);
 typedef void (*WebKitWebViewLoadHTMLFn)(void *view, const char *content, const char *base_uri);
 typedef void (*WebKitWebViewLoadURIFn)(void *view, const char *uri);
+typedef void *(*WebKitWebViewDownloadURIFn)(void *view, const char *uri);
+typedef void (*WebKitDownloadSetDestinationFn)(void *download, const char *destination);
+typedef void (*WebKitDownloadSetAllowOverwriteFn)(void *download, int allowed);
+typedef void (*WebKitDownloadCancelFn)(void *download);
+typedef void *(*WebKitDownloadGetResponseFn)(void *download);
+typedef uint64_t (*WebKitDownloadGetReceivedDataLengthFn)(void *download);
+typedef const char *(*WebKitURIResponseGetURIFn)(void *response);
+typedef uint64_t (*WebKitURIResponseGetContentLengthFn)(void *response);
+typedef unsigned int (*WebKitURIResponseGetStatusCodeFn)(void *response);
 typedef const char *(*WebKitWebViewGetTitleFn)(void *view);
 typedef const char *(*WebKitWebViewGetURIFn)(void *view);
 typedef double (*WebKitWebViewGetEstimatedLoadProgressFn)(void *view);
@@ -597,6 +619,16 @@ static WPEViewBackendDispatchTouchEventFn g_wpe_view_backend_dispatch_touch_even
 static WPEViewBackendDispatchKeyboardEventFn g_wpe_view_backend_dispatch_keyboard_event_fn;
 static WebKitWebViewLoadHTMLFn g_webkit_web_view_load_html_fn;
 static WebKitWebViewLoadURIFn g_webkit_web_view_load_uri_fn;
+static WebKitWebViewDownloadURIFn g_webkit_web_view_download_uri_fn;
+static WebKitDownloadSetDestinationFn g_webkit_download_set_destination_fn;
+static WebKitDownloadSetAllowOverwriteFn g_webkit_download_set_allow_overwrite_fn;
+static WebKitDownloadCancelFn g_webkit_download_cancel_fn;
+static WebKitDownloadGetResponseFn g_webkit_download_get_response_fn;
+static WebKitDownloadGetReceivedDataLengthFn
+    g_webkit_download_get_received_data_length_fn;
+static WebKitURIResponseGetURIFn g_webkit_uri_response_get_uri_fn;
+static WebKitURIResponseGetContentLengthFn g_webkit_uri_response_get_content_length_fn;
+static WebKitURIResponseGetStatusCodeFn g_webkit_uri_response_get_status_code_fn;
 static WebKitWebViewGetTitleFn g_webkit_web_view_get_title_fn;
 static WebKitWebViewGetURIFn g_webkit_web_view_get_uri_fn;
 static WebKitWebViewGetEstimatedLoadProgressFn
@@ -4294,16 +4326,25 @@ static void browser_log_loading_heartbeat(app_state_t *state)
             device_free_memory_mb());
 }
 
-/* b102: compiled filters are loaded and, on the first run, compiled entirely
- * asynchronously. The old b100 implementation used a relative store path
- * (often the read-only native directory) and synchronously pumped the main
- * loop for up to 10.5 seconds before the first navigation. Keep stores under
- * HOME and never hold up first paint. */
+/* b118: the large bundled general filter is the primary policy. A compile
+ * store hit is given a bounded 300ms head start so the first navigation is
+ * normally filtered. On a first-run store miss we compile the primary for the
+ * next launch only and immediately fall back to the old small policy. This
+ * avoids both an unbounded startup stall and a mid-page policy hot-swap. */
+typedef enum {
+    CONTENT_FILTER_ROLE_NORMAL = 0,
+    CONTENT_FILTER_ROLE_PRIMARY,
+    CONTENT_FILTER_ROLE_FALLBACK,
+    CONTENT_FILTER_ROLE_UPDATE_COMPILE
+} content_filter_role_t;
+
 typedef struct {
     bool active;
-    const char *profile;
-    const char *identifier;
-    const char *rules_file;
+    bool install_on_complete;
+    content_filter_role_t role;
+    char profile[48];
+    char identifier[128];
+    char rules_file[768];
     void *manager;
     void *store;
     void *file;
@@ -4312,7 +4353,239 @@ typedef struct {
     char rules_path[768];
 } content_filter_install_t;
 
-static content_filter_install_t g_content_filter_installs[2];
+typedef struct {
+    unsigned int schema;
+    unsigned long long revision;
+    unsigned long long size;
+    char version[64];
+    char url[1024];
+    char sha256[65];
+    char identifier[128];
+} filter_manifest_t;
+
+static content_filter_install_t g_content_filter_installs[4];
+static void *g_content_filter_manager;
+static bool g_general_filter_activation_resolved;
+static bool g_general_filter_activation_window_open;
+static void filter_update_compile_finished(bool success);
+
+static void filter_update_data_paths(char *directory, size_t directory_size,
+        char *active_manifest, size_t active_manifest_size,
+        char *active_rules, size_t active_rules_size,
+        char *candidate_rules, size_t candidate_rules_size,
+        char *last_check, size_t last_check_size)
+{
+    const char *home = getenv("HOME");
+    char local_directory[768];
+
+    snprintf(local_directory, sizeof(local_directory), "%s/data/content-filter-updates",
+            (home && home[0]) ? home : ".");
+    if (directory && directory_size)
+        snprintf(directory, directory_size, "%s", local_directory);
+    if (active_manifest && active_manifest_size)
+        snprintf(active_manifest, active_manifest_size, "%s/active.ini", local_directory);
+    if (active_rules && active_rules_size)
+        snprintf(active_rules, active_rules_size, "%s/active.json", local_directory);
+    if (candidate_rules && candidate_rules_size)
+        snprintf(candidate_rules, candidate_rules_size, "%s/candidate.json", local_directory);
+    if (last_check && last_check_size)
+        snprintf(last_check, last_check_size, "%s/last-check.txt", local_directory);
+}
+
+static bool filter_identifier_is_valid(const char *identifier)
+{
+    const unsigned char *p = (const unsigned char *)identifier;
+    size_t length;
+
+    if (!identifier)
+        return false;
+    length = strlen(identifier);
+    if (length < 1 || length >= 128)
+        return false;
+    for (; *p; ++p) {
+        if (!isalnum(*p) && *p != '-' && *p != '_' && *p != '.')
+            return false;
+    }
+    return true;
+}
+
+static bool filter_sha256_is_valid(const char *sha256)
+{
+    size_t i;
+
+    if (!sha256 || strlen(sha256) != 64)
+        return false;
+    for (i = 0; i < 64; ++i) {
+        if (!isxdigit((unsigned char)sha256[i]))
+            return false;
+    }
+    return true;
+}
+
+static bool filter_https_host(const char *url, char *host, size_t host_size)
+{
+    const char *start;
+    const char *end;
+    const char *at;
+    size_t length;
+
+    if (!url || strncasecmp(url, "https://", 8) != 0 || !host || host_size < 2)
+        return false;
+    start = url + 8;
+    end = start;
+    while (*end && *end != '/' && *end != '?' && *end != '#')
+        ++end;
+    if (end == start)
+        return false;
+    at = memchr(start, '@', (size_t)(end - start));
+    if (at)
+        return false;
+    if (*start == '[')
+        return false; /* updater manifests deliberately avoid IPv6 ambiguity */
+    {
+        const char *colon = memchr(start, ':', (size_t)(end - start));
+        if (colon)
+            end = colon;
+    }
+    length = (size_t)(end - start);
+    if (length < 1 || length >= host_size)
+        return false;
+    memcpy(host, start, length);
+    host[length] = '\0';
+    for (length = 0; host[length]; ++length)
+        host[length] = (char)tolower((unsigned char)host[length]);
+    return true;
+}
+
+static bool filter_manifest_load(const char *path, filter_manifest_t *manifest,
+        bool require_remote_url, char *reason, size_t reason_size)
+{
+    GKeyFile *key_file;
+    GError *error = NULL;
+    gchar *version = NULL;
+    gchar *url = NULL;
+    gchar *sha256 = NULL;
+    gchar *identifier = NULL;
+    guint64 revision;
+    guint64 size;
+    gint schema;
+    bool valid = false;
+
+    if (!path || !manifest)
+        return false;
+    memset(manifest, 0, sizeof(*manifest));
+    key_file = g_key_file_new();
+    if (!key_file)
+        return false;
+    if (!g_key_file_load_from_file(key_file, path, G_KEY_FILE_NONE, &error)) {
+        snprintf(reason, reason_size, "ini-load:%s",
+                (error && error->message) ? error->message : "unknown");
+        goto out;
+    }
+    schema = g_key_file_get_integer(key_file, "filter", "schema", &error);
+    if (error)
+        goto parse_error;
+    revision = g_key_file_get_uint64(key_file, "filter", "revision", &error);
+    if (error)
+        goto parse_error;
+    version = g_key_file_get_string(key_file, "filter", "version", &error);
+    if (error)
+        goto parse_error;
+    url = g_key_file_get_string(key_file, "filter", "url", &error);
+    if (error)
+        goto parse_error;
+    sha256 = g_key_file_get_string(key_file, "filter", "sha256", &error);
+    if (error)
+        goto parse_error;
+    size = g_key_file_get_uint64(key_file, "filter", "size", &error);
+    if (error)
+        goto parse_error;
+    identifier = g_key_file_get_string(key_file, "filter", "identifier", &error);
+    if (error)
+        goto parse_error;
+    if (schema != 1 || revision < 1 || size < 1 ||
+            size > FILTER_UPDATE_RULES_MAX_BYTES ||
+            !version || !version[0] || strlen(version) >= sizeof(manifest->version) ||
+            !filter_sha256_is_valid(sha256) ||
+            !filter_identifier_is_valid(identifier) ||
+            (require_remote_url && (!url || !url[0]))) {
+        snprintf(reason, reason_size, "invalid-fields");
+        goto out;
+    }
+    if (require_remote_url) {
+        char host[256];
+        if (!filter_https_host(url, host, sizeof(host))) {
+            snprintf(reason, reason_size, "rules-url-not-https");
+            goto out;
+        }
+    }
+    manifest->schema = (unsigned int)schema;
+    manifest->revision = (unsigned long long)revision;
+    manifest->size = (unsigned long long)size;
+    snprintf(manifest->version, sizeof(manifest->version), "%s", version);
+    snprintf(manifest->url, sizeof(manifest->url), "%s", url ? url : "");
+    snprintf(manifest->sha256, sizeof(manifest->sha256), "%s", sha256);
+    snprintf(manifest->identifier, sizeof(manifest->identifier), "%s", identifier);
+    valid = true;
+    goto out;
+
+parse_error:
+    snprintf(reason, reason_size, "ini-field:%s",
+            (error && error->message) ? error->message : "unknown");
+out:
+    if (error)
+        g_error_free(error);
+    g_free(version);
+    g_free(url);
+    g_free(sha256);
+    g_free(identifier);
+    g_key_file_unref(key_file);
+    return valid;
+}
+
+static void content_filter_choose_primary(char *identifier, size_t identifier_size,
+        char *rules_file, size_t rules_file_size, char *source, size_t source_size)
+{
+    char source_mode[24];
+    const char *source_path = NULL;
+    char active_manifest_path[768];
+    char active_rules_path[768];
+    filter_manifest_t manifest;
+    struct stat st;
+    char reason[160] = "not-found";
+    bool force_bundled = false;
+
+    if (read_config_text(FILTER_SOURCE_FILE, "data/filter-source.txt",
+                source_mode, sizeof(source_mode), &source_path)) {
+        force_bundled = strcasecmp(source_mode, "bundled") == 0;
+    }
+    filter_update_data_paths(NULL, 0, active_manifest_path, sizeof(active_manifest_path),
+            active_rules_path, sizeof(active_rules_path), NULL, 0, NULL, 0);
+    if (!force_bundled &&
+            filter_manifest_load(active_manifest_path, &manifest, true,
+                reason, sizeof(reason)) &&
+            stat(active_rules_path, &st) == 0 &&
+            (unsigned long long)st.st_size == manifest.size) {
+        snprintf(identifier, identifier_size, "%s", manifest.identifier);
+        snprintf(rules_file, rules_file_size, "%s", active_rules_path);
+        snprintf(source, source_size, "updated-r%llu", manifest.revision);
+        return;
+    }
+    snprintf(identifier, identifier_size, "%s", CONTENT_FILTER_IDENTIFIER);
+    snprintf(rules_file, rules_file_size, "%s", CONTENT_FILTER_RULES_FILE);
+    snprintf(source, source_size, "%s", force_bundled ? "bundled-forced" : "bundled");
+    if (!force_bundled && access(active_manifest_path, F_OK) == 0)
+        app_log("GATE6_FILTER_ACTIVE_REJECT reason=%s manifest=%s", reason,
+                active_manifest_path);
+    app_log("GATE6_FILTER_SOURCE mode=%s config_source=%s active=%s",
+            force_bundled ? "bundled" : "auto",
+            source_path ? source_path : "default-auto", source);
+}
+
+static void browser_start_content_filter(void *manager,
+        content_filter_install_t *install, const char *profile,
+        const char *identifier, const char *rules_file,
+        content_filter_role_t role, bool install_on_complete);
 
 static void content_filter_install_cleanup(content_filter_install_t *install)
 {
@@ -4333,19 +4606,36 @@ static void content_filter_install_cleanup(content_filter_install_t *install)
 static void content_filter_install_complete(content_filter_install_t *install,
         void *filter, const char *source)
 {
+    bool success;
+
     if (!install) {
         return;
     }
-    if (filter && install->manager) {
+    success = filter != NULL;
+    if (filter && install->manager && install->install_on_complete &&
+            ((install->role != CONTENT_FILTER_ROLE_PRIMARY &&
+              install->role != CONTENT_FILTER_ROLE_FALLBACK) ||
+             g_general_filter_activation_window_open)) {
         g_webkit_user_content_manager_add_filter_fn(install->manager, filter);
-        g_webkit_user_content_filter_unref_fn(filter);
         app_log("GATE6_CONTENT_FILTER enabled=1 profile=%s source=%s id=%s total_ms=%lld",
+                install->profile, source ? source : "unknown",
+                install->identifier, now_ms() - install->started_ms);
+    } else if (filter) {
+        app_log("GATE6_CONTENT_FILTER_COMPILE_ONLY profile=%s source=%s id=%s total_ms=%lld",
                 install->profile, source ? source : "unknown",
                 install->identifier, now_ms() - install->started_ms);
     } else {
         app_log("GATE6_CONTENT_FILTER enabled=0 profile=%s reason=no-filter total_ms=%lld",
                 install->profile, now_ms() - install->started_ms);
     }
+    if (filter)
+        g_webkit_user_content_filter_unref_fn(filter);
+    if ((install->role == CONTENT_FILTER_ROLE_PRIMARY && success &&
+            install->install_on_complete) ||
+            install->role == CONTENT_FILTER_ROLE_FALLBACK)
+        g_general_filter_activation_resolved = true;
+    if (install->role == CONTENT_FILTER_ROLE_UPDATE_COMPILE)
+        filter_update_compile_finished(success);
     content_filter_install_cleanup(install);
 }
 
@@ -4421,12 +4711,23 @@ static void content_filter_load_finished(void *source_object, void *result,
     if (error) {
         g_error_free(error);
     }
+    if (install->role == CONTENT_FILTER_ROLE_PRIMARY) {
+        install->install_on_complete = false;
+        content_filter_start_save(install);
+        browser_start_content_filter(install->manager,
+                &g_content_filter_installs[2], "general-fallback",
+                CONTENT_FILTER_FALLBACK_IDENTIFIER,
+                CONTENT_FILTER_FALLBACK_RULES_FILE,
+                CONTENT_FILTER_ROLE_FALLBACK, true);
+        return;
+    }
     content_filter_start_save(install);
 }
 
 static void browser_start_content_filter(void *manager,
         content_filter_install_t *install, const char *profile,
-        const char *identifier, const char *rules_file)
+        const char *identifier, const char *rules_file,
+        content_filter_role_t role, bool install_on_complete)
 {
     const char *home = getenv("HOME");
     const char *package_name = package_name_from_home(home);
@@ -4440,9 +4741,11 @@ static void browser_start_content_filter(void *manager,
     }
     memset(install, 0, sizeof(*install));
     install->active = true;
-    install->profile = profile;
-    install->identifier = identifier;
-    install->rules_file = rules_file;
+    install->install_on_complete = install_on_complete;
+    install->role = role;
+    snprintf(install->profile, sizeof(install->profile), "%s", profile);
+    snprintf(install->identifier, sizeof(install->identifier), "%s", identifier);
+    snprintf(install->rules_file, sizeof(install->rules_file), "%s", rules_file);
     install->manager = manager;
     install->started_ms = now_ms();
 
@@ -4454,7 +4757,9 @@ static void browser_start_content_filter(void *manager,
     mkdir_if_needed(stores_path);
     mkdir_if_needed(install->store_path);
 
-    if (package_name && package_name[0]) {
+    if (rules_file[0] == '/') {
+        snprintf(install->rules_path, sizeof(install->rules_path), "%s", rules_file);
+    } else if (package_name && package_name[0]) {
         snprintf(install->rules_path, sizeof(install->rules_path),
                 "/apps/%s/native/%s", package_name, rules_file);
     } else {
@@ -4467,6 +4772,17 @@ static void browser_start_content_filter(void *manager,
         app_log("GATE6_CONTENT_FILTER enabled=0 profile=%s reason=store-create-failed path=%s",
                 profile, install->store_path);
         content_filter_install_cleanup(install);
+        return;
+    }
+    /* Update candidates must always compile the downloaded JSON. A remote
+     * manifest may reuse an identifier that is already present in the store;
+     * loading that entry would validate the old compiled filter instead of
+     * the new candidate. The filter stays compile-only and is activated on
+     * the next launch after promotion. */
+    if (role == CONTENT_FILTER_ROLE_UPDATE_COMPILE) {
+        app_log("GATE6_CONTENT_FILTER_ASYNC profile=%s stage=compile-direct store=%s",
+                profile, install->store_path);
+        content_filter_start_save(install);
         return;
     }
     g_webkit_user_content_filter_store_load_fn(install->store,
@@ -4486,6 +4802,10 @@ static void browser_install_content_filters(void *manager)
      * remain independently reversible through shared-storage knobs. */
     bool content_enabled = true;
     bool webfont_enabled = true;
+    char primary_identifier[128];
+    char primary_rules[768];
+    char primary_source[64];
+    long long wait_started;
 
     if (read_config_text(LOG_DIR "/content-filter.txt",
                 "data/content-filter.txt", content_buf, sizeof(content_buf),
@@ -4512,19 +4832,558 @@ static void browser_install_content_filters(void *manager)
 
     app_log("GATE6_CONTENT_FILTER_CONFIG content=%d content_source=%s webfont=%d webfont_source=%s mode=async",
             content_enabled ? 1 : 0,
-            content_source ? content_source : "default-off",
+            content_source ? content_source : "default-on",
             webfont_enabled ? 1 : 0,
-            webfont_source ? webfont_source : "default-off");
+            webfont_source ? webfont_source : "default-on");
+    g_content_filter_manager = manager;
+    g_general_filter_activation_resolved = !content_enabled;
+    g_general_filter_activation_window_open = content_enabled;
     if (content_enabled) {
+        content_filter_choose_primary(primary_identifier, sizeof(primary_identifier),
+                primary_rules, sizeof(primary_rules), primary_source,
+                sizeof(primary_source));
+        app_log("GATE6_CONTENT_FILTER_PRIMARY source=%s id=%s rules=%s wait_budget_ms=300",
+                primary_source, primary_identifier, primary_rules);
         browser_start_content_filter(manager, &g_content_filter_installs[0],
-                "general-third-party", CONTENT_FILTER_IDENTIFIER,
-                CONTENT_FILTER_RULES_FILE);
+                "general-third-party", primary_identifier, primary_rules,
+                CONTENT_FILTER_ROLE_PRIMARY, true);
     }
     if (webfont_enabled) {
         browser_start_content_filter(manager, &g_content_filter_installs[1],
                 "webfont", WEBFONT_FILTER_IDENTIFIER,
-                WEBFONT_FILTER_RULES_FILE);
+                WEBFONT_FILTER_RULES_FILE, CONTENT_FILTER_ROLE_NORMAL, true);
     }
+    wait_started = now_ms();
+    while (content_enabled && !g_general_filter_activation_resolved &&
+            now_ms() - wait_started < 300) {
+        pump_glib_main_context("content-filter-bounded-wait", 2);
+        usleep(5000);
+    }
+    g_general_filter_activation_window_open = false;
+    app_log("GATE6_CONTENT_FILTER_BOUNDED_WAIT resolved=%d elapsed_ms=%lld budget_ms=300",
+            g_general_filter_activation_resolved ? 1 : 0,
+            now_ms() - wait_started);
+}
+
+typedef enum {
+    FILTER_DOWNLOAD_NONE = 0,
+    FILTER_DOWNLOAD_MANIFEST,
+    FILTER_DOWNLOAD_RULES
+} filter_download_stage_t;
+
+typedef struct {
+    bool checked_this_session;
+    bool active;
+    bool cancelling;
+    bool download_failed;
+    filter_download_stage_t stage;
+    void *download;
+    char manifest_url[1024];
+    char manifest_host[256];
+    filter_manifest_t manifest;
+    char candidate_path[768];
+    char download_error[256];
+} filter_update_state_t;
+
+static filter_update_state_t g_filter_update;
+
+static bool filter_text_has_control(const char *text)
+{
+    const unsigned char *p = (const unsigned char *)text;
+
+    if (!text)
+        return true;
+    for (; *p; ++p) {
+        if (*p < 0x20 || *p == 0x7f)
+            return true;
+    }
+    return false;
+}
+
+static bool filter_sha256_file(const char *path, char output[65])
+{
+    GChecksum *checksum;
+    unsigned char buffer[32768];
+    ssize_t got;
+    int fd;
+
+    output[0] = '\0';
+    fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return false;
+    checksum = g_checksum_new(G_CHECKSUM_SHA256);
+    if (!checksum) {
+        close(fd);
+        return false;
+    }
+    while ((got = read(fd, buffer, sizeof(buffer))) > 0)
+        g_checksum_update(checksum, buffer, (gssize)got);
+    close(fd);
+    if (got < 0) {
+        g_checksum_free(checksum);
+        return false;
+    }
+    snprintf(output, 65, "%s", g_checksum_get_string(checksum));
+    g_checksum_free(checksum);
+    return strlen(output) == 64;
+}
+
+static bool filter_update_write_text_atomic(const char *path, const char *text)
+{
+    char temporary[832];
+    FILE *file;
+
+    snprintf(temporary, sizeof(temporary), "%s.tmp", path);
+    file = fopen(temporary, "w");
+    if (!file)
+        return false;
+    if (fputs(text, file) < 0 || fclose(file) != 0) {
+        unlink(temporary);
+        return false;
+    }
+    if (rename(temporary, path) != 0) {
+        unlink(temporary);
+        return false;
+    }
+    return true;
+}
+
+static void filter_update_remove_temporary_files(void)
+{
+    unlink(FILTER_UPDATE_MANIFEST_TMP);
+    unlink(FILTER_UPDATE_RULES_TMP);
+}
+
+static void filter_update_fail(const char *reason)
+{
+    app_log("GATE6_FILTER_UPDATE_FAIL stage=%d reason=%s",
+            (int)g_filter_update.stage, reason ? reason : "unknown");
+    filter_update_remove_temporary_files();
+    g_filter_update.active = false;
+    g_filter_update.cancelling = false;
+    g_filter_update.download = NULL;
+    g_filter_update.stage = FILTER_DOWNLOAD_NONE;
+}
+
+static void filter_update_release_download(void *download)
+{
+    if (!download)
+        return;
+    if (g_filter_update.download == download)
+        g_filter_update.download = NULL;
+    g_object_unref(download);
+}
+
+static bool filter_update_response_is_acceptable(void *download,
+        uint64_t maximum, char *reason, size_t reason_size)
+{
+    void *response;
+    uint64_t content_length;
+    unsigned int status;
+    const char *uri;
+    char response_host[256];
+
+    response = g_webkit_download_get_response_fn(download);
+    if (!response) {
+        snprintf(reason, reason_size, "response-null");
+        return false;
+    }
+    status = g_webkit_uri_response_get_status_code_fn(response);
+    content_length = g_webkit_uri_response_get_content_length_fn(response);
+    uri = g_webkit_uri_response_get_uri_fn ?
+        g_webkit_uri_response_get_uri_fn(response) : NULL;
+    if (status != 200) {
+        snprintf(reason, reason_size, "http-status-%u", status);
+        return false;
+    }
+    if (content_length > maximum) {
+        snprintf(reason, reason_size, "content-length-%llu",
+                (unsigned long long)content_length);
+        return false;
+    }
+    if (uri && (!filter_https_host(uri, response_host, sizeof(response_host)) ||
+            strcasecmp(response_host, g_filter_update.manifest_host) != 0)) {
+        snprintf(reason, reason_size, "redirect-host");
+        return false;
+    }
+    return true;
+}
+
+static int filter_download_decide_destination_cb(void *download,
+        const char *suggested_filename, void *user_data)
+{
+    const char *destination;
+
+    (void)suggested_filename;
+    (void)user_data;
+    destination = g_filter_update.stage == FILTER_DOWNLOAD_MANIFEST ?
+        FILTER_UPDATE_MANIFEST_DESTINATION : FILTER_UPDATE_RULES_DESTINATION;
+    g_webkit_download_set_allow_overwrite_fn(download, 1);
+    g_webkit_download_set_destination_fn(download, destination);
+    app_log("GATE6_FILTER_UPDATE_DOWNLOAD stage=%d destination=%s",
+            (int)g_filter_update.stage, destination);
+    return 1;
+}
+
+static void filter_download_received_data_cb(void *download, uint64_t data_length,
+        void *user_data)
+{
+    uint64_t received;
+    uint64_t maximum;
+
+    (void)data_length;
+    (void)user_data;
+    if (!g_filter_update.active || g_filter_update.cancelling)
+        return;
+    maximum = g_filter_update.stage == FILTER_DOWNLOAD_MANIFEST ?
+        FILTER_UPDATE_MANIFEST_MAX_BYTES : FILTER_UPDATE_RULES_MAX_BYTES;
+    received = g_webkit_download_get_received_data_length_fn(download);
+    if (received > maximum) {
+        g_filter_update.cancelling = true;
+        app_log("GATE6_FILTER_UPDATE_CANCEL stage=%d reason=received-cap received=%llu cap=%llu",
+                (int)g_filter_update.stage, (unsigned long long)received,
+                (unsigned long long)maximum);
+        g_webkit_download_cancel_fn(download);
+    }
+}
+
+static bool filter_update_start_download(filter_download_stage_t stage,
+        const char *url);
+
+static void filter_download_finished_cb(void *download, void *user_data)
+{
+    char reason[192] = "unknown";
+    struct stat st;
+    uint64_t maximum;
+
+    (void)user_data;
+    if (!g_filter_update.active) {
+        filter_update_release_download(download);
+        return;
+    }
+    if (g_filter_update.download_failed || g_filter_update.cancelling) {
+        snprintf(reason, sizeof(reason), "%s",
+                g_filter_update.download_error[0] ?
+                g_filter_update.download_error : "cancelled");
+        filter_update_release_download(download);
+        filter_update_fail(reason);
+        return;
+    }
+    maximum = g_filter_update.stage == FILTER_DOWNLOAD_MANIFEST ?
+        FILTER_UPDATE_MANIFEST_MAX_BYTES : FILTER_UPDATE_RULES_MAX_BYTES;
+    if (!filter_update_response_is_acceptable(download, maximum,
+                reason, sizeof(reason))) {
+        filter_update_release_download(download);
+        filter_update_fail(reason);
+        return;
+    }
+    if (g_filter_update.stage == FILTER_DOWNLOAD_MANIFEST) {
+        char rules_host[256];
+        char active_manifest_path[768];
+        filter_manifest_t active_manifest;
+        unsigned long long current_revision = FILTER_UPDATE_BUNDLED_REVISION;
+
+        if (stat(FILTER_UPDATE_MANIFEST_TMP, &st) != 0 || st.st_size < 1 ||
+                st.st_size > (off_t)FILTER_UPDATE_MANIFEST_MAX_BYTES) {
+            filter_update_release_download(download);
+            filter_update_fail("manifest-size");
+            return;
+        }
+        if (!filter_manifest_load(FILTER_UPDATE_MANIFEST_TMP,
+                    &g_filter_update.manifest, true, reason, sizeof(reason))) {
+            filter_update_release_download(download);
+            filter_update_fail(reason);
+            return;
+        }
+        if (filter_text_has_control(g_filter_update.manifest.version) ||
+                filter_text_has_control(g_filter_update.manifest.url)) {
+            filter_update_release_download(download);
+            filter_update_fail("manifest-control-character");
+            return;
+        }
+        if (!filter_https_host(g_filter_update.manifest.url, rules_host,
+                    sizeof(rules_host)) ||
+                strcasecmp(rules_host, g_filter_update.manifest_host) != 0) {
+            filter_update_release_download(download);
+            filter_update_fail("rules-host-mismatch");
+            return;
+        }
+        filter_update_data_paths(NULL, 0, active_manifest_path,
+                sizeof(active_manifest_path), NULL, 0, NULL, 0, NULL, 0);
+        if (filter_manifest_load(active_manifest_path, &active_manifest, true,
+                    reason, sizeof(reason)) &&
+                active_manifest.revision > current_revision)
+            current_revision = active_manifest.revision;
+        if (g_filter_update.manifest.revision <= current_revision) {
+            app_log("GATE6_FILTER_UPDATE_CURRENT remote_revision=%llu current_revision=%llu",
+                    g_filter_update.manifest.revision, current_revision);
+            filter_update_remove_temporary_files();
+            g_filter_update.active = false;
+            filter_update_release_download(download);
+            g_filter_update.stage = FILTER_DOWNLOAD_NONE;
+            return;
+        }
+        unlink(FILTER_UPDATE_MANIFEST_TMP);
+        filter_update_release_download(download);
+        if (!filter_update_start_download(FILTER_DOWNLOAD_RULES,
+                    g_filter_update.manifest.url))
+            filter_update_fail("rules-download-start");
+        return;
+    }
+
+    if (stat(FILTER_UPDATE_RULES_TMP, &st) != 0 || st.st_size < 1 ||
+            (unsigned long long)st.st_size != g_filter_update.manifest.size) {
+        filter_update_release_download(download);
+        filter_update_fail("rules-size-mismatch");
+        return;
+    }
+    {
+        char actual_sha256[65];
+        char update_directory[768];
+        char candidate_path[768];
+
+        if (!filter_sha256_file(FILTER_UPDATE_RULES_TMP, actual_sha256) ||
+                strcasecmp(actual_sha256, g_filter_update.manifest.sha256) != 0) {
+            filter_update_release_download(download);
+            filter_update_fail("rules-sha256-mismatch");
+            return;
+        }
+        filter_update_data_paths(update_directory, sizeof(update_directory),
+                NULL, 0, NULL, 0, candidate_path, sizeof(candidate_path),
+                NULL, 0);
+        if (mkdir_if_needed(update_directory) != 0 ||
+                copy_file_contents(FILTER_UPDATE_RULES_TMP, candidate_path) != 0) {
+            filter_update_release_download(download);
+            filter_update_fail("candidate-stage-write");
+            return;
+        }
+        unlink(FILTER_UPDATE_RULES_TMP);
+        snprintf(g_filter_update.candidate_path,
+                sizeof(g_filter_update.candidate_path), "%s", candidate_path);
+    }
+    filter_update_release_download(download);
+    if (!g_content_filter_manager || g_content_filter_installs[3].active) {
+        filter_update_fail("compile-slot-unavailable");
+        return;
+    }
+    browser_start_content_filter(g_content_filter_manager,
+            &g_content_filter_installs[3], "general-update-candidate",
+            g_filter_update.manifest.identifier, g_filter_update.candidate_path,
+            CONTENT_FILTER_ROLE_UPDATE_COMPILE, false);
+    app_log("GATE6_FILTER_UPDATE_VERIFIED revision=%llu version=%s bytes=%llu id=%s compile_only=1",
+            g_filter_update.manifest.revision, g_filter_update.manifest.version,
+            g_filter_update.manifest.size, g_filter_update.manifest.identifier);
+}
+
+static void filter_download_failed_cb(void *download, g_error_compat_t *error,
+        void *user_data)
+{
+    (void)download;
+    (void)user_data;
+    g_filter_update.download_failed = true;
+    snprintf(g_filter_update.download_error,
+            sizeof(g_filter_update.download_error), "%s%s",
+            g_filter_update.cancelling ? "cancelled:" : "download:",
+            (error && error->message) ? error->message : "unknown");
+    app_log("GATE6_FILTER_UPDATE_DOWNLOAD_FAILED stage=%d reason=%s cleanup=finished-signal",
+            (int)g_filter_update.stage, g_filter_update.download_error);
+}
+
+static bool filter_update_start_download(filter_download_stage_t stage,
+        const char *url)
+{
+    void *download;
+
+    if (!g_webkit_view || !url || !g_webkit_web_view_download_uri_fn ||
+            !g_signal_connect_data_fn)
+        return false;
+    if (stage == FILTER_DOWNLOAD_MANIFEST)
+        unlink(FILTER_UPDATE_MANIFEST_TMP);
+    else
+        unlink(FILTER_UPDATE_RULES_TMP);
+    g_filter_update.stage = stage;
+    g_filter_update.cancelling = false;
+    g_filter_update.download_failed = false;
+    g_filter_update.download_error[0] = '\0';
+    download = g_webkit_web_view_download_uri_fn(g_webkit_view, url);
+    if (!download)
+        return false;
+    g_filter_update.download = download;
+    g_signal_connect_data_fn(download, "decide-destination",
+            (void *)filter_download_decide_destination_cb, NULL, NULL, 0);
+    g_signal_connect_data_fn(download, "received-data",
+            (void *)filter_download_received_data_cb, NULL, NULL, 0);
+    g_signal_connect_data_fn(download, "finished",
+            (void *)filter_download_finished_cb, NULL, NULL, 0);
+    g_signal_connect_data_fn(download, "failed",
+            (void *)filter_download_failed_cb, NULL, NULL, 0);
+    app_log("GATE6_FILTER_UPDATE_START stage=%d url=%s", (int)stage, url);
+    return true;
+}
+
+static void filter_update_compile_finished(bool success)
+{
+    char update_directory[768];
+    char active_manifest_path[768];
+    char active_rules_path[768];
+    char active_rules_backup_path[832];
+    char candidate_path[768];
+    char manifest_text[2048];
+    bool had_active_rules;
+
+    filter_update_data_paths(update_directory, sizeof(update_directory),
+            active_manifest_path, sizeof(active_manifest_path),
+            active_rules_path, sizeof(active_rules_path),
+            candidate_path, sizeof(candidate_path), NULL, 0);
+    if (!success) {
+        unlink(candidate_path);
+        filter_update_fail("candidate-compile");
+        return;
+    }
+    snprintf(active_rules_backup_path, sizeof(active_rules_backup_path),
+            "%s.backup", active_rules_path);
+    had_active_rules = access(active_rules_path, F_OK) == 0;
+    if (had_active_rules &&
+            rename(active_rules_path, active_rules_backup_path) != 0) {
+        filter_update_fail("active-rules-backup");
+        return;
+    }
+    if (rename(candidate_path, active_rules_path) != 0) {
+        int promote_errno = errno;
+
+        if (had_active_rules &&
+                rename(active_rules_backup_path, active_rules_path) != 0) {
+            app_log("GATE6_FILTER_UPDATE_RESTORE_FAIL reason=candidate-promote errno=%d backup=%s active=%s",
+                    errno, active_rules_backup_path, active_rules_path);
+        }
+        errno = promote_errno;
+        filter_update_fail("candidate-promote-rename");
+        return;
+    }
+    snprintf(manifest_text, sizeof(manifest_text),
+            "[filter]\n"
+            "schema=1\n"
+            "revision=%llu\n"
+            "version=%s\n"
+            "url=%s\n"
+            "sha256=%s\n"
+            "size=%llu\n"
+            "identifier=%s\n",
+            g_filter_update.manifest.revision,
+            g_filter_update.manifest.version,
+            g_filter_update.manifest.url,
+            g_filter_update.manifest.sha256,
+            g_filter_update.manifest.size,
+            g_filter_update.manifest.identifier);
+    if (!filter_update_write_text_atomic(active_manifest_path, manifest_text)) {
+        int manifest_errno = errno;
+
+        if (had_active_rules) {
+            if (rename(active_rules_backup_path, active_rules_path) != 0) {
+                app_log("GATE6_FILTER_UPDATE_RESTORE_FAIL reason=active-manifest-write errno=%d backup=%s active=%s",
+                        errno, active_rules_backup_path, active_rules_path);
+            }
+        } else {
+            unlink(active_rules_path);
+        }
+        errno = manifest_errno;
+        filter_update_fail("active-manifest-write");
+        return;
+    }
+    if (had_active_rules && unlink(active_rules_backup_path) != 0)
+        app_log("GATE6_FILTER_UPDATE_BACKUP_CLEANUP_FAIL errno=%d path=%s",
+                errno, active_rules_backup_path);
+    app_log("GATE6_FILTER_UPDATE_READY revision=%llu version=%s id=%s activation=next-launch rollback=%s",
+            g_filter_update.manifest.revision, g_filter_update.manifest.version,
+            g_filter_update.manifest.identifier, FILTER_SOURCE_FILE);
+    g_filter_update.active = false;
+    g_filter_update.download = NULL;
+    g_filter_update.stage = FILTER_DOWNLOAD_NONE;
+}
+
+static void browser_maybe_start_filter_update(void)
+{
+    char enabled[24];
+    char manifest_url[1024];
+    char last_check_path[768];
+    char last_check_text[64];
+    const char *enabled_source = NULL;
+    const char *url_source = NULL;
+    time_t now;
+    unsigned long long last_check = 0;
+    char host[256];
+    char update_directory[768];
+    char timestamp[64];
+
+    if (g_filter_update.checked_this_session)
+        return;
+    g_filter_update.checked_this_session = true;
+    if (!read_config_text(FILTER_UPDATE_FILE, "data/filter-update.txt",
+                enabled, sizeof(enabled), &enabled_source) ||
+            !browser_text_is_true(enabled)) {
+        app_log("GATE6_FILTER_UPDATE enabled=0 source=%s network=0 writes=0",
+                enabled_source ? enabled_source : "default-off");
+        return;
+    }
+    if (!read_config_text(FILTER_UPDATE_URL_FILE, "data/filter-update-url.txt",
+                manifest_url, sizeof(manifest_url), &url_source) ||
+            !filter_https_host(manifest_url, host, sizeof(host))) {
+        app_log("GATE6_FILTER_UPDATE enabled=0 reason=manifest-url-invalid source=%s",
+                url_source ? url_source : "missing");
+        return;
+    }
+    if (!g_webkit_web_view_download_uri_fn ||
+            !g_webkit_download_set_destination_fn ||
+            !g_webkit_download_set_allow_overwrite_fn ||
+            !g_webkit_download_cancel_fn ||
+            !g_webkit_download_get_response_fn ||
+            !g_webkit_download_get_received_data_length_fn ||
+            !g_webkit_uri_response_get_uri_fn ||
+            !g_webkit_uri_response_get_content_length_fn ||
+            !g_webkit_uri_response_get_status_code_fn ||
+            !g_content_filter_manager ||
+            !g_webkit_user_content_filter_store_new_fn ||
+            !g_webkit_user_content_filter_store_load_fn ||
+            !g_webkit_user_content_filter_store_load_finish_fn ||
+            !g_webkit_user_content_filter_store_save_from_file_fn ||
+            !g_webkit_user_content_filter_store_save_from_file_finish_fn) {
+        app_log("GATE6_FILTER_UPDATE enabled=0 reason=api-unavailable");
+        return;
+    }
+    filter_update_data_paths(update_directory, sizeof(update_directory),
+            NULL, 0, NULL, 0, NULL, 0, last_check_path,
+            sizeof(last_check_path));
+    if (read_text_file_trimmed(last_check_path, last_check_text,
+                sizeof(last_check_text)))
+        last_check = strtoull(last_check_text, NULL, 10);
+    now = time(NULL);
+    if (last_check > 0 && now > 0 &&
+            (unsigned long long)now < last_check + FILTER_UPDATE_INTERVAL_SECONDS) {
+        app_log("GATE6_FILTER_UPDATE enabled=1 due=0 next_in_s=%llu",
+                last_check + FILTER_UPDATE_INTERVAL_SECONDS -
+                (unsigned long long)now);
+        return;
+    }
+    if (mkdir_if_needed(update_directory) != 0) {
+        app_log("GATE6_FILTER_UPDATE enabled=0 reason=data-dir errno=%d", errno);
+        return;
+    }
+    snprintf(timestamp, sizeof(timestamp), "%llu\n", (unsigned long long)now);
+    if (!filter_update_write_text_atomic(last_check_path, timestamp)) {
+        app_log("GATE6_FILTER_UPDATE enabled=0 reason=last-check-write errno=%d", errno);
+        return;
+    }
+    filter_update_remove_temporary_files();
+    g_filter_update.active = true;
+    snprintf(g_filter_update.manifest_url, sizeof(g_filter_update.manifest_url),
+            "%s", manifest_url);
+    snprintf(g_filter_update.manifest_host, sizeof(g_filter_update.manifest_host),
+            "%s", host);
+    app_log("GATE6_FILTER_UPDATE enabled=1 due=1 interval_s=%u source=%s host=%s",
+            FILTER_UPDATE_INTERVAL_SECONDS,
+            enabled_source ? enabled_source : "?", host);
+    if (!filter_update_start_download(FILTER_DOWNLOAD_MANIFEST, manifest_url))
+        filter_update_fail("manifest-download-start");
 }
 
 static void browser_install_document_start_policy(void)
@@ -4891,6 +5750,10 @@ static void webkit_load_changed_cb(void *web_view, int load_event, void *user_da
             browser_probe_login_state();
             browser_probe_waterfall("load-finished");
             browser_probe_dom("load-finished");
+            /* Update checks are intentionally post-load so they never compete
+             * with the first page. The default-off path performs no network
+             * request and no updater-owned write. */
+            browser_maybe_start_filter_update();
             if (g_loading_cover_visible) {
                 g_loading_cover_visible = false;
                 g_loading_cover_retired = true;
@@ -6411,6 +7274,33 @@ static bool run_wpe_local_html_smoke(app_state_t *state, void *webkit_handle, vo
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_get_uri_fn,
             WebKitWebViewGetURIFn,
             "webkit_web_view_get_uri");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_download_uri_fn,
+            WebKitWebViewDownloadURIFn,
+            "webkit_web_view_download_uri");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_download_set_destination_fn,
+            WebKitDownloadSetDestinationFn,
+            "webkit_download_set_destination");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_download_set_allow_overwrite_fn,
+            WebKitDownloadSetAllowOverwriteFn,
+            "webkit_download_set_allow_overwrite");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_download_cancel_fn,
+            WebKitDownloadCancelFn,
+            "webkit_download_cancel");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_download_get_response_fn,
+            WebKitDownloadGetResponseFn,
+            "webkit_download_get_response");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_download_get_received_data_length_fn,
+            WebKitDownloadGetReceivedDataLengthFn,
+            "webkit_download_get_received_data_length");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_uri_response_get_uri_fn,
+            WebKitURIResponseGetURIFn,
+            "webkit_uri_response_get_uri");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_uri_response_get_content_length_fn,
+            WebKitURIResponseGetContentLengthFn,
+            "webkit_uri_response_get_content_length");
+    LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_uri_response_get_status_code_fn,
+            WebKitURIResponseGetStatusCodeFn,
+            "webkit_uri_response_get_status_code");
     LOAD_OPTIONAL_WEBKIT_SYMBOL(g_webkit_web_view_get_user_content_manager_fn,
             WebKitWebViewGetUserContentManagerFn,
             "webkit_web_view_get_user_content_manager");
