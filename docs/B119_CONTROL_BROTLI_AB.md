@@ -86,3 +86,38 @@ BB10Browser-b119-control-Device-Debug.bar
 BB10Browser-b119-brotli-Device-Debug.bar
 ```
 
+## Verified build artifacts (2026-07-13)
+
+Both debug BARs were built on the Windows node with the stock BB10 packaging
+toolchain. The Brotli runtime was built with `-j4` in the dedicated
+`bb10browser-workspace-soup3-brotli-ab` named volume. No bind mount or 2.44.4
+container/volume was used or modified.
+
+```text
+C:\bb10dev\BB10Browser\BB10Browser-b119-control-Device-Debug.bar
+  size    42,687,701 bytes
+  SHA-256 3AC0AA05EBFC6F637144EB556DB76F1EC138C57C867C9AAE53A48670DA38A892
+
+C:\bb10dev\BB10Browser\BB10Browser-b119-brotli-Device-Debug.bar
+  size    42,778,420 bytes
+  SHA-256 0BE1932A31DDB33F1FA3E17CD72F7544FEA1F889A6B44F7E1EFA7F4259F77DB6
+```
+
+The packaged app binary and stripped WebKit DSO are byte-identical across the
+two BARs:
+
+```text
+app binary SHA-256      D0DA2DF05FB6EAA65E314695316A096C688A8853AA018DDA87293C37CF670B08
+libWPEWebKit SHA-256    DD0DB08786B273F49517368D7F87B0E42D5F1F72430B12BFC0A3BEBDB5C35A4F
+```
+
+Only the experimental runtime changes Soup and adds the Brotli decoder:
+
+```text
+control libsoup SHA-256 940AB33672F085DCB3AFB1CBB93C2F13E850E1BF0047BEF4B7161646E1919115
+Brotli  libsoup SHA-256 28AA4C6F81F770A86D4AD247AB0F401C19FF21FAFA66083716B3269C7F90699C
+added DSOs                libbrotlidec.so.1, libbrotlicommon.so.1
+```
+
+This makes the pair a controlled Brotli A/B: the application, JSC/WebKit and
+all app settings are identical. Install and test only one BAR at a time.
