@@ -116,8 +116,25 @@ cmake -S "${brotli_src}" -B "${brotli_build}" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_SHARED_LIBS=ON \
   -DBROTLI_DISABLE_TESTS=ON
-cmake --build "${brotli_build}" --parallel "${jobs}"
-cmake --install "${brotli_build}"
+# The upstream default target also builds the `brotli` CLI. QNX 8 has no
+# Linux-style stat.st_atim/utimensat API used only by that tool. libsoup needs
+# the decoder and common libraries, so build and install exactly those targets
+# rather than carrying a dead command-line program (or an unnecessary encoder)
+# in the browser runtime.
+cmake --build "${brotli_build}" --target brotlidec brotlicommon --parallel "${jobs}"
+mkdir -p "${prefix}/lib/pkgconfig" "${prefix}/include"
+rm -f "${prefix}/lib/libbrotlidec.so"* "${prefix}/lib/libbrotlicommon.so"*
+cp "${brotli_build}/libbrotlidec.so.${brotli_version}" \
+  "${prefix}/lib/libbrotlidec.so.${brotli_version}"
+cp "${brotli_build}/libbrotlicommon.so.${brotli_version}" \
+  "${prefix}/lib/libbrotlicommon.so.${brotli_version}"
+ln -s "libbrotlidec.so.${brotli_version}" "${prefix}/lib/libbrotlidec.so.1"
+ln -s "libbrotlidec.so.1" "${prefix}/lib/libbrotlidec.so"
+ln -s "libbrotlicommon.so.${brotli_version}" "${prefix}/lib/libbrotlicommon.so.1"
+ln -s "libbrotlicommon.so.1" "${prefix}/lib/libbrotlicommon.so"
+cp -a "${brotli_src}/c/include/brotli" "${prefix}/include/"
+cp "${brotli_build}/libbrotlidec.pc" "${prefix}/lib/pkgconfig/"
+cp "${brotli_build}/libbrotlicommon.pc" "${prefix}/lib/pkgconfig/"
 
 export PKG_CONFIG_SYSROOT_DIR=
 export PKG_CONFIG_LIBDIR="${prefix}/lib/pkgconfig:${icu_prefix}/lib/pkgconfig:${QNX_TARGET}/usr/lib/pkgconfig:${QNX_TARGET}/usr/share/pkgconfig"
