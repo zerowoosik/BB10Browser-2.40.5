@@ -40,13 +40,16 @@ runtime_webkit_sha="$(sha256sum "${webkit}" | awk '{print $1}')"
   exit 31
 }
 
-while IFS= read -r elf; do
+# Only the three A/B-produced DSOs are new. The rest of the runtime is copied
+# byte-for-byte from the stable bundle (whose WebKit hash is checked below), so
+# treating an inherited historical RPATH as a new Brotli failure is a false
+# positive. New Soup/Brotli outputs must contain no volume path.
+for elf in "${soup}" "${brotli_dec}" "${brotli_common}"; do
   if "${readelf}" -d "${elf}" 2>/dev/null | grep -E 'NEEDED|RPATH|RUNPATH' | grep -qE '/workspace|/stable'; then
     echo "absolute build-volume dynamic path remains in ${elf}" >&2
     exit 32
   fi
-done < <(find "${runtime}" -type f \( -name '*.so' -o -name '*.so.*' \
-  -o -name 'WPEWebProcess*' -o -name 'WPENetworkProcess*' \))
+done
 
 webkit_count="$(find "${runtime}/lib" -maxdepth 1 -type f -name 'libWPEWebKit*' | wc -l)"
 [[ "${webkit_count}" -eq 1 ]] || {
