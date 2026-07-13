@@ -382,7 +382,7 @@ ENABLE_C_LOOP=OFF
 ### b99 — 정상 경로 WPE/JSC 로그 정리
 
 - 확대하지 않은 b98 Q20 네이버 실행을 다시 측정했다. FCP 6.304초,
-  loadEvent 15.142초, resource span 14.962초, CPU/main-thread gap 8.852초(59%),
+  loadEvent 15.142초, resource span 14.962초, 리소스 비활성 gap 8.852초(59%),
   netBusy 6.110초였다. 확대가 없어도 느리다는 사용자 체감과 일치하며 남은
   스켈레톤 병목은 여전히 네트워크보다 JS·레이아웃 공백이 크다. 단일 실행이므로
   연결 8/32 또는 RAM cache 32MB의 성능 이점으로 판정하지 않는다.
@@ -531,14 +531,16 @@ Android 10 / Chrome 120 (기본값)
 | FCP | 7,107ms |
 | native loading cover | 8,323ms |
 | waterfall span | 18,619ms |
-| CPU측 gap | 11,582ms |
+| 리소스 비활성 gap | 11,582ms |
 | network busy | 7,037ms |
 | DOMContentLoaded | 13,968ms |
 | loadEvent | 18,722ms |
 
 판독:
 
-- 전체의 약 62%가 network가 아닌 CPU/메인스레드 공백이다.
+- 전체의 약 62%는 Resource Timing상 요청이 진행되지 않은 구간이다.
+  이것은 CPU 사용시간을 직접 측정한 값이 아니며 JS 실행뿐 아니라 파싱,
+  style/layout/paint, GC, 타이머, 요청 의존성, IPC/스케줄러 대기가 모두 섞인다.
 - 절반 해상도 b87과 네이티브 b88의 전체 차이는 수백 ms 수준으로 작았다.
 - 속도의 주 병목은 fence/band보다 JS·style·layout·hydration 쪽이다.
 - 최신 세션에서 `POISONED`, `STORM`, upload-fail, GL error는 없었다.
@@ -556,7 +558,7 @@ UA가 앱 설정과 실제 WebView에 적용된 것을 `GATE5_UA_CONFIG`와
 |---|---:|---:|---:|
 | FCP | 7,107ms | 6,216ms | 891ms 개선 |
 | loading cover | 8,323ms | 6,342ms | 1,981ms 개선 |
-| CPU측 gap | 11,582ms | 10,341ms | 1,241ms 개선 |
+| 리소스 비활성 gap | 11,582ms | 10,341ms | 1,241ms 개선 |
 | network busy | 7,037ms | 7,972ms | 935ms 악화 |
 | waterfall span | 18,619ms | 18,313ms | 306ms 개선 |
 | loadEvent | 18,722ms | 18,573ms | 149ms 개선 |

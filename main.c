@@ -44,7 +44,7 @@
 #include "hangul.h"
 
 #define APP_NAME "BB10Browser"
-#define APP_VERSION "b118"
+#define APP_VERSION "b119"
 #define JSC_STATUS_LEN 192
 #define WPE_STATUS_LEN 256
 #define BROWSER_URL_LEN 384
@@ -60,6 +60,7 @@
 #define AUTO_REMOTE_FILE LOG_DIR "/auto-remote.txt"
 #define DOM_PROBE_FILE LOG_DIR "/dom-probe.txt"
 #define STARTUP_SMOKE_FILE LOG_DIR "/startup-smoke.txt"
+#define RUNTIME_ENV_FILE LOG_DIR "/runtime.env"
 #define TILE_COALESCE_FILE LOG_DIR "/tile-coalesce.txt"
 #define ALLOW_HEAVY_JS_FILE LOG_DIR "/allow-heavy-js.txt"
 #define MEM_GUARD_FILE LOG_DIR "/mem-guard.txt"
@@ -70,6 +71,7 @@
 #define SANDBOX_AUTO_REMOTE_FILE "data/auto-remote.txt"
 #define SANDBOX_DOM_PROBE_FILE "data/dom-probe.txt"
 #define SANDBOX_STARTUP_SMOKE_FILE "data/startup-smoke.txt"
+#define SANDBOX_RUNTIME_ENV_FILE "data/runtime.env"
 #define SANDBOX_TILE_COALESCE_FILE "data/tile-coalesce.txt"
 #define SANDBOX_ALLOW_HEAVY_JS_FILE "data/allow-heavy-js.txt"
 #define SANDBOX_MEM_GUARD_FILE "data/mem-guard.txt"
@@ -95,9 +97,26 @@
 #define FILTER_UPDATE_RULES_TMP "/dev/shmem/bb10browser-filter-rules.json"
 #define FILTER_UPDATE_MANIFEST_DESTINATION "file:///dev/shmem/bb10browser-filter-manifest.ini"
 #define FILTER_UPDATE_RULES_DESTINATION "file:///dev/shmem/bb10browser-filter-rules.json"
+#define RUNTIME_ENV_MAX_BYTES (64u * 1024u)
+#define RUNTIME_ENV_MAX_ENTRIES 96
+#define RUNTIME_ENV_KEY_BYTES 64
+#define RUNTIME_ENV_VALUE_BYTES 512
 /* BB10 exposes the real font repository below /base. The old /usr path made
  * the dedicated Hangul atlas fail and then rendered the DEL fallback glyph. */
 #define BB10_INDICATOR_FONT "/base/usr/fonts/font_repository/monotype/malgun.ttf"
+
+typedef struct {
+    char key[RUNTIME_ENV_KEY_BYTES];
+    char value[RUNTIME_ENV_VALUE_BYTES];
+} runtime_env_entry_t;
+
+static runtime_env_entry_t g_runtime_env_shared[RUNTIME_ENV_MAX_ENTRIES];
+static runtime_env_entry_t g_runtime_env_sandbox[RUNTIME_ENV_MAX_ENTRIES];
+static size_t g_runtime_env_shared_count;
+static size_t g_runtime_env_sandbox_count;
+static bool g_runtime_env_initialized;
+static bool g_runtime_safe_mode;
+static char g_runtime_profile[32] = "production-v1";
 
 /* b78: where child (WebProcess/NetworkProcess) stdio logs live. Default RAM
  * (/dev/shmem) - flash-backed child logs kept feeding the devb-sdmmc
@@ -515,6 +534,7 @@ typedef struct {
     bool browser_drain_policy_terminate;
     bool browser_drain_policy_suspend;
     long long browser_last_load_finish_ms;
+    long long browser_perf_followup_due_ms;
     unsigned browser_post_load_probes;
     bool browser_repaint_nudge_pending;
     long long browser_poison_last_check_ms;
@@ -1008,6 +1028,216 @@ static char *read_text_file_allocated(const char *path, size_t max_bytes,
     return buffer;
 }
 
+static char *runtime_trim(char *text)
+{
+    char *end;
+
+    while (*text && isspace((unsigned char)*text))
+        text++;
+    end = text + strlen(text);
+    while (end > text && isspace((unsigned char)end[-1]))
+        *--end = '\0';
+    return text;
+}
+
+static bool runtime_env_key_valid(const char *key)
+{
+    size_t i;
+
+    if (!key || !key[0])
+        return false;
+    for (i = 0; key[i]; ++i) {
+        unsigned char c = (unsigned char)key[i];
+        if (!(c == '_' || (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9')))
+            return false;
+    }
+    return true;
+}
+
+static void runtime_env_store(runtime_env_entry_t *entries, size_t *count,
+        const char *key, const char *value)
+{
+    size_t i;
+
+    for (i = 0; i < *count; ++i) {
+        if (strcmp(entries[i].key, key) == 0) {
+            snprintf(entries[i].value, sizeof(entries[i].value), "%s", value);
+            return;
+        }
+    }
+    if (*count >= RUNTIME_ENV_MAX_ENTRIES)
+        return;
+    snprintf(entries[*count].key, sizeof(entries[*count].key), "%s", key);
+    snprintf(entries[*count].value, sizeof(entries[*count].value), "%s", value);
+    (*count)++;
+}
+
+static void runtime_env_parse(char *buffer, runtime_env_entry_t *entries,
+        size_t *count)
+{
+    char *line = buffer;
+
+    while (line && *line) {
+        char *next = strchr(line, '\n');
+        char *equals;
+        char *key;
+        char *value;
+        size_t length;
+
+        if (next)
+            *next++ = '\0';
+        key = runtime_trim(line);
+        if (!key[0] || key[0] == '#' || key[0] == ';') {
+            line = next;
+            continue;
+        }
+        equals = strchr(key, '=');
+        if (!equals) {
+            line = next;
+            continue;
+        }
+        *equals++ = '\0';
+        key = runtime_trim(key);
+        value = runtime_trim(equals);
+        length = strlen(value);
+        if (length >= 2 && ((value[0] == '"' && value[length - 1] == '"') ||
+                    (value[0] == '\'' && value[length - 1] == '\''))) {
+            value[length - 1] = '\0';
+            value++;
+        }
+        if (runtime_env_key_valid(key) &&
+                strlen(key) < RUNTIME_ENV_KEY_BYTES &&
+                strlen(value) < RUNTIME_ENV_VALUE_BYTES)
+            runtime_env_store(entries, count, key, value);
+        line = next;
+    }
+}
+
+static const char *runtime_env_lookup(const runtime_env_entry_t *entries,
+        size_t count, const char *key)
+{
+    size_t i;
+
+    for (i = 0; i < count; ++i) {
+        if (strcmp(entries[i].key, key) == 0)
+            return entries[i].value;
+    }
+    return NULL;
+}
+
+static bool runtime_value_is_true(const char *value)
+{
+    return value && (strcmp(value, "1") == 0 ||
+            strcasecmp(value, "on") == 0 ||
+            strcasecmp(value, "true") == 0 ||
+            strcasecmp(value, "yes") == 0);
+}
+
+static void runtime_config_initialize(void)
+{
+    char *buffer;
+    size_t length;
+    const char *value;
+
+    if (g_runtime_env_initialized)
+        return;
+    g_runtime_env_initialized = true;
+
+    buffer = read_text_file_allocated(SANDBOX_RUNTIME_ENV_FILE,
+            RUNTIME_ENV_MAX_BYTES, &length);
+    if (buffer) {
+        runtime_env_parse(buffer, g_runtime_env_sandbox,
+                &g_runtime_env_sandbox_count);
+        free(buffer);
+    }
+    buffer = read_text_file_allocated(RUNTIME_ENV_FILE,
+            RUNTIME_ENV_MAX_BYTES, &length);
+    if (buffer) {
+        runtime_env_parse(buffer, g_runtime_env_shared,
+                &g_runtime_env_shared_count);
+        free(buffer);
+    }
+
+    value = runtime_env_lookup(g_runtime_env_shared,
+            g_runtime_env_shared_count, "SAFE_MODE");
+    if (!value)
+        value = runtime_env_lookup(g_runtime_env_sandbox,
+                g_runtime_env_sandbox_count, "SAFE_MODE");
+    g_runtime_safe_mode = runtime_value_is_true(value);
+
+    value = runtime_env_lookup(g_runtime_env_shared,
+            g_runtime_env_shared_count, "PROFILE");
+    if (!value)
+        value = runtime_env_lookup(g_runtime_env_sandbox,
+                g_runtime_env_sandbox_count, "PROFILE");
+    if (value && value[0])
+        snprintf(g_runtime_profile, sizeof(g_runtime_profile), "%s", value);
+}
+
+static bool runtime_key_from_config_path(const char *path, char *key,
+        size_t key_size)
+{
+    const char *base;
+    size_t length;
+    size_t i;
+
+    if (!path || !path[0] || key_size < 2)
+        return false;
+    base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    length = strlen(base);
+    if (length > 4 && strcasecmp(base + length - 4, ".txt") == 0)
+        length -= 4;
+    if (length == 0 || length >= key_size)
+        return false;
+    for (i = 0; i < length; ++i) {
+        unsigned char c = (unsigned char)base[i];
+        if (c == '-')
+            key[i] = '_';
+        else if (isalnum(c))
+            key[i] = (char)toupper(c);
+        else
+            return false;
+    }
+    key[length] = '\0';
+    return true;
+}
+
+static const char *runtime_safe_default(const char *key)
+{
+    static const struct {
+        const char *key;
+        const char *value;
+    } defaults[] = {
+        { "JSC_JIT", "on" },
+        { "JSC_REGEXP_JIT", "off" },
+        { "JSC_CONCURRENT_JIT", "off" },
+        { "JSC_JIT_SCALE", "100" },
+        { "MAX_CONNECTIONS_PER_HOST", "6" },
+        { "MAX_CONNECTIONS_TOTAL", "17" },
+        { "MEMORY_RESOURCE_CACHE_MB", "32" },
+        { "PAGE_CACHE", "off" },
+        { "UPLOAD_BUDGET", "1048576" },
+        { "UPLOAD_BAND_KB", "128" },
+        { "TEXTURE_BUDGET_MB", "64" },
+        { "MIN_FRAME_MS", "50" },
+        { "LOADING_FRAME_MS", "50" },
+        { "GPU_FENCE", "4" },
+        { "NICOSIA_PAINTING_THREADS", "1" },
+        { "NETWORK_TRACE", "off" },
+        { "WEBKIT_IPC_TRACE", "off" },
+        { "PERFORMANCE_PROBE", "off" }
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(defaults) / sizeof(defaults[0]); ++i) {
+        if (strcmp(defaults[i].key, key) == 0)
+            return defaults[i].value;
+    }
+    return NULL;
+}
+
 static bool read_config_text(const char *shared_path,
         const char *sandbox_path,
         char *output,
@@ -1015,9 +1245,34 @@ static bool read_config_text(const char *shared_path,
         const char **source_path)
 {
     int shared_errno;
+    char runtime_key[RUNTIME_ENV_KEY_BYTES];
+    const char *runtime_value = NULL;
+    const char *safe_value = NULL;
 
     if (source_path) {
         *source_path = NULL;
+    }
+    runtime_key[0] = '\0';
+
+    runtime_config_initialize();
+    if (runtime_key_from_config_path(shared_path, runtime_key,
+                sizeof(runtime_key))) {
+        if (g_runtime_safe_mode)
+            safe_value = runtime_safe_default(runtime_key);
+        if (safe_value) {
+            snprintf(output, output_size, "%s", safe_value);
+            if (source_path)
+                *source_path = "builtin:safe-v1";
+            return true;
+        }
+        runtime_value = runtime_env_lookup(g_runtime_env_shared,
+                g_runtime_env_shared_count, runtime_key);
+        if (runtime_value) {
+            snprintf(output, output_size, "%s", runtime_value);
+            if (source_path)
+                *source_path = RUNTIME_ENV_FILE;
+            return true;
+        }
     }
 
     if (read_text_file_trimmed(shared_path, output, output_size)) {
@@ -1028,6 +1283,16 @@ static bool read_config_text(const char *shared_path,
     }
 
     shared_errno = errno;
+    if (runtime_key[0]) {
+        runtime_value = runtime_env_lookup(g_runtime_env_sandbox,
+                g_runtime_env_sandbox_count, runtime_key);
+        if (runtime_value) {
+            snprintf(output, output_size, "%s", runtime_value);
+            if (source_path)
+                *source_path = SANDBOX_RUNTIME_ENV_FILE;
+            return true;
+        }
+    }
     if (read_text_file_trimmed(sandbox_path, output, output_size)) {
         if (source_path) {
             *source_path = sandbox_path;
@@ -1967,12 +2232,11 @@ static void configure_wpe_child_environment(void)
     setenv("LD_LIBRARY_PATH", library_path, 1);
     setenv("WEBKIT_EXEC_PATH", exec_dir, 1);
     setenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1", 0);
-    /* b56: baseline JIT on by default — the 31s naver loads are interpreter
-     * cost, and the same phone runs another WPE port with exactly this flag
-     * set (baseline only, no DFG/FTL, no concurrency, polling traps).
-     * jsc-jit.txt=off restores the interpreter if it misbehaves. */
+    /* b119 production-v1 promotes the stable DFG+concurrent device profile.
+     * FTL remains off; SAFE_MODE=1 returns to baseline, serial compilation
+     * and the conservative GPU/network envelope without replacing the BAR. */
     {
-        /* b65: jsc-jit.txt now takes off | on (baseline, default) | dfg.
+        /* jsc-jit takes off | on (baseline) | dfg (production default).
          * dfg adds the optimizing tier for hydration-heavy pages (naver's
          * buttons/indices are JS output); FTL stays off, concurrency is an
          * explicit default-off A/B knob, and polling traps stay on. */
@@ -1983,9 +2247,9 @@ static void configure_wpe_child_environment(void)
         const char *regexp_source = NULL;
         const char *concurrent_source = NULL;
         bool jit_on = true;
-        bool jit_dfg = false;
+        bool jit_dfg = true;
         bool regexp_jit = false;
-        bool concurrent_jit = false;
+        bool concurrent_jit = true;
 
         if (read_config_text(LOG_DIR "/jsc-jit.txt", "data/jsc-jit.txt",
                     jit_buf, sizeof(jit_buf), &jit_source)) {
@@ -1993,6 +2257,8 @@ static void configure_wpe_child_environment(void)
                 jit_on = false;
             else if (strcasecmp(jit_buf, "dfg") == 0)
                 jit_dfg = true;
+            else
+                jit_dfg = false;
         }
         if (read_config_text(LOG_DIR "/jsc-regexp-jit.txt",
                     "data/jsc-regexp-jit.txt",
@@ -2018,9 +2284,9 @@ static void configure_wpe_child_environment(void)
                 jit_on ? 1 : 0, (jit_on && jit_dfg) ? 1 : 0,
                 (jit_on && regexp_jit) ? 1 : 0,
                 (jit_on && concurrent_jit) ? 1 : 0,
-                jit_source ? jit_source : "default-on",
+                jit_source ? jit_source : "default-dfg",
                 regexp_source ? regexp_source : "default-off",
-                concurrent_source ? concurrent_source : "default-off");
+                concurrent_source ? concurrent_source : "default-on");
     }
     {
         /* Diagnostic only. Compile-time reporting is disabled by default
@@ -2143,15 +2409,18 @@ static void configure_wpe_child_environment(void)
          * legacy is the instant rollback. */
         char nettle_buf[32];
         const char *nettle_source = NULL;
-        bool armv7_neon = true;
+        bool armv7_neon = false;
 
         if (read_config_text(LOG_DIR "/nettle-mode.txt", "data/nettle-mode.txt",
                     nettle_buf, sizeof(nettle_buf), &nettle_source)) {
             if (strcasecmp(nettle_buf, "legacy") == 0 || nettle_buf[0] == '0')
                 armv7_neon = false;
+            else if (strcasecmp(nettle_buf, "armv7-neon") == 0 ||
+                    browser_text_is_true(nettle_buf))
+                armv7_neon = true;
             else if (strcasecmp(nettle_buf, "armv7-neon") != 0 &&
                     !browser_text_is_true(nettle_buf))
-                app_log("GATE8_NETTLE_MODE_INVALID raw=%s fallback=armv7-neon",
+                app_log("GATE8_NETTLE_MODE_INVALID raw=%s fallback=legacy",
                         nettle_buf);
         }
         if (armv7_neon)
@@ -2162,7 +2431,7 @@ static void configure_wpe_child_environment(void)
         app_log("GATE8_NETTLE_MODE mode=%s override=%s source=%s",
                 armv7_neon ? "armv7-neon" : "legacy",
                 getenv("NETTLE_FAT_OVERRIDE") ? getenv("NETTLE_FAT_OVERRIDE") : "none",
-                nettle_source ? nettle_source : "default");
+                nettle_source ? nettle_source : "default-legacy");
     }
     /* b70: JSC_forceRAMSize=128MB made the GC thrash through the whole
      * hydration (naver's hydrated heap wants more than a "128MB machine"
@@ -2379,9 +2648,9 @@ static void configure_wpe_child_environment(void)
         static char per_host_env[16];
         static char total_env[16];
         static char memory_env[16];
-        long per_host = 6;
-        long total = 17;
-        long memory_mb = -1; /* no file: preserve WebKit's automatic RAM cache */
+        long per_host = 8;
+        long total = 32;
+        long memory_mb = 64;
         bool network_trace = false;
         bool ipc_trace = false;
 
@@ -2427,9 +2696,9 @@ static void configure_wpe_child_environment(void)
         app_log("GATE5_NETWORK_TUNING per_host=%ld total=%ld memory_cache_mb=%ld memory_cache_mode=%s disk_cache=0 network_trace=%d ipc_trace=%d sources=%s,%s,%s,%s,%s",
                 per_host, total, memory_mb, memory_mb < 0 ? "auto" : "exact",
                 network_trace ? 1 : 0, ipc_trace ? 1 : 0,
-                per_host_source ? per_host_source : "default-6",
-                total_source ? total_source : "default-17",
-                memory_source ? memory_source : "default-auto",
+                per_host_source ? per_host_source : "default-8",
+                total_source ? total_source : "default-32",
+                memory_source ? memory_source : "default-64",
                 trace_source ? trace_source : "default-off",
                 ipc_trace_source ? ipc_trace_source : "default-off");
     }
@@ -2781,8 +3050,8 @@ static void browser_load_config(app_state_t *state)
     state->browser_mode = BROWSER_MODE_COMPAT_JS;
     state->browser_mode_configured = false;
     state->browser_ua_configured = false;
-    g_browser_use_webkit_default_ua = false;
-    snprintf(state->browser_ua, sizeof(state->browser_ua), "%s", BROWSER_MOBILE_UA);
+    g_browser_use_webkit_default_ua = true;
+    state->browser_ua[0] = '\0';
 
     if (read_config_text(MODE_FILE, SANDBOX_MODE_FILE, buffer, sizeof(buffer), &source_path)) {
         state->browser_mode = browser_parse_mode(buffer);
@@ -2815,7 +3084,8 @@ static void browser_load_config(app_state_t *state)
                 g_browser_use_webkit_default_ua ? "webkit-default" : state->browser_ua);
     } else {
         app_log("GATE5_UA_CONFIG source=default effective=%s missing=%s,%s errno=%d",
-                state->browser_ua, UA_FILE, SANDBOX_UA_FILE, errno);
+                g_browser_use_webkit_default_ua ? "webkit-default" : state->browser_ua,
+                UA_FILE, SANDBOX_UA_FILE, errno);
     }
 
     state->browser_mem_guard_mb = BROWSER_MEM_GUARD_DEFAULT_MB;
@@ -2989,7 +3259,7 @@ static void browser_apply_mobile_user_agent(void)
              * also open WebGL (the Adreno 2xx EGL-sync crash path). */
             char pc_buf[8];
             const char *pc_src = NULL;
-            bool page_cache_on = false;
+            bool page_cache_on = true;
 
             if (read_config_text(LOG_DIR "/page-cache.txt", "data/page-cache.txt",
                         pc_buf, sizeof(pc_buf), &pc_src))
@@ -3399,7 +3669,7 @@ static void browser_start_gate5(app_state_t *state)
     if (g_webkit_view && g_webkit_web_view_set_zoom_level_fn) {
         char zoom_buf[16];
         const char *zoom_source = NULL;
-        int zoom_pct = 100;
+        int zoom_pct = 150;
         if (read_config_text(LOG_DIR "/zoom-level.txt", "data/zoom-level.txt",
                     zoom_buf, sizeof(zoom_buf), &zoom_source)) {
             char *zend = NULL;
@@ -3960,12 +4230,16 @@ static void browser_probe_waterfall(const char *reason)
         "if(e.responseEnd>lastEnd)lastEnd=e.responseEnd;transfer+=(e.transferSize||0);});"
         "var t=performance.timing;var nav=t.navigationStart||0;"
         "var paints=performance.getEntriesByType('paint');var fp=-1,fcp=-1;"
+        "var bp=window.__bb10Perf||{};"
         "paints.forEach(function(e){if(e.name==='first-paint')fp=Math.round(e.startTime);"
         "if(e.name==='first-contentful-paint')fcp=Math.round(e.startTime);});"
         "return JSON.stringify({count:es.length,spanMs:Math.round(lastEnd),gapMs:Math.round(gaps),"
         "netBusyMs:Math.round(lastEnd-gaps),transferKB:Math.round(transfer/1024),"
         "domContentMs:t.domContentLoadedEventEnd>0?t.domContentLoadedEventEnd-nav:-1,"
-        "loadEventMs:t.loadEventEnd>0?t.loadEventEnd-nav:-1,firstPaintMs:fp,firstContentfulPaintMs:fcp,top:top});}"
+        "loadEventMs:t.loadEventEnd>0?t.loadEventEnd-nav:-1,firstPaintMs:fp,firstContentfulPaintMs:fcp,"
+        "eventLoopWindowMs:Math.round((bp.lastMs||0)-(bp.startMs||0)),eventLoopSamples:bp.samples||0,"
+        "eventLoopDelayed:bp.delayed||0,eventLoopDelayMs:Math.round(bp.delayMs||0),"
+        "eventLoopMaxDelayMs:Math.round(bp.maxDelayMs||0),eventLoopDone:bp.done||0,top:top});}"
         "catch(err){return 'ERR:'+String(err&&err.message||err);}})()";
 
     if (!g_webkit_view || !g_webkit_web_view_run_javascript_fn) {
@@ -3978,6 +4252,16 @@ static void browser_probe_waterfall(const char *reason)
             NULL,
             browser_waterfall_finished_cb,
             (void *)(reason ? reason : "unknown"));
+}
+
+static void browser_probe_performance_followup(app_state_t *state)
+{
+    if (!state || state->browser_perf_followup_due_ms <= 0 ||
+            state->browser_load_in_progress ||
+            now_ms() < state->browser_perf_followup_due_ms)
+        return;
+    state->browser_perf_followup_due_ms = 0;
+    browser_probe_waterfall("post-load-10s");
 }
 
 static void browser_loading_paint_finished_cb(void *source_object, void *result, void *user_data)
@@ -5408,6 +5692,16 @@ static void browser_install_document_start_policy(void)
         "function add(){var h=document.head||document.documentElement;if(!h)return false;"
         "for(var i=0;i<hs.length;i++){var l=document.createElement('link');l.rel='preconnect';l.href=hs[i];l.crossOrigin='anonymous';h.appendChild(l);}return true;}"
         "if(!add()){new MutationObserver(function(m,o){if(add())o.disconnect();}).observe(document,{childList:true,subtree:true});}})();";
+    /* This is an event-loop delay probe, not a CPU profiler. Four timer
+     * callbacks per second are aggregated in memory for 30 seconds; only the
+     * load-finished and post-load summaries cross the process boundary. */
+    static const char *performance_probe_script =
+        "(function(){'use strict';if(window.top!==window||window.__bb10Perf)return;"
+        "var interval=250,start=performance.now(),last=start,end=start+30000;"
+        "var p={intervalMs:interval,startMs:start,lastMs:start,samples:0,delayed:0,delayMs:0,maxDelayMs:0,done:0};"
+        "window.__bb10Perf=p;function tick(){var now=performance.now(),late=now-last-interval;"
+        "p.samples++;p.lastMs=now;if(late>50){p.delayed++;p.delayMs+=late;if(late>p.maxDelayMs)p.maxDelayMs=late;}"
+        "last=now;if(now<end)setTimeout(tick,interval);else p.done=1;}setTimeout(tick,interval);})();";
     static const char *touch_feedback_script =
         "(function(){'use strict';if(window.__bb10TouchFeedback)return;"
         "var active=null,timer=0,generation=0;"
@@ -5457,13 +5751,16 @@ static void browser_install_document_start_policy(void)
     char hangul_buf[24];
     char touch_buf[24];
     char pinch_buf[24];
+    char performance_buf[24];
     const char *policy_source = NULL;
     const char *preconnect_source = NULL;
     const char *hangul_source = NULL;
     const char *touch_source = NULL;
     const char *pinch_source = NULL;
+    const char *performance_source = NULL;
     bool policy_enabled = true;
     bool preconnect_naver = false;
+    bool performance_probe_enabled = true;
     char *input_bridge_script = NULL;
     size_t input_bridge_length = 0;
     char input_bridge_path[768];
@@ -5495,6 +5792,11 @@ static void browser_install_document_start_policy(void)
                 pinch_buf, sizeof(pinch_buf), &pinch_source)) {
         g_pinch_zoom_enabled = strcasecmp(pinch_buf, "off") != 0 &&
             pinch_buf[0] != '0';
+    }
+    if (read_config_text(LOG_DIR "/performance-probe.txt",
+                "data/performance-probe.txt", performance_buf,
+                sizeof(performance_buf), &performance_source)) {
+        performance_probe_enabled = browser_text_is_true(performance_buf);
     }
     app_log("GATE9_HANGUL_INPUT enabled=%d mode=A toggle=Shift+Space source=%s",
             g_hangul_input_feature_enabled ? 1 : 0,
@@ -5535,6 +5837,22 @@ static void browser_install_document_start_policy(void)
         }
         app_log("GATE5_LANGUAGE_SCRIPT requested=%s installed=%d",
                 g_browser_language, content ? 1 : 0);
+    }
+
+    if (performance_probe_enabled && g_webkit_user_script_new_fn &&
+            g_webkit_user_script_unref_fn) {
+        content = g_webkit_user_script_new_fn(performance_probe_script,
+                1, 0, NULL, NULL);
+        if (content) {
+            g_webkit_user_content_manager_add_script_fn(manager, content);
+            g_webkit_user_script_unref_fn(content);
+        }
+        app_log("GATE6_PERF_PROBE enabled=1 installed=%d interval_ms=250 window_ms=30000 source=%s kind=event-loop-delay-not-cpu",
+                content ? 1 : 0,
+                performance_source ? performance_source : "default-on");
+    } else {
+        app_log("GATE6_PERF_PROBE enabled=0 source=%s",
+                performance_source ? performance_source : "safe-or-config");
     }
 
     input_bridge_script = read_text_file_allocated(INPUT_BRIDGE_SCRIPT_FILE,
@@ -5695,6 +6013,7 @@ static void webkit_load_changed_cb(void *web_view, int load_event, void *user_da
             g_state.browser_last_progress_refresh_ms = 0;
             g_state.browser_load_timed_out = false;
             g_state.browser_load_committed = false;
+            g_state.browser_perf_followup_due_ms = 0;
             g_state.browser_dom_probes = 0;
             g_state.browser_last_dom_probe_ms = 0;
             g_state.browser_last_heartbeat_ms = 0;
@@ -5728,6 +6047,8 @@ static void webkit_load_changed_cb(void *web_view, int load_event, void *user_da
             g_state.browser_load_in_progress = false;
             g_state.browser_load_progress_pct = 100;
             g_state.browser_last_load_finish_ms = now_ms();
+            g_state.browser_perf_followup_due_ms =
+                g_state.browser_last_load_finish_ms + 10000;
             if (g_state.browser_governor_interaction_grace_until_ms <
                     g_state.browser_last_load_finish_ms + BROWSER_GOV_POST_LOAD_GRACE_MS) {
                 g_state.browser_governor_interaction_grace_until_ms =
@@ -8063,53 +8384,55 @@ static void run_wpe_loader_smoke(app_state_t *state)
             loaded_backend ? loaded_backend : "unknown");
     flush_runtime_logs_if_due(true);
 
-    app_log("GATE0_WPE_LOADER stage=renderer-client-enter");
-    flush_runtime_logs_if_due(true);
-    renderer_fd = wpe_renderer_host_create_client_fn();
-    if (renderer_fd < 0) {
-        set_wpe_status(state, false, "wpe_renderer_host_create_client failed");
-        dlclose(core_handle);
-        dlclose(handle);
-        return;
-    }
-    app_log("GATE0_WPE_LOADER stage=renderer-client-return fd=%d", renderer_fd);
-    flush_runtime_logs_if_due(true);
+    if (g_startup_smoke_enabled) {
+        app_log("GATE0_WPE_LOADER stage=renderer-client-enter diagnostic=1");
+        flush_runtime_logs_if_due(true);
+        renderer_fd = wpe_renderer_host_create_client_fn();
+        if (renderer_fd < 0) {
+            set_wpe_status(state, false, "wpe_renderer_host_create_client failed");
+            dlclose(core_handle);
+            dlclose(handle);
+            return;
+        }
+        app_log("GATE0_WPE_LOADER stage=renderer-client-return fd=%d", renderer_fd);
+        flush_runtime_logs_if_due(true);
 
-    app_log("GATE0_WPE_LOADER stage=backend-objects-enter fd=%d", renderer_fd);
-    flush_runtime_logs_if_due(true);
-    backend = wpe_renderer_backend_egl_create_fn(renderer_fd);
-    target = wpe_renderer_backend_egl_target_create_fn(renderer_fd);
-    if (!backend || !target) {
-        set_wpe_status(state, false, "backend object create failed backend=%p target=%p", backend, target);
-        if (target) {
-            wpe_renderer_backend_egl_target_destroy_fn(target);
+        app_log("GATE0_WPE_LOADER stage=backend-objects-enter fd=%d", renderer_fd);
+        flush_runtime_logs_if_due(true);
+        backend = wpe_renderer_backend_egl_create_fn(renderer_fd);
+        target = wpe_renderer_backend_egl_target_create_fn(renderer_fd);
+        if (!backend || !target) {
+            set_wpe_status(state, false, "backend object create failed backend=%p target=%p", backend, target);
+            if (target)
+                wpe_renderer_backend_egl_target_destroy_fn(target);
+            if (backend)
+                wpe_renderer_backend_egl_destroy_fn(backend);
+            close(renderer_fd);
+            dlclose(core_handle);
+            dlclose(handle);
+            return;
         }
-        if (backend) {
-            wpe_renderer_backend_egl_destroy_fn(backend);
-        }
+        app_log("GATE0_WPE_LOADER stage=backend-objects-return backend=%p target=%p",
+                backend, target);
+        flush_runtime_logs_if_due(true);
+
+        app_log("GATE0_WPE_LOADER stage=target-initialize-enter");
+        flush_runtime_logs_if_due(true);
+        wpe_renderer_backend_egl_target_initialize_fn(target, backend,
+                (uint32_t)(BROWSER_DEFAULT_VIEW_WIDTH * 100 / g_render_scale_pct),
+                (uint32_t)(BROWSER_DEFAULT_VIEW_HEIGHT * 100 / g_render_scale_pct));
+        app_log("wpe backend egl display=%p window=%p",
+                (void *)wpe_renderer_backend_egl_get_native_display_fn(backend),
+                (void *)wpe_renderer_backend_egl_target_get_native_window_fn(target));
+        app_log("GATE0_WPE_LOADER stage=target-initialize-return");
+        flush_runtime_logs_if_due(true);
+
+        wpe_renderer_backend_egl_target_destroy_fn(target);
+        wpe_renderer_backend_egl_destroy_fn(backend);
         close(renderer_fd);
-        dlclose(core_handle);
-        dlclose(handle);
-        return;
+    } else {
+        app_log("GATE0_WPE_PREFLIGHT_SKIPPED production=1 reason=real-webview-validates-backend");
     }
-    app_log("GATE0_WPE_LOADER stage=backend-objects-return backend=%p target=%p",
-            backend, target);
-    flush_runtime_logs_if_due(true);
-
-    app_log("GATE0_WPE_LOADER stage=target-initialize-enter");
-    flush_runtime_logs_if_due(true);
-    wpe_renderer_backend_egl_target_initialize_fn(target, backend,
-            (uint32_t)(BROWSER_DEFAULT_VIEW_WIDTH * 100 / g_render_scale_pct),
-            (uint32_t)(BROWSER_DEFAULT_VIEW_HEIGHT * 100 / g_render_scale_pct));
-    app_log("wpe backend egl display=%p window=%p",
-            (void *)wpe_renderer_backend_egl_get_native_display_fn(backend),
-            (void *)wpe_renderer_backend_egl_target_get_native_window_fn(target));
-    app_log("GATE0_WPE_LOADER stage=target-initialize-return");
-    flush_runtime_logs_if_due(true);
-
-    wpe_renderer_backend_egl_target_destroy_fn(target);
-    wpe_renderer_backend_egl_destroy_fn(backend);
-    close(renderer_fd);
 
     set_wpe_status(state, true, "WPE_LOAD_OK symbols=%u backend=%s fd=%d",
             (unsigned)(sizeof(required_symbols) / sizeof(required_symbols[0])),
@@ -10210,6 +10533,12 @@ int main(int argc, char *argv[])
     reset_wpe_child_logs();
     install_crash_signal_handlers();
     app_log("main start argc=%d", argc);
+    runtime_config_initialize();
+    app_log("GATE0_RUNTIME_CONFIG profile=%s safe_mode=%d shared_entries=%u sandbox_entries=%u shared_path=%s sandbox_path=%s",
+            g_runtime_profile, g_runtime_safe_mode ? 1 : 0,
+            (unsigned)g_runtime_env_shared_count,
+            (unsigned)g_runtime_env_sandbox_count,
+            RUNTIME_ENV_FILE, SANDBOX_RUNTIME_ENV_FILE);
     flush_runtime_logs_if_due(true);
     if (initialize_native_shell(&g_state) != EXIT_SUCCESS) {
         shutdown_native_shell();
@@ -10326,6 +10655,7 @@ int main(int argc, char *argv[])
         browser_refresh_load_progress(&g_state);
         browser_probe_loading_paint(&g_state);
         browser_log_loading_heartbeat(&g_state);
+        browser_probe_performance_followup(&g_state);
         /* b62: the DOM probe/dump machinery serialized the whole page
          * (300KB+ outerHTML) via JS repeatedly — a heavy periodic CPU/heap
          * spike that both slowed the page and is a prime suspect for the
