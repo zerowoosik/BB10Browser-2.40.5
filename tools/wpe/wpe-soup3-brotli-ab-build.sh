@@ -114,6 +114,7 @@ cmake -S "${brotli_src}" -B "${brotli_build}" -G Ninja \
   -DCMAKE_INSTALL_PREFIX="${prefix}" \
   -DCMAKE_INSTALL_LIBDIR=lib \
   -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_SKIP_RPATH=ON \
   -DBUILD_SHARED_LIBS=ON \
   -DBROTLI_DISABLE_TESTS=ON
 # The upstream default target also builds the `brotli` CLI. QNX 8 has no
